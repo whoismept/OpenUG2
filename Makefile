@@ -57,13 +57,19 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
+
+shop-test: tools/shop_test.c src/shop.h src/career.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
+	./build/shop_test build
+.PHONY: shop-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build

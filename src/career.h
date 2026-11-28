@@ -14,6 +14,8 @@
 #include <string.h>
 
 #define CAREER_MAX_EVENTS 512
+#define CAREER_MAX_OWNED 1024
+#define CAREER_KEY 48   /* owned-item key: letters, digits and _ - . / only */
 #define CAREER_FILE_MAGIC "openug2-career 1"
 
 typedef struct { uint32_t id; int best_place, wins, starts; } CareerEvent;
@@ -22,6 +24,8 @@ typedef struct {
     int64_t money;
     int nevents;
     CareerEvent events[CAREER_MAX_EVENTS];
+    int nowned;
+    char owned[CAREER_MAX_OWNED][CAREER_KEY];   /* bought shop items and cars */
 } Career;
 
 static void career_new(Career *c) {
@@ -76,6 +80,46 @@ static int career_race_result(Career *c, uint32_t id, int kind, int place, int f
     return pay;
 }
 
+static int career_key_valid(const char *key) {
+    size_t n = key ? strlen(key) : 0;
+    if (n == 0 || n >= CAREER_KEY) return 0;
+    for (size_t i = 0; i < n; i++) {
+        char ch = key[i];
+        if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+              ch == '_' || ch == '-' || ch == '.' || ch == '/')) return 0;
+    }
+    return 1;
+}
+
+static int career_owns(const Career *c, const char *key) {
+    for (int i = 0; c && key && i < c->nowned; i++)
+        if (!strcmp(c->owned[i], key)) return 1;
+    return 0;
+}
+
+/* Record ownership without charging (the starting car, a prize). 1 on success. */
+static int career_grant(Career *c, const char *key) {
+    if (!c || !career_key_valid(key)) return 0;
+    if (career_owns(c, key)) return 1;
+    if (c->nowned >= CAREER_MAX_OWNED) return 0;
+    memcpy(c->owned[c->nowned++], key, strlen(key) + 1);   /* valid keys fit */
+    return 1;
+}
+
+/* Buy an item once. CAREER_BUY_OWNED: already owned, nothing charged.
+ * CAREER_BUY_DONE: charged and recorded. CAREER_BUY_FUNDS: balance too low.
+ * CAREER_BUY_FAIL: invalid key or price, or the owned list is full. */
+enum { CAREER_BUY_FAIL, CAREER_BUY_FUNDS, CAREER_BUY_OWNED, CAREER_BUY_DONE };
+static int career_buy(Career *c, const char *key, int64_t price) {
+    if (!c || !career_key_valid(key) || price < 0) return CAREER_BUY_FAIL;
+    if (career_owns(c, key)) return CAREER_BUY_OWNED;
+    if (c->nowned >= CAREER_MAX_OWNED) return CAREER_BUY_FAIL;
+    if (price > c->money) return CAREER_BUY_FUNDS;
+    c->money -= price;
+    career_grant(c, key);
+    return CAREER_BUY_DONE;
+}
+
 /* 1 and the balance drops if it covers the price; otherwise 0 and no change. */
 static int career_spend(Career *c, int64_t price) {
     if (!c || price < 0 || price > c->money) return 0;
@@ -103,6 +147,7 @@ static int career_save(const Career *c, const char *path) {
     for (int i = 0; i < c->nevents; i++)
         fprintf(f, "event %u %d %d %d\n", (unsigned)c->events[i].id, c->events[i].best_place,
                 c->events[i].wins, c->events[i].starts);
+    for (int i = 0; i < c->nowned; i++) fprintf(f, "own %s\n", c->owned[i]);
     int ok = !ferror(f);
     if (fclose(f) != 0) ok = 0;
     if (ok) {
@@ -126,7 +171,7 @@ static int career_load(Career *c, const char *path) {
     int ok = fgets(line, sizeof line, f) && !strncmp(line, CAREER_FILE_MAGIC, strlen(CAREER_FILE_MAGIC));
     int have_money = 0;
     while (ok && fgets(line, sizeof line, f)) {
-        long long money; unsigned id; int best, wins, starts;
+        long long money; unsigned id; int best, wins, starts; char key[CAREER_KEY + 1];
         if (sscanf(line, "money %lld", &money) == 1) {
             if (money < 0) ok = 0;
             c->money = money; have_money = 1;
@@ -134,6 +179,10 @@ static int career_load(Career *c, const char *path) {
             if (!id || best < 0 || wins < 0 || starts < wins || career_event(c, id) ||
                 c->nevents >= CAREER_MAX_EVENTS) ok = 0;
             else c->events[c->nevents++] = (CareerEvent){ id, best, wins, starts };
+        } else if (!strncmp(line, "own ", 4)) {
+            int end = 0;
+            if (sscanf(line, "own %48s%n", key, &end) != 1 || (line[end] != '\n' && line[end] != 0) ||
+                !career_key_valid(key) || career_owns(c, key) || !career_grant(c, key)) ok = 0;
         } else if (line[0] != '\n' && line[0] != '#') ok = 0;
     }
     fclose(f);

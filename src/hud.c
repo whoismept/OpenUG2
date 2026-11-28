@@ -692,6 +692,24 @@ static void map_overlay(Hud*h,const HudState*s,int show_route){
   if(ok){int n=s->route_n;if(s->route_loop){memcpy(vertices+n*6,vertices,6*sizeof(float));n++;}
    map_vertices(h,vertices,n,1,.2f,.8f,1);}
  }
+ /* Shop icons: screen-aligned, a fixed size on screen, hidden near the map's rim. */
+ for(int i=0;i<s->map_icon_n&&i<64&&s->map_icons;i++){
+  const HudMapIcon*ic=s->map_icons+i;
+  double dx=ic->xy[0]-s->car_x,dy=ic->xy[1]-s->car_y;
+  if(dx*dx+dy*dy>pow(h->pick_frame.window*.5*.82,2))continue;
+  float c[6];if(!map_vertex(h,ic->xy[0],ic->xy[1],c))continue;
+  float sx=(float)(18.0*fminf(h->pick_frame.width/640.0f,h->pick_frame.height/480.0f)/h->pick_frame.width);
+  float sy=sx*h->pick_frame.width/h->pick_frame.height;
+  for(int j=0;j<4;j++){float a=(j==1||j==2)?1.f:0.f,b=j>=2?1.f:0.f;
+   vertices[j*6]=c[0]+(a*2-1)*sx;vertices[j*6+1]=c[1]+(1-b*2)*sy;vertices[j*6+2]=a;vertices[j*6+3]=b;vertices[j*6+4]=c[4];vertices[j*6+5]=c[5];}
+  if(!ic->texture.id){map_vertices(h,vertices,4,0,ic->rgb[0],ic->rgb[1],ic->rgb[2]);continue;}
+  h->hud_params->roads=0;
+  h->hud_params->tint[0]=ic->rgb[0];h->hud_params->tint[1]=ic->rgb[1];h->hud_params->tint[2]=ic->rgb[2];h->hud_params->tint[3]=1;
+  h->hud_params->dialClip[0]=h->hud_params->dialClip[1]=h->hud_params->dialClip[2]=h->hud_params->dialClip[3]=0;
+  rhi_buffer_replace(h->vbo,4*6*sizeof(float),vertices);
+  rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
+  rhi_cmd_bind_texture(0,ic->texture);rhi_cmd_draw_indexed(6,0);
+ }
  for(int i=0;i<s->opponent_n&&i<64&&s->opponent_xy;i++){
   float center[6];if(!map_vertex(h,s->opponent_xy[i*2],s->opponent_xy[i*2+1],center))continue;
   /* Marker size is a display policy in world metres, following the same mask. */

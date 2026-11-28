@@ -174,6 +174,18 @@ OpenUG2's own state (`src/career.h`), not the retail career; see `docs/GAME_FLOW
 | CAR-03 | A repeat win pays a quarter | guessed | `src/career.h` | — |
 | CAR-04 | State kept in `career.sav`, separate from the retail profile | choice | `src/career.h` | Settings SPEC 3, 5 |
 
+## Shops
+
+Sites and icons come from shipped data (`XO_SHOPBEAM_<KIND>` meshes, `SHOP_ICON_*` textures in GLOBALB);
+the rest is OpenUG2's own, not the retail shop screens.
+
+| ID | Item | Status | Code | Ref |
+|---|---|---|---|---|
+| SHOP-01 | One site per door: beam meshes within 25 m merge; entry within 14 m of the beam's foot, below 3 km/h | choice | `src/shop.h` | — |
+| SHOP-02 | Prices (kit 1500, part 600, rims 800, neon 300, paint 200, vinyl 500, rim paint 150, engine/gearbox 1000/800 per level, car 6000) | guessed | `src/shop.h` | GAME_FLOW "prices" |
+| SHOP-03 | Every item for sale from the start; no stage gates or unlocks | choice | — | GAME_FLOW open items |
+| SHOP-04 | Menu layout, paint/neon/rim-paint colour lists, Safe House as free switching between owned cars | choice | — | — |
+
 ## Not covered
 
 Not audited: world, AI, rendering, audio, resource loading, `main.c` outside the sites above, and the

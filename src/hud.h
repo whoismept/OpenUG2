@@ -10,6 +10,10 @@
 /* Everything the HUD draws, sampled by the caller once per frame. The HUD
  * never reaches into engine globals: this struct is the whole contract, which
  * is what makes the layout and transform maths testable without a GL context. */
+/* A textured icon on the minimap at a world position (shops), tinted rgb. With
+ * no texture a square in rgb is drawn instead. */
+typedef struct HudMapIcon { float xy[2]; RhiTexture texture; float rgb[3]; } HudMapIcon;
+
 typedef struct {
     /* Approved bounded HUD inputs; map axes are translated at this boundary. */
     int skin_index, hide_map, hide_gauge;
@@ -65,6 +69,8 @@ typedef struct {
     float map_radius_m;       /* retained baseline helper radius; asset maps use map_window_world */
     const float *opponent_xy; /* interleaved live rival positions, borrowed */
     int opponent_n;
+    const struct HudMapIcon *map_icons;  /* free-roam shop icons, borrowed; NULL for none */
+    int map_icon_n;
     int   route_loop;         /* 1 = circuit: close the polyline */
     int   route_next;         /* index of the armed gate, -1 = none */
 

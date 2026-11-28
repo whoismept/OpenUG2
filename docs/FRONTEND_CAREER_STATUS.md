@@ -70,7 +70,16 @@ the result and banks a payout for first place; the free-roam HUD Bank shows the
 balance. `--no-career` and every capture run leave it out. It is OpenUG2's own
 state: payouts and the starting balance are guesses (`PROVENANCE.md` CAR-01..04),
 nothing is read from or written to the retail profile's career region, and it
-has no stages, unlocks, cars or shops yet. `make career-test` needs no game data.
+has no stages or unlocks yet. `make career-test` needs no game data.
+
+`src/shop.h` finds each shop door from its `XO_SHOPBEAM_<KIND>` mesh and draws the
+shipped `SHOP_ICON_*` texture on the minimap and in front of the door. Stopping in
+the beam and pressing Enter Race opens an in-game menu drawn with the engine's
+pixel font, not the retail shop screens. Purchases spend the career balance and
+record ownership (`own` lines in `career.sav`); fitting drives the same requests as
+the developer menu's Modification tab. The fitted setup itself is not saved
+between sessions yet. Prices and layout are in `PROVENANCE.md` SHOP-01..04.
+`make shop-test` needs no game data; `--shop-open N --shop-pick M` captures a menu.
 
 ## Contract still needed for New Game / Continue
 
