@@ -82,7 +82,7 @@ DbgState g_dbg = {
     .car_cull = 1, .body_clearcoat = 0.70f, .body_drop = 0.0f,
     .light_halo = 1.0f, .light_gain = 1.0f,
     .flare_range = 200.0f,   /* the original drops lamp flares at 200 m */
-    .tail_glow = 0.9f,
+    .tail_glow = 0.8f,
     /* underglow is an OWNED customization, not a stock fitting: off until the
        player buys/enables it. The colour/strength tunables stay live. */
     .neon_on = 0, .neon_col = { 0.15f, 0.45f, 1.0f }, .neon_str = 0.85f,
@@ -9887,7 +9887,7 @@ int main(int argc, char **argv) {
                 g_dbg.tail_glow > 0.001f) {
                 int braking = stage1_active ? g_stage1.drivetrain.brake>.1f || handbrake
                                             : (throttle < -0.1f && speed > 0.01f) || handbrake;
-                float rear[6] = { carbb[0]-1.7f, carbb[1], carbb[2], carbb[0]+0.8f, carbb[4], carbb[5] };
+                float rear[6] = { carbb[0]-1.1f, carbb[1], carbb[2], carbb[0]+1.7f, carbb[4], carbb[5] };
                 rhi_cmd_bind_pipeline(cpipe.halo);   /* additive, depth tested, no write */
                 rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 1.0f;
                 ug2_vec3(rp.p->uColor, 1.0f, 0.07f, 0.04f);
