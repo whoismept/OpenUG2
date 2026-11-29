@@ -77,7 +77,8 @@ static int generic_browser(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat) return 0;
     const ShopCategory *c = &u->menu->cat[u->cat];
     const ShopItem *first = c->count ? &u->menu->item[c->first] : NULL;
-    return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR;
+    return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
+           first->action != SHOP_DO_ENGINE && first->action != SHOP_DO_GEARBOX;
 }
 #define N_LOT_LOGO    0xB05DD708u    /* UI_CareerCarLot: 256x64 car logo box */
 #define N_LOT_BADGE   0x3E01AD1Du    /* 128x64 box beside it */
@@ -95,6 +96,12 @@ static int generic_browser(const ShopUi *u) {
 #define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
 
 static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
+/* Engine and transmission levels use the performance package screen. */
+static int perf_packages(const ShopUi *u) {
+    if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat || !u->menu->cat[u->cat].count) return 0;
+    int a = u->menu->item[u->menu->cat[u->cat].first].action;
+    return a == SHOP_DO_ENGINE || a == SHOP_DO_GEARBOX;
+}
 /* Colour lists (paint, rim paint, neon colours) use the paint shop's swatch grid. */
 static int swatches(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat || !u->menu->cat[u->cat].count) return 0;
@@ -110,6 +117,7 @@ static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ENGAGE) return "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
+    if (s == SU_ITEMS && perf_packages(u)) return "UI_ChoosePerformancePackage.fng";
     if (s == SU_ITEMS) return generic_browser(u) ? "UI_GenericParts_Browser.fng" : "UI_Rims_Browser.fng";
     switch (u->menu ? u->menu->kind : SHOP_BODY) {
     case SHOP_GRAPHICS: return "UI_ChoosePaintCategory.fng";
@@ -185,10 +193,18 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
     } else if (ok && s != SU_ENGAGE) {
         gc_init(&u->car, GC_RAIL_PAUSE);
         gc_enable_fade(&u->car, 1);
-        ok = s == SU_ITEMS && generic_browser(u)
+        ok = s == SU_ITEMS && perf_packages(u)
+           ? gv_carousel_bind_title(&u->cv, &u->scr, &u->car, 0x0666176Bu)   /* "Performance Individual Parts" caption */
+           : s == SU_ITEMS && generic_browser(u)
            ? gv_carousel_bind_pool(&u->cv, &u->scr, &u->car, N_POOL_MASTER, N_POOL_TITLE, N_POOL_SLOT)
            : gv_carousel_bind(&u->cv, &u->scr, &u->car);
-        if (ok) { u->total = entry_count(u, s); set_window(u, focus); }
+        if (ok) {
+            u->total = entry_count(u, s); set_window(u, focus);
+            /* slots past the entries keep their authored art, which some packages ship without
+               (UI_ChoosePerformancePackage names UI_Icon_Map.tga): park them hidden */
+            int used = u->total < GC_MAX ? u->total : GC_MAX;
+            for (int k = used; k < u->cv.nslots; k++) u->scr.scene.nodes[u->cv.slot[k]].app_hidden = 1;
+        }
     }
     if (ok) {
         gv_set_hidden(&u->scr, N_HELP, 1);
@@ -197,6 +213,21 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         gv_set_text(&u->scr, N_CASH, u->cash);
         gv_set_text(&u->scr, N_TOTAL, u->total_text);
         gv_set_text(&u->scr, N_PRICE, u->price);
+    }
+    if (ok && s == SU_ITEMS && perf_packages(u)) {
+        static const uint32_t groups[2] = { 0x000E0F41u, 0x000E1240u };   /* package contents, stat bars */
+        for (int g = 0; g < 2; g++) {
+            int n = ug_scene_find_guid(&u->scr.scene, groups[g]);
+            if (n >= 0) { u->scr.scene.nodes[n].app_hidden = 0; ug_scene_start_script(&u->scr.scene, n, S_FADE_IN); }
+        }
+        /* one contents line: the package itself. The retail contents are not decoded. */
+        static const uint32_t extra[] = { 0xFB717AA8u, 0xFB717AA9u, 0xFB717AAAu, 0x2AF3187Au, 0x2AF3187Bu, 0x2AF3187Cu,
+                                          0x8C69E4B7u, 0x8C69E4B8u, 0x8C69E4B9u, 0x06E0C9A8u, 0xBE8693E1u,
+                                          0xCD99BD38u, 0x89B0A803u, 0x0C6FB2C5u };   /* + discount; gain bars */
+        for (size_t k = 0; k < sizeof extra / sizeof *extra; k++) gv_set_hidden(&u->scr, extra[k], 1);
+        gv_set_text(&u->scr, 0xFB717AA7u, u->swatch_name_text);
+        gv_set_text(&u->scr, 0x2AF31879u, u->price);
+        memset(u->lot_base, 0, sizeof u->lot_base);
     }
     if (ok && s == SU_ITEMS) {
         int panel = ug_scene_find_name(&u->scr.scene, N_PART_PANEL);
@@ -448,7 +479,27 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
     }
     gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
-    if (u->shown == SU_ITEMS) {   /* the browsers' vertical column: one dot per item, the chosen one in its backing */
+    if (u->shown == SU_ITEMS && perf_packages(u)) {   /* contents line, total and the car's stat bars */
+        const ShopCategory *c = &u->menu->cat[u->cat];
+        const ShopItem *it = &u->menu->item[c->first + focused(u)];
+        snprintf(u->swatch_name_text, sizeof u->swatch_name_text, "%s %s", c->title, it->label);
+        static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tabs[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };
+        for (int k = 0; it->has_stat && k < 3; k++) {
+            int f = ug_scene_find_name(&u->scr.scene, fill[k]), tb = ug_scene_find_name(&u->scr.scene, tabs[k]);
+            if (f < 0) continue;
+            UgNode *fn = &u->scr.scene.nodes[f];
+            if (!u->lot_base[k][2]) {
+                u->lot_base[k][0] = fn->we - fn->obj->size[0] * .5f; u->lot_base[k][1] = fn->wf; u->lot_base[k][2] = 1; }
+            float w = fmaxf(4.0f, 180.0f * it->stat[k]);
+            ug_scene_app_set_size(&u->scr.scene, f, w, fn->obj->size[1]);
+            ug_scene_app_set_world_pos(&u->scr.scene, f, u->lot_base[k][0] + w * .5f, u->lot_base[k][1]);
+            if (tb >= 0) ug_scene_app_set_world_pos(&u->scr.scene, tb, u->lot_base[k][0] + w, u->scr.scene.nodes[tb].wf);
+        }
+        int bars = ug_scene_find_guid(&u->scr.scene, 0x000E1240u);
+        if (bars >= 0) u->scr.scene.nodes[bars].app_hidden = !it->has_stat;
+        ug_scene_relayout(&u->scr.scene);
+    }
+    if (u->shown == SU_ITEMS && !perf_packages(u)) {   /* the browsers' vertical column: one dot per item, the chosen one in its backing */
         int box = ug_scene_find_name(&u->scr.scene, 0xD82B4A08u);   /* U2_mini_icon_backing at the column's centre */
         int up = ug_scene_find_name(&u->scr.scene, 0x640F0F22u), dn = ug_scene_find_name(&u->scr.scene, 0x640F0F23u);
         int count = u->menu->cat[u->cat].count, f = focused(u);

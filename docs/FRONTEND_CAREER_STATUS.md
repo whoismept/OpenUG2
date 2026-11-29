@@ -105,7 +105,11 @@ nothing and the browser says why. What the shops install is kept per car in
 `garage.sav` (`src/garage.h`) and replayed when that car loads, and the last
 driven car is chosen at start unless `--car` names one. Paint and rim-paint
 colours use the `UI_Paint` swatch grid (PAINT_SWATCH_1..60 tinted per colour, the
-authored highlight frame on the chosen one, its name and price fields). The
+authored highlight frame on the chosen one, its name and price fields). Engine and
+transmission levels open in `UI_ChoosePerformancePackage`: the levels in its
+carousel, one Package Contents line naming the package (the retail contents are
+not decoded, so the other lines stay hidden), its price, and the car's own stat
+bars; the upgrade-gain bars stay hidden because the gains are not known. The
 browsers' vertical column lists the items as its pool of dots around the chosen
 one in the U2_mini_icon_backing, with the arrows hidden at either end. Prices are
 guesses (`PROVENANCE.md` SHOP-01..06). `make shop-test` needs

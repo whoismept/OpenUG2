@@ -208,13 +208,18 @@ static int find(GvScreen *s, uint32_t hash, int *bad) {
 
 /* ---- carousel -------------------------------------------------------------------------------------- */
 
-int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) {
+static int carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name);
+int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) { return carousel_bind(v, s, car, hn("ICON_TITLE")); }
+int gv_carousel_bind_title(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name) {
+    return carousel_bind(v, s, car, title_name);
+}
+static int carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name) {
     memset(v, 0, sizeof *v);
     v->scr = s;
     if (!s->loaded) return 0;
     int bad = 0;
     v->master = find(s, hn("OPTION_MASTER"), &bad);
-    v->title = find(s, hn("ICON_TITLE"), &bad);
+    v->title = find(s, title_name, &bad);
     v->header = find(s, H_HEADER, &bad);
     v->back_button = find(s, hn("Back_button"), &bad);
     v->select_button = find(s, hn("Select_button"), &bad);

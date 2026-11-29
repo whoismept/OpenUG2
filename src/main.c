@@ -207,33 +207,40 @@ static unsigned char *load_global_car_data(const char *root, long *len);
 static void shop_car_stats(ShopMenu *m, const char *dataroot) {
     static unsigned char *global; static long glen;
     if (!global) global = load_global_car_data(dataroot, &glen);
-    if (!global) fprintf(stderr, "shop: car stats unavailable: no GLOBAL car data\n");
-    if (!global) return;
-    float raw[SHOP_MAX_ITEMS][3]; int ok[SHOP_MAX_ITEMS] = {0};
+    if (!global) { fprintf(stderr, "shop: car stats unavailable: no GLOBAL car data\n"); return; }
+    /* one value per car in the game, so a bar compares the car with the whole fleet */
+    static float raw[256][3]; static int ok[256], cars = -1;
     float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    int n = g_dbg.car_list ? (g_dbg.n_cars < 256 ? g_dbg.n_cars : 256) : 0;
+    for (int i = 0; i < n; i++) {
+        if (cars != n) {
+            ok[i] = 0;
+            DrvCar c;
+            if (!stage1_car_read(global, glen, g_dbg.car_list[i], &c) || c.gear_count < 1 || c.mass <= 0 || c.wheel_radius[2] <= 0) continue;
+            float peak = 0;
+            for (int k = 0; k < DRV_TORQUE_SAMPLES; k++) peak = fmaxf(peak, c.torque[k]);
+            float fin = c.rear_share >= .5f ? c.final_rear : c.final_front, r = c.wheel_radius[2];
+            float first = fabsf(c.ratio[2]), top = fabsf(c.ratio[c.gear_count + 1]);
+            if (fin <= 0 || first <= 0 || top <= 0) continue;
+            raw[i][0] = peak * first * fin / r / c.mass;
+            raw[i][1] = c.max_rpm * 0.10471976f * r / (top * fin);
+            raw[i][2] = 0.5f * (c.mu_peak[0] + c.mu_peak[1]);
+            ok[i] = 1;
+        }
+        if (ok[i]) for (int a = 0; a < 3; a++) { lo[a] = fminf(lo[a], raw[i][a]); hi[a] = fmaxf(hi[a], raw[i][a]); }
+    }
+    cars = n;
+    int set = 0;
     for (int i = 0; i < m->nitem; i++) {
         ShopItem *it = &m->item[i];
-        if (it->action != SHOP_DO_CAR || !g_dbg.car_list || it->a < 0 || it->a >= g_dbg.n_cars) continue;
-        DrvCar c;
-        if (!stage1_car_read(global, glen, g_dbg.car_list[it->a], &c) || c.gear_count < 1 || c.mass <= 0 || c.wheel_radius[2] <= 0) continue;
-        float peak = 0;
-        for (int k = 0; k < DRV_TORQUE_SAMPLES; k++) peak = fmaxf(peak, c.torque[k]);
-        float fin = c.rear_share >= .5f ? c.final_rear : c.final_front, r = c.wheel_radius[2];
-        float first = fabsf(c.ratio[2]), top = fabsf(c.ratio[c.gear_count + 1]);
-        if (fin <= 0 || first <= 0 || top <= 0) continue;
-        raw[i][0] = peak * first * fin / r / c.mass;
-        raw[i][1] = c.max_rpm * 0.10471976f * r / (top * fin);
-        raw[i][2] = 0.5f * (c.mu_peak[0] + c.mu_peak[1]);
-        ok[i] = 1;
-        for (int a = 0; a < 3; a++) { lo[a] = fminf(lo[a], raw[i][a]); hi[a] = fmaxf(hi[a], raw[i][a]); }
-    }
-    for (int i = 0; i < m->nitem; i++) if (ok[i]) {
+        int car = it->action == SHOP_DO_CAR ? it->a
+                : (it->action == SHOP_DO_ENGINE || it->action == SHOP_DO_GEARBOX) ? g_dbg.sel_car : -1;
+        if (car < 0 || car >= n || !ok[car]) continue;
         for (int a = 0; a < 3; a++)
-            m->item[i].stat[a] = hi[a] > lo[a] ? 0.25f + 0.75f * (raw[i][a] - lo[a]) / (hi[a] - lo[a]) : 0.75f;
-        m->item[i].has_stat = 1;
+            it->stat[a] = hi[a] > lo[a] ? 0.25f + 0.75f * (raw[car][a] - lo[a]) / (hi[a] - lo[a]) : 0.75f;
+        it->has_stat = 1; set++;
     }
-    int n = 0; for (int i = 0; i < m->nitem; i++) n += ok[i];
-    printf("shop: drivetrain stats for %d of %d cars\n", n, m->nitem);
+    printf("shop: drivetrain stats for %d items\n", set);
 }
 static int shop_rgb_is(const float a[3], const float b[3]) {
     return fabsf(a[0]-b[0]) < .002f && fabsf(a[1]-b[1]) < .002f && fabsf(a[2]-b[2]) < .002f;
@@ -7138,7 +7145,7 @@ int main(int argc, char **argv) {
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
-                if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE) shop_car_stats(&shop_menu, dataroot);
+                if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
                 continue;
@@ -8403,7 +8410,7 @@ int main(int argc, char **argv) {
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near >= 0 && !shop_ui_is_open(shop_ui) && g_dbg.wheel_brands) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
-                if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE) shop_car_stats(&shop_menu, dataroot);
+                if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 if (shop_open_opt >= 0) {
