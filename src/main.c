@@ -265,11 +265,12 @@ static int shop_item_fitted(const ShopItem *it) {
    room's turn on the turntable (deg, the car keeps facing the camera), the camera's distance behind the
    car and height, its aim above the car's base, the horizontal lens (rad), and whether the room's walls
    are one-sided. Body, specialties, graphics, performance, car lot, safe house. The car lot's rope posts
-   stand round the turntable where it is. Car Specialties is fitted to a retail frame (SHOP-07). */
+   stand round the turntable where it is. Car Specialties is fitted to a retail frame (SHOP-07). The
+   room turn and one-sided walls are kept for framings that need them; none does now. */
 typedef struct { float advance, yaw, back, up, aim, hfov; int one_sided; } ShopFraming;
 static const ShopFraming shop_framing[SHOP_KINDS] = {
     { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
-    {  3.0f, -9.0f, 13.0f, 1.55f, 1.0f, 0.464f, 1 },
+    {  4.0f,  0.0f, 10.0f, 1.45f, 0.95f, 0.68f, 0 },
     { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
     {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
     {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
@@ -320,6 +321,40 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
         o += 8 + (long)size;
     }
     if (n2_load_scene(d, len, &p->scene, keys, nkeys) <= 0) { free(d); return 0; }
+    /* An object matrix that scales (only AudioShop01's BACKDROP: 0.462 x 1.091 x 0.940) is not applied:
+       its floor, a separate unscaled object, spans exactly the backdrop's own unscaled box, and the
+       turntable base and side turntables only fit inside the unscaled room (SHOP-07). The scale is
+       taken back out of the vertices the loader placed. */
+    for (long o = 8; o + 8 <= len;) {
+        uint32_t tag, size; memcpy(&tag, d + o, 4); memcpy(&size, d + o + 4, 4);
+        if (o + 8 + (long)size > len) break;
+        if (tag == 0x80134010u) {
+            float m[16]; char name[64];
+            if (n2_obj_matrix(d, o + 8, o + 8 + (long)size, m)) {
+                n2_mesh_name(d, o + 8, o + 8 + (long)size, name, sizeof name);
+                float s[3];
+                for (int r = 0; r < 3; r++) s[r] = sqrtf(m[r*4]*m[r*4] + m[r*4+1]*m[r*4+1] + m[r*4+2]*m[r*4+2]);
+                int scaled = 0, told = 0;
+                for (int r = 0; r < 3; r++) if (fabsf(s[r] - 1.0f) > 0.02f && s[r] > 1e-3f) scaled = 1;
+                for (int i = 0; scaled && i < p->scene.count; i++) {
+                    N2Mesh *mm = &p->scene.meshes[i];
+                    if (strcmp(mm->sname, name)) continue;
+                    for (int v = 0; v < mm->nverts; v++) {
+                        float *x = &mm->verts[v*5], q[3] = { x[0] - m[12], x[1] - m[13], x[2] - m[14] };
+                        /* row-vector rows scaled by s: divide each row's contribution back out */
+                        float r0[3], r1[3], r2[3];
+                        for (int a = 0; a < 3; a++) { r0[a] = m[a] / (s[0]*s[0]); r1[a] = m[4+a] / (s[1]*s[1]); r2[a] = m[8+a] / (s[2]*s[2]); }
+                        float l[3] = { q[0]*r0[0] + q[1]*r0[1] + q[2]*r0[2], q[0]*r1[0] + q[1]*r1[1] + q[2]*r1[2], q[0]*r2[0] + q[1]*r2[1] + q[2]*r2[2] };
+                        /* l is the authored local point; put it back with the rotation alone */
+                        for (int a = 0; a < 3; a++) x[a] = (l[0]*m[a]/s[0] + l[1]*m[4+a]/s[1] + l[2]*m[8+a]/s[2]) + m[12+a];
+                    }
+                    if (!told++) printf("shop: %s keeps its authored size (object scale %.3f %.3f %.3f not applied)\n", name, s[0], s[1], s[2]);
+                }
+            }
+        }
+        o += 8 + (long)size;
+        if (tag == 0x80134000u) o = o - (long)size;   /* walk into the solid list */
+    }
     /* prelight alpha is on the 128 = opaque scale (the disc tops peak at 115, the floor at 184) */
     for (int i = 0; i < p->scene.count; i++) {
         N2Mesh *m = &p->scene.meshes[i];
