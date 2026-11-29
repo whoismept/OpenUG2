@@ -103,9 +103,11 @@ installing drives the same requests as the developer menu. Kits and parts are
 charged only once the engine has installed them; one it cannot attach costs
 nothing and the browser says why. What the shops install is kept per car in
 `garage.sav` (`src/garage.h`) and replayed when that car loads, and the last
-driven car is chosen at start unless `--car` names one. The browser's list column and dedicated screens
-such as `UI_GenericParts_Browser`, `UI_Paint` and `UI_CareerCarLot` are not bound
-yet, and prices are guesses (`PROVENANCE.md` SHOP-01..05). `make shop-test` needs
+driven car is chosen at start unless `--car` names one. Paint and rim-paint
+colours use the `UI_Paint` swatch grid (PAINT_SWATCH_1..60 tinted per colour, the
+authored highlight frame on the chosen one, its name and price fields). The
+browsers' vertical list column is not bound yet, and prices are guesses
+(`PROVENANCE.md` SHOP-01..06). `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
 The PC language files have a 16-byte string-table header; the reader accepted only
