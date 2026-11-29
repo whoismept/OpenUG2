@@ -68,17 +68,19 @@ struct ShopUi {
     unsigned move_serial; int move_dir;
     int pick;                     /* chosen item, delivered by update */
     char cash[32], price[48], total_text[32], notice[64], header[48];
+    char caption[GC_MAX][72];     /* screens without a price field: label and price in the caption */
     char status[256];
 };
 
 /* Item browsers: rims and the car lot keep UI_Rims_Browser, body work and every other part list
    UI_GenericParts_Browser (its slots are a pool, see gv_carousel_bind_pool). */
+static const char *specialty_screen(const ShopUi *u);
 static int generic_browser(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat) return 0;
     const ShopCategory *c = &u->menu->cat[u->cat];
     const ShopItem *first = c->count ? &u->menu->item[c->first] : NULL;
     return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
-           first->action != SHOP_DO_ENGINE && first->action != SHOP_DO_GEARBOX;
+           first->action != SHOP_DO_ENGINE && first->action != SHOP_DO_GEARBOX && !specialty_screen(u);
 }
 #define N_LOT_LOGO    0xB05DD708u    /* UI_CareerCarLot: 256x64 car logo box */
 #define N_LOT_BADGE   0x3E01AD1Du    /* 128x64 box beside it */
@@ -96,6 +98,14 @@ static int generic_browser(const ShopUi *u) {
 #define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
 
 static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
+/* Car Specialties: neon colours in the custom neon screen, trunk audio in the ICE shop screen. */
+static const char *specialty_screen(const ShopUi *u) {
+    if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat || !u->menu->cat[u->cat].count) return NULL;
+    const ShopItem *it = &u->menu->item[u->menu->cat[u->cat].first];
+    if (it->action == SHOP_DO_NEON) return "UI_CustomNeonMain.fng";
+    if (it->action == SHOP_DO_PART && it->a == 7 /* N2_PART_AUDIO */) return "UI_ICEMAIN.fng";
+    return NULL;
+}
 /* Engine and transmission levels use the performance package screen. */
 static int perf_packages(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat || !u->menu->cat[u->cat].count) return 0;
@@ -118,6 +128,7 @@ static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
     if (s == SU_ITEMS && perf_packages(u)) return "UI_ChoosePerformancePackage.fng";
+    if (s == SU_ITEMS && specialty_screen(u)) return specialty_screen(u);
     if (s == SU_ITEMS) return generic_browser(u) ? "UI_GenericParts_Browser.fng" : "UI_Rims_Browser.fng";
     switch (u->menu ? u->menu->kind : SHOP_BODY) {
     case SHOP_GRAPHICS: return "UI_ChoosePaintCategory.fng";
@@ -468,6 +479,13 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
             const ShopItem *it = &u->menu->item[c->first + u->off + i];
             e[i].tex = item_texture(u, it, c);
             e[i].label = it->label;
+            if (specialty_screen(u)) {   /* UI_CustomNeonMain / UI_ICEMAIN have no PRICE object */
+                const char *state = fitted && fitted(it) ? "Installed" : owned && owned(it) ? gv_text(&u->assets, K_PURCHASED, "Purchased") : NULL;
+                if (u->notice[0] && u->off + i == focused(u)) snprintf(u->caption[i], sizeof u->caption[i], "%s", u->notice);
+                else if (state) snprintf(u->caption[i], sizeof u->caption[i], "%s - %s", it->label, state);
+                else snprintf(u->caption[i], sizeof u->caption[i], "%s - $%d", it->label, it->price);
+                e[i].label = u->caption[i];
+            }
         }
         snprintf(u->header, sizeof u->header, "%s", c->title);
         header = u->header;
