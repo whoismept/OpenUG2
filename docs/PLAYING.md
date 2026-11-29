@@ -66,7 +66,7 @@ region with `--track`. For a closed-loop path directly, use
   balance is kept in `career.sav` in the config folder; `--no-career` turns it off.
 - Shops show on the minimap and in front of their doors as the original marks them:
   the shop's icon over a ring wave in coloured smoke. Stop in the ring and press the
-  Enter Race key, then Enter Shop. Left and Right move along the carousel, Enter
+  Enter Race key, then Enter Shop: the car moves into the shop's interior. Left and Right move along the carousel, Enter
   buys or installs, Escape goes back. Each item is paid for once; owned items
   install for free. What you install stays on the car in `garage.sav`, and the
   game starts with the car you drove last unless `--car` names one. Engine and

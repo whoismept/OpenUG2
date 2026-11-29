@@ -212,6 +212,7 @@ void shop_ui_open(ShopUi *u, ShopMenu *menu) {
     load_screen(u, SU_ENGAGE, 0);
 }
 int shop_ui_is_open(const ShopUi *u) { return u && u->want != SU_CLOSED; }
+int shop_ui_inside(const ShopUi *u) { return u && u->want != SU_CLOSED && u->want != SU_ENGAGE; }
 void shop_ui_close(ShopUi *u) {
     if (!u) return;
     drop_screen(u);

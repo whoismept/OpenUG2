@@ -26,6 +26,7 @@ void shop_ui_destroy(ShopUi *u);
 /* Shows the engage dialog for `menu` (borrowed until the shop closes). */
 void shop_ui_open(ShopUi *u, ShopMenu *menu);
 int  shop_ui_is_open(const ShopUi *u);
+int  shop_ui_inside(const ShopUi *u);                /* past the engage dialog: in the shop proper */
 void shop_ui_close(ShopUi *u);
 void shop_ui_key(ShopUi *u, int key);
 /* Advances the screens. Returns the item index (into menu->item) the player chose, or -1. `bank` is

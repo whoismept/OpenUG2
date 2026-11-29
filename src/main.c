@@ -217,6 +217,61 @@ static int shop_item_fitted(const ShopItem *it) {
     default:               return 0;
     }
 }
+/* The shop's interior: the retail platform scene the shop screens are shown over
+   (FRONTEND/PLATFORMS/<name>.BIN, a solid list plus its texture packs). */
+static const char *const shop_platform_file[SHOP_KINDS] = {
+    "PartsShop01", "AudioShop01", "PaintShop01", "PerfShop01", "CarLot01", "Crib01" };
+typedef struct { int kind; N2Scene scene; GpuMesh *gpu; RhiTexture *tex; unsigned char *mode; int ready; } ShopPlatform;
+static void shop_platform_free(ShopPlatform *p) {
+    if (p->gpu) free_scene_gpu(p->gpu, p->scene.count);
+    for (int i = 0; p->tex && i < p->scene.count; i++) {
+        int dup = 0;
+        for (int j = 0; j < i; j++) if (p->tex[j].id == p->tex[i].id) dup = 1;
+        if (!dup) rhi_texture_destroy(p->tex[i]);
+    }
+    free(p->tex); free(p->mode);
+    if (p->scene.meshes) n2_free_scene(&p->scene);
+    memset(p, 0, sizeof *p);
+    p->kind = -1;
+}
+static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
+    if (p->ready && p->kind == kind) return 1;
+    shop_platform_free(p);
+    char path[1024]; long len = 0;
+    snprintf(path, sizeof path, "%s/FRONTEND/PLATFORMS/%s.BIN", dataroot, shop_platform_file[kind]);
+    unsigned char *d = n2_read_file(path, &len);
+    if (!d) { fprintf(stderr, "shop: %s missing\n", path); return 0; }
+    if (n2_load_scene(d, len, &p->scene, NULL, 0) <= 0) { free(d); return 0; }
+    p->gpu = upload_scene(&p->scene);
+    p->tex = (RhiTexture *)calloc((size_t)p->scene.count, sizeof *p->tex);
+    p->mode = (unsigned char *)calloc((size_t)p->scene.count, 1);   /* the texture's authored usage: 0 opaque, 1 cutout, 2 blended */
+    int found = 0;
+    for (long o = 0; o + 8 <= len && p->tex;) {                  /* every top-level texture pack */
+        uint32_t tag, size; memcpy(&tag, d + o, 4); memcpy(&size, d + o + 4, 4);
+        if (o + 8 + (long)size > len) break;
+        if (tag == 0xB3300000u) {
+            N2Tpk tpk = n2_tpk_open(d + o, (long)size + 8);
+            for (int i = 0; i < p->scene.count; i++) {
+                if (p->tex[i].id) continue;
+                for (int j = 0; j < i; j++) if (p->scene.meshes[j].texkey == p->scene.meshes[i].texkey && p->tex[j].id) { p->tex[i] = p->tex[j]; p->mode[i] = p->mode[j]; }
+                if (p->tex[i].id) continue;
+                N2Tex t = {0};
+                if (n2_tpk_decode(d + o, (long)size + 8, tpk, p->scene.meshes[i].texkey, &t)) {
+                    p->tex[i] = upload_tex(&t); found++;
+                    p->mode[i] = (unsigned char)(t.usage > 2 ? 2 : t.usage);
+                }
+                free(t.rgb); free(t.alpha); free(t.dxt);
+            }
+            free(tpk.blk);
+        }
+        o += 8 + (long)size;
+    }
+    free(d);
+    p->kind = kind; p->ready = p->gpu != NULL;
+    printf("shop: %s interior, %d meshes, %d textures\n", shop_platform_file[kind], p->scene.count, found);
+    return p->ready;
+}
+
 static int shop_owned(const ShopItem *it) {
     return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
 }
@@ -6642,6 +6697,8 @@ int main(int argc, char **argv) {
     char shop_track[64] = "";
     static ShopMenu shop_menu;
     ShopUi *shop_ui = NULL;   /* created on the first shop visit */
+    static ShopPlatform shop_room = { .kind = -1 };
+    float shop_room_spin = 0.0f;
     const char *shop_notice = NULL;
     if (career_on && career_path(career_file, sizeof career_file)) {
         int loaded = career_load(&career, career_file);
@@ -9559,10 +9616,19 @@ int main(int argc, char **argv) {
         }
         float render_landing=shake_before+render_alpha*(shake_now-shake_before);
 
+        /* Inside a shop the car stands in the shop's own interior: the platform scene
+           replaces the street, as the original moves the car into the shop. */
+        int showroom = shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
         /* camera: menu = slow orbit around the parked car; else chase cam */
         float want[3];
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
-        if (race_state == 3) {              /* orbit the parked car, framing the city around it */
+        if (showroom) {                     /* slow orbit inside the shop */
+            shop_room_spin += 0.004f*frame_scale;
+            float a = render_player.head + 2.3f + 0.6f*sinf(shop_room_spin);
+            want[0] = render_player.pos[0] + cosf(a)*6.2f;
+            want[1] = render_player.pos[1] + sinf(a)*6.2f;
+            want[2] = render_player.pos[2] + 1.7f;
+        } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
             want[1] = render_player.pos[1] + sinf(menuspin)*16.0f;
@@ -9600,7 +9666,7 @@ int main(int argc, char **argv) {
         /* Normalize the chase spring to elapsed time, independently of FPS. */
         float k = g_dbg.chase_stiffness; if (k < 0.02f) k = 0.02f; if (k > 1.0f) k = 1.0f;
         k=1-powf(1-k,frame_scale);
-        if (orbit_active || shotyaw < 1e8f) k = 1.0f;   /* capture pose must be exact, not eased */
+        if (orbit_active || shotyaw < 1e8f || showroom) k = 1.0f;   /* capture pose must be exact, not eased */
         static float camtgt[3]; static int camtgt_init = 0;
         float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+1.5f };  /* car centre, slightly up */
         if (!camtgt_init) { camtgt[0]=idealtgt[0]; camtgt[1]=idealtgt[1]; camtgt[2]=idealtgt[2]; camtgt_init=1; }
@@ -9702,7 +9768,9 @@ int main(int argc, char **argv) {
            into exactly what the horizon shows */
         rhi_cmd_clear_main((const float[4]){g_dbg.fog_r, g_dbg.fog_g, g_dbg.fog_b, 1}, 1.0f);
         ug2_vec3(rp.p->uFogColor, g_dbg.fog_r, g_dbg.fog_g, g_dbg.fog_b);
-        rp.p->uFogDensity = g_dbg.fog_density;
+        rp.p->uFogDensity = showroom ? 0.0f : g_dbg.fog_density;
+        int room_saved_track = g_dbg.show_track, room_saved_nai = draw_nai;
+        if (showroom) { g_dbg.show_track = 0; draw_nai = 0; }
         rp.p->uUVCheck = (float)g_dbg.show_uv_checker;
         float weather_time = shot ? (float)pf_frame/60.0f : (SDL_GetTicks()-t0)*0.001f;
         rp.p->uWeatherTime = weather_time;
@@ -10258,6 +10326,32 @@ int main(int argc, char **argv) {
             ug2_copy(rp.p->uMVP, MVP, 16);
         }
 
+        if (showroom) {   /* the shop interior, the car on its front turntable (DISC01, centre 0,5.4) */
+            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);
+            float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+            M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
+            M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
+            M[14] = render_player.pos[2] - 0.2f;
+            UG2Params saved = *rp.p;
+            float MV[16]; mat_mul(MVP, M, MV); ug2_copy(rp.p->uMVP, MV, 16);
+            render_model(&rp, M);
+            rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
+            rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
+            rp.p->uAmbient = 1.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;
+            for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
+                if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
+                for (int i = 0; i < shop_room.scene.count; i++) {
+                    if ((shop_room.mode[i] == 2) != pass) continue;
+                    rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
+                    rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
+                    rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
+                    ug2_vec3(rp.p->uColor, .6f, .6f, .62f);
+                    rhi_cmd_bind_texture(0, shop_room.tex[i]);
+                    render_draw_gpumesh(&shop_room.gpu[i]); g_dbg.drawn++;
+                }
+            }
+            *rp.p = saved;
+        }
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
@@ -10318,7 +10412,7 @@ int main(int argc, char **argv) {
                bumper, as the retail night capture shows, brighter under braking.
                Night only; an additive pool in daylight reads as a bug. */
             if (!player_hidden && g_dbg.night_mode && g_dbg.show_lights && lighting.glow &&
-                g_dbg.tail_glow > 0.001f) {
+                g_dbg.tail_glow > 0.001f && !showroom) {
                 int braking = stage1_active ? g_stage1.drivetrain.brake>.1f || handbrake
                                             : (throttle < -0.1f && speed > 0.01f) || handbrake;
                 float rear[6] = { carbb[0]-1.1f, carbb[1], carbb[2], carbb[0]+1.7f, carbb[4], carbb[5] };
@@ -12768,6 +12862,7 @@ int main(int argc, char **argv) {
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
         }
+        g_dbg.show_track = room_saved_track; draw_nai = room_saved_nai;
         pf_mark(PF_POST_DRAW); pf_gpu(pf_frame,-1);
         rhi_frame_end();
         pf_mark(PF_SWAP);
@@ -12872,6 +12967,7 @@ int main(int argc, char **argv) {
     rhi_buffer_destroy(wall_debug_vbo);
     free_headlight_shadows(&headlight_shadows);
     shop_ui_destroy(shop_ui);
+    shop_platform_free(&shop_room);
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();

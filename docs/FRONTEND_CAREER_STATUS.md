@@ -78,7 +78,14 @@ asks to enter, a category carousel follows (`UI_ChooseCustomizeCategory`,
 `UI_ChoosePaintCategory`, `UI_ChoosePerformanceCategory`, `UI_CareerCrib`) and
 the items are browsed in `UI_GenericParts_Browser.fng` (body work, specialties,
 paint, performance; its carousel is a pool of same-named slots), `UI_Rims_Browser.fng`
-(rims) and `UI_CareerCarLot.fng` (one car at a time with its logo).
+(rims) and `UI_CareerCarLot.fng` (one car at a time with its logo). Past the engage
+dialog the street is replaced by the shop's own interior, the retail platform
+scene `FRONTEND/PLATFORMS/<name>.BIN` (PartsShop01 for the Body Shop,
+AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
+texture packs are loaded on entry, the car stands on the front turntable
+(DISC01) and the camera circles it; traffic, the HUD and the street are not
+drawn. The car lot still shows the player's car on the turntable, not the car
+being browsed.
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
 `PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
 markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases
