@@ -106,8 +106,9 @@ nothing and the browser says why. What the shops install is kept per car in
 driven car is chosen at start unless `--car` names one. Paint and rim-paint
 colours use the `UI_Paint` swatch grid (PAINT_SWATCH_1..60 tinted per colour, the
 authored highlight frame on the chosen one, its name and price fields). The
-browsers' vertical list column is not bound yet, and prices are guesses
-(`PROVENANCE.md` SHOP-01..06). `make shop-test` needs
+browsers' vertical column lists the items as its pool of dots around the chosen
+one in the U2_mini_icon_backing, with the arrows hidden at either end. Prices are
+guesses (`PROVENANCE.md` SHOP-01..06). `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
 The PC language files have a 16-byte string-table header; the reader accepted only

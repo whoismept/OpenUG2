@@ -448,6 +448,28 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
     }
     gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
+    if (u->shown == SU_ITEMS) {   /* the browsers' vertical column: one dot per item, the chosen one in its backing */
+        int box = ug_scene_find_name(&u->scr.scene, 0xD82B4A08u);   /* U2_mini_icon_backing at the column's centre */
+        int up = ug_scene_find_name(&u->scr.scene, 0x640F0F22u), dn = ug_scene_find_name(&u->scr.scene, 0x640F0F23u);
+        int count = u->menu->cat[u->cat].count, f = focused(u);
+        if (box >= 0 && up >= 0 && dn >= 0) {
+            float cx = u->scr.scene.nodes[box].we, cy = u->scr.scene.nodes[box].wf;
+            float top = u->scr.scene.nodes[up].wf + 16.0f, bottom = u->scr.scene.nodes[dn].wf - 16.0f;
+            int dot = 0;
+            for (int i = 0; i < u->scr.scene.n; i++) {
+                if (!u->scr.scene.nodes[i].obj || u->scr.scene.nodes[i].obj->name_hash != 0x0937E8F1u) continue;   /* the dot pool */
+                int item = f + (dot % 2 ? (dot + 1) / 2 : -(dot / 2));   /* 0, -1, +1, -2, +2 ... around the chosen item */
+                float y = cy + (float)(item - f) * 18.0f;
+                int show = dot > 0 && item >= 0 && item < count && y >= top && y <= bottom;
+                u->scr.scene.nodes[i].app_hidden = !show;
+                if (show) ug_scene_app_set_world_pos(&u->scr.scene, i, cx, y);
+                dot++;
+            }
+            u->scr.scene.nodes[up].app_hidden = f <= 0;
+            u->scr.scene.nodes[dn].app_hidden = f >= count - 1;
+            ug_scene_relayout(&u->scr.scene);
+        }
+    }
     return pick;
 }
 
