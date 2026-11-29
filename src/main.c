@@ -94,6 +94,83 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
         shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v, stock ? 0 : shop_price(SHOP_DO_PART, 0));
     }
 }
+static unsigned char *load_global_car_data(const char *root, long *len);
+/* Car Specialties options, named as the car part pool in GLOBALB names them (SHOP-09). */
+static const char *const spec_headlight[] = { "Stock", "Xenon", "Bright White", "Bright Xenon", "Bright Red", "Bright Blue",
+                                             "Bright Green", "Bright Purple", "Bright Yellow" };
+static const float spec_headlight_rgb[][3] = { {1,1,1}, {.82f,.90f,1}, {1.15f,1.15f,1.15f}, {.85f,1.0f,1.25f}, {1.2f,.30f,.25f},
+                                               {.35f,.55f,1.25f}, {.35f,1.2f,.45f}, {.85f,.40f,1.2f}, {1.2f,1.05f,.40f} };
+static const char *const spec_hydraulics[] = { "No Hydraulics", "Lvl 1 Hydraulics", "Lvl 2 Hydraulics", "Lvl 3 Hydraulics" };
+static const char *const spec_doors[] = { "Stock", "Scissor", "Suicide" };
+/* purge nozzles: bit 0 left hood, 1 right hood, 2 left wheel, 3 right wheel */
+static const struct { const char *name; int type, mask; } spec_purge[] = {
+    { "No Purge", 0, 0 }, { "Type 1 All Nozzles", 1, 15 },
+    { "Type 2 All Nozzles", 2, 15 }, { "Type 2 Both Hood Nozzles", 2, 3 }, { "Type 2 Both Wheel Nozzles", 2, 12 },
+    { "Type 2 Both Left Nozzles", 2, 5 }, { "Type 2 Both Right Nozzles", 2, 10 }, { "Type 2 Upper Left Lower Right", 2, 9 },
+    { "Type 2 Upper Right Lower Left", 2, 6 }, { "Type 2 Left Hood Nozzle", 2, 1 }, { "Type 2 Right Hood Nozzle", 2, 2 },
+    { "Type 2 Left Wheel Nozzle", 2, 4 }, { "Type 2 Right Wheel Nozzle", 2, 8 },
+    { "Type 3 All Nozzles", 3, 15 }, { "Type 3 Both Hood Nozzles", 3, 3 }, { "Type 3 Both Wheel Nozzles", 3, 12 },
+    { "Type 3 Both Left Nozzles", 3, 5 }, { "Type 3 Both Right Nozzles", 3, 10 }, { "Type 3 Upper Left Lower Right", 3, 9 },
+    { "Type 3 Upper Right Lower Left", 3, 6 }, { "Type 3 Left Hood Nozzle", 3, 1 }, { "Type 3 Right Hood Nozzle", 3, 2 },
+    { "Type 3 Left Wheel Nozzle", 3, 4 }, { "Type 3 Right Wheel Nozzle", 3, 8 } };
+/* window tints: the pool's names, coloured by the WINDSHIELD_TINT_* material records (0x135200) of the
+   same level: LIGHT = L1, MEDIUM = L1_M*, DARK = L2, DARK PEARL = L3 (counts match one to one) */
+static const struct { const char *name, *record; float depth; } spec_tint[] = {
+    { "Stock Window Tint", NULL, 0 },
+    { "Light Black", "L1_BLACK", .35f }, { "Light Green", "L1_GREEN", .35f },
+    { "Medium Black", "L1_MBLACK", .55f }, { "Medium Green", "L1_MGREEN", .55f }, { "Medium Blue", "L1_MBLUE", .55f }, { "Medium Red", "L1_MRED", .55f },
+    { "Dark Black", "L2_BLACK", .75f }, { "Dark Green", "L2_GREEN", .75f }, { "Dark Blue", "L2_BLUE", .75f }, { "Dark Red", "L2_RED", .75f },
+    { "Dark Yellow", "L2_YELLOW", .75f }, { "Dark Aqua", "L2_AQUA", .75f }, { "Dark Coral", "L2_PINK", .75f }, { "Dark Orange", "L2_ORANGE", .75f },
+    { "Dark Magenta", "L2_LAVENDER", .75f }, { "Dark Lime", "L2_LIME", .75f }, { "Dark Purple", "L2_GRAPE", .75f }, { "Dark Gold", "L2_GOLD", .75f },
+    { "Dark Pearl Black", "L3_BLACK", .9f }, { "Dark Pearl Green", "L3_GREEN", .9f }, { "Dark Pearl Blue", "L3_BLUE", .9f }, { "Dark Pearl Red", "L3_RED", .9f },
+    { "Dark Pearl Yellow", "L3_YELLOW", .9f }, { "Dark Pearl Aqua", "L3_AQUA", .9f }, { "Dark Pearl Coral", "L3_PINK", .9f }, { "Dark Pearl Orange", "L3_ORANGE", .9f },
+    { "Dark Pearl Magenta", "L3_LAVENDER", .9f }, { "Dark Pearl Lime", "L3_LIME", .9f }, { "Dark Pearl Purple", "L3_GRAPE", .9f }, { "Dark Pearl Gold", "L3_GOLD", .9f } };
+#define SPEC_TINTS ((int)(sizeof spec_tint / sizeof *spec_tint))
+static float g_tint_rgb[SPEC_TINTS][3]; static int g_tint_ready;
+/* The tint colour: floats 1..3 after the record's +0x40 (its diffuse colour), normalised to a peak of 1. */
+static void spec_tint_load(const char *dataroot) {
+    if (g_tint_ready) return;
+    g_tint_ready = 1;
+    long len = 0; unsigned char *d = load_global_car_data(dataroot, &len);
+    int got = 0;
+    for (int i = 1; d && i < SPEC_TINTS; i++) {
+        char name[48]; snprintf(name, sizeof name, "WINDSHIELD_TINT_%s", spec_tint[i].record);
+        g_tint_rgb[i][0] = g_tint_rgb[i][1] = g_tint_rgb[i][2] = .2f;
+        for (long o = 0; o + 0x60 < len; o++) {
+            if (d[o] != 'W' || memcmp(d + o, name, strlen(name) + 1)) continue;
+            long payload = o - 0x14;
+            uint32_t tag; memcpy(&tag, d + payload - 8, 4);
+            if (payload < 8 || tag != 0x00135200u) continue;
+            float c[3]; memcpy(c, d + payload + 0x44, sizeof c);
+            float mx = fmaxf(c[0], fmaxf(c[1], c[2]));
+            if (!(mx > 0.01f) || !isfinite(mx)) { mx = 1; c[0] = c[1] = c[2] = .15f; }
+            for (int a = 0; a < 3; a++) g_tint_rgb[i][a] = fminf(1.0f, fmaxf(0.0f, c[a] / mx));
+            got++; break;
+        }
+    }
+    free(d);
+    printf("shop: %d of %d window tint records\n", got, SPEC_TINTS - 1);
+}
+static void spec_category(ShopMenu *m, const char *title, const char *icon, int slot, int n, const char *(*name)(int), int (*level)(int)) {
+    char car[32], key[48]; shop_key_text(car, sizeof car, g_dbg.car_name);
+    shop_menu_category(m, title);
+    shop_set_icon(m->cat[m->ncat - 1].icon, icon);
+    for (int i = 0; i < n; i++) {
+        snprintf(key, sizeof key, "%s/SPEC/%d/%d", car, slot, i);
+        ShopItem *it = shop_menu_item(m, name(i), i ? key : "", SHOP_DO_SPECIAL, slot, i, i ? shop_price(SHOP_DO_SPECIAL, level(i)) : 0);
+        if (it) shop_set_icon(it->icon, icon);
+    }
+}
+static const char *spec_headlight_name(int i) { return spec_headlight[i]; }
+static const char *spec_hydraulics_name(int i) { return spec_hydraulics[i]; }
+static const char *spec_doors_name(int i) { return spec_doors[i]; }
+static const char *spec_purge_name(int i) { return spec_purge[i].name; }
+static const char *spec_tint_name(int i) { return spec_tint[i].name; }
+static int spec_level_one(int i) { return i > 2 ? 2 : 1; }
+static int spec_level_index(int i) { return i; }
+static int spec_level_doors(int i) { (void)i; return 4; }
+static int spec_level_purge(int i) { return spec_purge[i].type; }
+static int spec_level_tint(int i) { return spec_tint[i].depth > .8f ? 3 : spec_tint[i].depth > .6f ? 2 : 1; }
 static void shop_build(ShopMenu *m, int site, int kind, const Career *career, int career_on) {
     char car[32]; shop_key_text(car, sizeof car, g_dbg.car_name);
     char key[48], label[40];
@@ -139,6 +216,12 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                                             shop_price(SHOP_DO_NEON, 0));
             if (it) snprintf(it->icon, sizeof it->icon, "NEON_COLOR%d", i + 1);
         }
+        spec_category(m, "Headlights", "VISUAL_PART_HEAD_LIGHT_", SPEC_HEADLIGHT, 9, spec_headlight_name, spec_level_one);
+        spec_category(m, "Hydraulics", "VISUAL_PART_HYDRAULICS", SPEC_HYDRAULICS, 4, spec_hydraulics_name, spec_level_index);
+        spec_category(m, "Doors", "VISUAL_PART_SCISSOR_DOO", SPEC_DOORS, 3, spec_doors_name, spec_level_doors);
+        spec_category(m, "Nitrous Purge", "VISUAL_PART_NOS_PURGE", SPEC_PURGE, (int)(sizeof spec_purge / sizeof *spec_purge),
+                      spec_purge_name, spec_level_purge);
+        spec_category(m, "Window Tint", "VISUAL_PART_WINDOW_TINT", SPEC_TINT, SPEC_TINTS, spec_tint_name, spec_level_tint);
     } else if (kind == SHOP_GRAPHICS) {
         shop_menu_category(m, "Paint");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
@@ -258,6 +341,7 @@ static int shop_item_fitted(const ShopItem *it) {
     case SHOP_DO_ENGINE:   return it->a == g_dbg.perf_power_level;
     case SHOP_DO_GEARBOX:  return it->a == g_dbg.perf_transmission_level;
     case SHOP_DO_CAR:      return it->a == g_dbg.sel_car && shop_owned(it);   /* a previewed car is not yet yours */
+    case SHOP_DO_SPECIAL:  return it->a >= 0 && it->a < SPEC_COUNT && g_dbg.spec[it->a] == it->b;
     default:               return 0;
     }
 }
@@ -418,10 +502,21 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_RIMPAINT: f->rim_on = it->a != 0; memcpy(f->rim, it->rgb, sizeof f->rim); break;
     case SHOP_DO_ENGINE:   f->engine = it->a; break;
     case SHOP_DO_GEARBOX:  f->gearbox = it->a; break;
+    case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
     default: return;
     }
     cam_mkdir_parents(g_garage_file);
     if (!garage_save(&g_garage, g_garage_file)) fprintf(stderr, "Garage: could not write %s\n", g_garage_file);
+}
+/* Fit a Car Specialties option; the tint carries its colour and depth for the glass pass. */
+static void spec_set(int slot, int option) {
+    if (slot < 0 || slot >= SPEC_COUNT || option < 0) return;
+    g_dbg.spec[slot] = option;
+    if (slot == SPEC_TINT) {
+        int k = option < SPEC_TINTS ? option : 0;
+        g_dbg.tint_dark = spec_tint[k].depth;
+        memcpy(g_dbg.tint_rgb, g_tint_rgb[k], sizeof g_dbg.tint_rgb);
+    }
 }
 static void shop_apply(const ShopItem *it) {
     if (!g_shop_txn) shop_remember(it);
@@ -436,6 +531,7 @@ static void shop_apply(const ShopItem *it) {
     case SHOP_DO_ENGINE:   g_dbg.perf_power_level = it->a; break;
     case SHOP_DO_GEARBOX:  g_dbg.perf_transmission_level = it->a; break;
     case SHOP_DO_CAR:      if (it->a != g_dbg.sel_car) g_shop_want_car = it->a; break;
+    case SHOP_DO_SPECIAL:  spec_set(it->a, it->b); break;
     default: break;
     }
 }
@@ -7225,6 +7321,7 @@ int main(int argc, char **argv) {
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                spec_tint_load(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
@@ -8458,6 +8555,7 @@ int main(int argc, char **argv) {
                 snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
                 if (!first_load) {   /* another car: its own look, not the previous car's paint and neon */
                     g_dbg.paint_override = 0; g_dbg.neon_on = 0;
+                    for (int s = 0; s < SPEC_COUNT; s++) spec_set(s, 0);
                     g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
                 }
                 char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
@@ -8477,6 +8575,8 @@ int main(int argc, char **argv) {
                     if (f->vinyl >= 0) { g_dbg.vinyl_catalog_request = !g_dbg.vinyl_catalog_ready; g_dbg.vinyl_request = f->vinyl; }
                     if (f->engine >= 0) g_dbg.perf_power_level = f->engine;
                     if (f->gearbox >= 0) g_dbg.perf_transmission_level = f->gearbox;
+                    spec_tint_load(dataroot);
+                    for (int s = 0; s < SPEC_COUNT; s++) if (f->spec[s] >= 0) spec_set(s, f->spec[s]);
                     printf("Garage: restoring %s\n", f->car);
                 }
             }
@@ -8497,6 +8597,7 @@ int main(int argc, char **argv) {
                engage dialog, -1 enters the shop, N >= 0 opens category N, M then chooses item M. */
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near >= 0 && !shop_ui_is_open(shop_ui) && g_dbg.wheel_brands) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                spec_tint_load(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
@@ -10476,8 +10577,10 @@ int main(int argc, char **argv) {
         if (original_lights && beam_gain > 0 && g_dbg.show_track && (passmode == 0 || passmode == 1)) {
             float origin[3], fwd[3], right[3], size[2];
             float corners[(RENDER_POOL_ROWS+1)*(RENDER_POOL_COLS+1)*3];
+            int hl = g_dbg.spec[SPEC_HEADLIGHT] > 0 && g_dbg.spec[SPEC_HEADLIGHT] < 9 ? g_dbg.spec[SPEC_HEADLIGHT] : 0;   /* bulbs (SHOP-09) */
             render_pool = (RenderPool){ g_dbg.pool_length, g_dbg.pool_width, g_dbg.pool_lead,
-                { g_dbg.pool_tint[0], g_dbg.pool_tint[1], g_dbg.pool_tint[2] }, g_dbg.pool_strength };
+                { g_dbg.pool_tint[0]*spec_headlight_rgb[hl][0], g_dbg.pool_tint[1]*spec_headlight_rgb[hl][1], g_dbg.pool_tint[2]*spec_headlight_rgb[hl][2] },
+                g_dbg.pool_strength };
             render_headlight_pool_frame(lamp_model, long_beam, origin, fwd, right, size);
             for (int a = 0; a <= RENDER_POOL_ROWS; a++)
                 for (int b = 0; b <= RENDER_POOL_COLS; b++) {
@@ -10728,6 +10831,8 @@ int main(int argc, char **argv) {
                ride may sit slightly lower for a per-car stock suspension tune;
                both use the same interpolated contact and suspension snapshot. */
             float ride = car_body_ride;   /* body collision envelope uses this ride */
+            if (showroom && g_dbg.spec[SPEC_HYDRAULICS] > 0)   /* the shop shows the hydraulics working (SHOP-09) */
+                ride += 0.05f * (float)g_dbg.spec[SPEC_HYDRAULICS] * fabsf(sinf(weather_time * 2.2f));
             float bodypos[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2] };
             mat_car(bodypos, render_player.head, body_up, ride, Model);
             if(render_dynamic_body)drive_presentation_model(&dynamic_render,car_body_ride-car_ride,Model);
@@ -11226,6 +11331,11 @@ int main(int argc, char **argv) {
                     rp.p->uAlpha = window?.46f:g_dbg.headlight_lens_alpha;
                     if(window)ug2_vec3(rp.p->uColor, .020f, .024f, .032f);
                     else ug2_vec3(rp.p->uColor, .30f, .32f, .34f);
+                    if(window && g_dbg.tint_dark > 0.0f) {   /* window tint (SHOP-09): the record's colour, deeper with its level */
+                        float k = .10f + .18f * (1.0f - g_dbg.tint_dark);
+                        ug2_vec3(rp.p->uColor, g_dbg.tint_rgb[0]*k, g_dbg.tint_rgb[1]*k, g_dbg.tint_rgb[2]*k);
+                        rp.p->uAlpha = .46f + .48f * g_dbg.tint_dark;
+                    }
 #ifdef DEBUG_UI
                     rhi_cmd_bind_pipeline(window && g_dbg.insp_glass_depth ? cpipe.glass_depth : cpipe.glass);
                     int selected=g_dbg.insp_sel==i;
@@ -11242,6 +11352,66 @@ int main(int argc, char **argv) {
                 }
                 rp.p->uUnlit = 0.0f;rp.p->uAlpha = 1.0f;
                 rp.p->uFresnel = 0.0f;
+            }
+            /* The neon tubes themselves: thin lit bars round the underbody, front, rear and both sides, in the
+               neon's colour (the retail Car Specialties frame shows the rear one under the bumper, SHOP-08). */
+            if (!player_hidden && g_dbg.neon_on && g_dbg.neon_str > 0.001f) {
+                rhi_cmd_bind_pipeline(cpipe.halo);
+                rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 0.0f; rp.p->uAlpha = 1.0f;
+                ug2_vec3(rp.p->uColor, fminf(1, g_dbg.neon_col[0]*1.4f), fminf(1, g_dbg.neon_col[1]*1.4f), fminf(1, g_dbg.neon_col[2]*1.4f));
+                /* each tube a vertical strip (along, then up) just under the sills and bumpers */
+                float z = carbb[2] + 0.30f, th = 0.05f, in = 0.30f,   /* at the body's lower edge, above the tyre bottoms */ wy = carbb[4]-carbb[1]-2*in, lx = carbb[3]-carbb[0]-2*in;
+                const float tube[4][9] = {
+                    { carbb[0]+in, carbb[1]+in, z,   0, wy, 0,   0, 0, th },   /* rear */
+                    { carbb[3]-in, carbb[1]+in, z,   0, wy, 0,   0, 0, th },   /* front */
+                    { carbb[0]+in, carbb[1]+in, z,   lx, 0, 0,   0, 0, th },   /* right */
+                    { carbb[0]+in, carbb[4]-in, z,   lx, 0, 0,   0, 0, th } };  /* left */
+                for (int k = 0; k < 4; k++) {
+                    const float *q = tube[k]; float M[16] = {0}, MV[16];
+                    for (int a = 0; a < 3; a++) {
+                        M[a]    = Model[a]*q[3] + Model[4+a]*q[4] + Model[8+a]*q[5];
+                        M[4+a]  = Model[a]*q[6] + Model[4+a]*q[7] + Model[8+a]*q[8];
+                        M[8+a]  = Model[8+a];
+                        M[12+a] = Model[a]*q[0] + Model[4+a]*q[1] + Model[8+a]*q[2] + Model[12+a];
+                    }
+                    M[15] = 1;
+                    mat_mul(MVP, M, MV); ug2_copy(rp.p->uMVP, MV, 16);
+                    render_draw_gpumesh(&quad); g_dbg.drawn++;
+                }
+                rp.p->uUnlit = 0.0f;
+                ug2_copy(rp.p->uMVP, MVPc, 16); render_model(&rp, Model);
+            }
+            /* Nitrous purge: in the shop the fitted nozzles fire a short burst every few seconds (SHOP-09). */
+            int purge = g_dbg.spec[SPEC_PURGE];
+            if (!player_hidden && showroom && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id) {
+                float cyc = fmodf(weather_time, 3.0f);
+                if (cyc < 1.1f) {
+                    static RenderSprite jet[4 * 24]; int nj = 0;
+                    float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
+                    float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz}, rt[3]={ld[1],-ld[0],0};
+                    float rl=sqrtf(rt[0]*rt[0]+rt[1]*rt[1]); if(rl<1e-4f)rl=1; rt[0]/=rl; rt[1]/=rl;
+                    float up[3]={rt[1]*ld[2], -rt[0]*ld[2], rt[0]*ld[1]-rt[1]*ld[0]};
+                    float fx = carbb[3] - 0.35f, hw = 0.5f * (carbb[4] - carbb[1]);
+                    for (int n = 0; n < 4; n++) {
+                        if (!(spec_purge[purge].mask & (1 << n))) continue;
+                        int wheel = n >= 2; float side = (n & 1) ? -1.0f : 1.0f;   /* left is +y */
+                        float o[3] = { wheel ? carbb[3] - 0.9f : fx - 0.6f, side * (wheel ? hw : hw * 0.45f), wheel ? carbb[2] + 0.35f : carbb[5] - 0.05f };
+                        float d[3] = { wheel ? 0.2f : 0.5f, side * (wheel ? 1.0f : 0.15f), wheel ? 0.25f : 1.0f };
+                        for (int k = 0; k < 24; k++) {
+                            float u = fmodf(cyc * 2.6f + k / 24.0f, 1.0f), len = (1.8f + 0.6f * spec_purge[purge].type) * u;
+                            float lp[3] = { o[0] + d[0]*len, o[1] + d[1]*len, o[2] + d[2]*len }, w[3];
+                            for (int a = 0; a < 3; a++) w[a] = Model[a]*lp[0] + Model[4+a]*lp[1] + Model[8+a]*lp[2] + Model[12+a];
+                            RenderSprite *s = &jet[nj++]; float size = 0.25f + 1.1f * u;
+                            for (int a = 0; a < 3; a++) { s->c[a] = w[a]; s->ax[a] = rt[a]*size*.5f; s->ay[a] = up[a]*size*.5f; }
+                            static const float cell[4][4] = { {0,0,.5f,.5f}, {.5f,0,1,.5f}, {0,.5f,.5f,1}, {.5f,.5f,1,1} };
+                            memcpy(s->uv, cell[k & 3], sizeof s->uv);
+                            s->rgba[0] = s->rgba[1] = s->rgba[2] = 245;
+                            s->rgba[3] = (unsigned char)(255 * (1.0f - u) * fminf(1.0f, (1.1f - cyc) * 4.0f));
+                        }
+                    }
+                    if (nj) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[1], jet, nj, MVP, 0);
+                    ug2_copy(rp.p->uMVP, MVPc, 16); render_model(&rp, Model);
+                }
             }
             rp.p->uClearcoat = 0.0f;
             /* Headlight/taillight bloom: a soft camera-facing additive halo over

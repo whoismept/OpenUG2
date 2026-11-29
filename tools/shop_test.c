@@ -128,6 +128,20 @@ int main(int argc, char **argv) {
         CHECK(shop_fx_defs_from_bundle(d, (long)sizeof d, def) == 0, "a record count past the chunk is refused");
     }
 
+    /* garage: the specialties survive a save and load; a line without them still reads */
+    {
+        Garage g; garage_new(&g);
+        GarageFit *f = garage_fit(&g, "RX8");
+        f->spec[SPEC_TINT] = 9; f->spec[SPEC_HEADLIGHT] = 4;
+        CHECK(garage_save(&g, "build/garage_spec.sav") == 1, "garage with specialties saves");
+        Garage h; CHECK(garage_load(&h, "build/garage_spec.sav") == 1, "and loads");
+        const GarageFit *r = garage_find(&h, "RX8");
+        CHECK(r && r->spec[SPEC_TINT] == 9 && r->spec[SPEC_HEADLIGHT] == 4 && r->spec[SPEC_DOORS] == -1, "specialties kept");
+        FILE *o = fopen("build/garage_old.sav", "w");
+        if (o) { fprintf(o, "openug2-garage 1\ncar MIATA kit -1 parts -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 wheel -1 -1 paint -1 0 0 0 neon -1 0 0 0 rim -1 0 0 0 vinyl -1 perf -1 -1\n"); fclose(o); }
+        CHECK(garage_load(&h, "build/garage_old.sav") == 1 && garage_find(&h, "MIATA")->spec[0] == -1, "older garage files still load");
+        CHECK(shop_price(SHOP_DO_SPECIAL, 2) > shop_price(SHOP_DO_SPECIAL, 1), "specialty price rises with level");
+    }
     CHECK(shop_price(SHOP_DO_ENGINE, 3) == 3000 && shop_price(SHOP_DO_NONE, 0) == 0, "engine price scales with level");
 
     static Career cr; career_new(&cr);

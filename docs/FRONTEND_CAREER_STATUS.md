@@ -97,7 +97,11 @@ Continue, Quit Game) sits under the shop screens except where a screen keeps the
 bottom strip; the floors reflect the room (the room mirrored under the floor's
 own glaze), and a fitted neon lights the turntable (SHOP-08). The bar's buttons
 are drawn only: Back and Continue are the Escape and Enter keys, Quit Game is
-not wired. Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
+not wired. Car Specialties also sells Headlights, Hydraulics, Doors, Nitrous
+Purge and Window Tint (the retail names and icons); tint colours come from the
+game's own tint material records, headlights recolour the beam, hydraulics and
+purge show on the turntable, and every choice is kept per car in `garage.sav`.
+Doors are recorded but do not open the car (SHOP-09). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
 switched in on the turntable (the engine's in-process car switch, position
 kept); leaving without buying or selecting it brings back the car you came in
 with, and a switched car starts with its own look rather than the previous

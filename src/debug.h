@@ -307,6 +307,8 @@ typedef struct {
     /* --- neon underglow (a real customization, not a diagnostic) --- */
     int   neon_on;          /* 1 = project the underglow pool */
     float neon_col[3];      /* emission colour */
+    int   spec[5];          /* Car Specialties fitted, per SPEC_* (shop.h): option index, 0 stock */
+    float tint_rgb[3], tint_dark;   /* window tint colour and depth (0 stock) from the tint record */
     float neon_str;         /* intensity */
 
     /* --- diagnostics --- */

@@ -26,6 +26,7 @@ typedef struct {
     int rim_on; float rim[3];
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
     int engine, gearbox;         /* -1 unchanged, 0..3 */
+    int spec[5];                 /* Car Specialties (SPEC_*): -1 unchanged, else the option */
 } GarageFit;
 
 typedef struct {
@@ -45,6 +46,7 @@ static void garage_fit_clear(GarageFit *f, const char *car) {
     f->wheel_brand = f->wheel_style = -1;
     f->paint_on = f->neon_on = f->rim_on = -1;
     f->vinyl = f->engine = f->gearbox = -1;
+    for (int s = 0; s < 5; s++) f->spec[s] = -1;
 }
 
 static void garage_new(Garage *g) { memset(g, 0, sizeof *g); }
@@ -87,10 +89,11 @@ static int garage_save(const Garage *g, const char *path) {
         const GarageFit *x = &g->fit[i];
         fprintf(f, "car %s kit %d parts", x->car, x->kit);
         for (int p = 0; p < GARAGE_PARTS; p++) fprintf(f, " %d", x->parts[p]);
-        fprintf(f, " wheel %d %d paint %d %.4f %.4f %.4f neon %d %.4f %.4f %.4f rim %d %.4f %.4f %.4f vinyl %d perf %d %d\n",
+        fprintf(f, " wheel %d %d paint %d %.4f %.4f %.4f neon %d %.4f %.4f %.4f rim %d %.4f %.4f %.4f vinyl %d perf %d %d",
                 x->wheel_brand, x->wheel_style, x->paint_on, x->paint[0], x->paint[1], x->paint[2],
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
+        fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
     }
     int ok = !ferror(f);
     if (fclose(f) != 0) ok = 0;
@@ -131,6 +134,9 @@ static int garage_load(Garage *g, const char *path) {
                          &x.wheel_brand, &x.wheel_style, &x.paint_on, &x.paint[0], &x.paint[1], &x.paint[2],
                          &x.neon_on, &x.neon[0], &x.neon[1], &x.neon[2], &x.rim_on, &x.rim[0], &x.rim[1], &x.rim[2],
                          &x.vinyl, &x.engine, &x.gearbox) != 17) ok = 0;
+        const char *sp = ok ? strstr(p, " spec ") : NULL;   /* optional: files before the specialties lack it */
+        if (sp && sscanf(sp, " spec %d %d %d %d %d", &x.spec[0], &x.spec[1], &x.spec[2], &x.spec[3], &x.spec[4]) != 5) ok = 0;
+        for (int s = 0; ok && s < 5; s++) if (x.spec[s] < -1 || x.spec[s] > 63) ok = 0;
         if (ok && (x.kit < -1 || x.engine < -1 || x.engine > 3 || x.gearbox < -1 || x.gearbox > 3 ||
                    !garage_colour_ok(x.paint) || !garage_colour_ok(x.neon) || !garage_colour_ok(x.rim))) ok = 0;
         if (ok) g->fit[g->n++] = x;
