@@ -213,6 +213,11 @@ void shop_ui_open(ShopUi *u, ShopMenu *menu) {
 }
 int shop_ui_is_open(const ShopUi *u) { return u && u->want != SU_CLOSED; }
 int shop_ui_inside(const ShopUi *u) { return u && u->want != SU_CLOSED && u->want != SU_ENGAGE; }
+int shop_ui_focus_item(const ShopUi *u) {
+    if (!u || !u->menu || u->shown != SU_ITEMS || u->cat < 0 || u->cat >= u->menu->ncat) return -1;
+    int f = u->menu->kind == SHOP_CARLOT ? u->lot : u->off + u->car.cur;
+    return f >= 0 && f < u->menu->cat[u->cat].count ? u->menu->cat[u->cat].first + f : -1;
+}
 void shop_ui_close(ShopUi *u) {
     if (!u) return;
     drop_screen(u);

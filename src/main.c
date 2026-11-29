@@ -55,6 +55,7 @@
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
+static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
@@ -202,6 +203,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
 static int shop_rgb_is(const float a[3], const float b[3]) {
     return fabsf(a[0]-b[0]) < .002f && fabsf(a[1]-b[1]) < .002f && fabsf(a[2]-b[2]) < .002f;
 }
+static int shop_owned(const ShopItem *it);
 static int shop_item_fitted(const ShopItem *it) {
     switch (it->action) {
     case SHOP_DO_KIT:      return it->a == g_dbg.body_kit_current;
@@ -213,7 +215,7 @@ static int shop_item_fitted(const ShopItem *it) {
     case SHOP_DO_RIMPAINT: return it->a ? g_dbg.rim_paint && shop_rgb_is(it->rgb, g_dbg.rim_color) : !g_dbg.rim_paint;
     case SHOP_DO_ENGINE:   return it->a == g_dbg.perf_power_level;
     case SHOP_DO_GEARBOX:  return it->a == g_dbg.perf_transmission_level;
-    case SHOP_DO_CAR:      return it->a == g_dbg.sel_car;
+    case SHOP_DO_CAR:      return it->a == g_dbg.sel_car && shop_owned(it);   /* a previewed car is not yet yours */
     default:               return 0;
     }
 }
@@ -353,7 +355,7 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     } else snprintf(m->message, sizeof m->message, "Installed");
     printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label,
            result == CAREER_BUY_DONE ? "bought" : "fitted");
-    if (it->action == SHOP_DO_CAR) m->open = 0;   /* the menu lists the old car's parts */
+    if (it->action == SHOP_DO_CAR) g_shop_car_chosen = 1;
 }
 #include <sys/stat.h>
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
@@ -8290,8 +8292,15 @@ int main(int argc, char **argv) {
                     if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
             }
             if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
+                int first_load = !loaded_car[0];
                 snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
-                if (strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
+                if (!first_load) {   /* another car: its own look, not the previous car's paint and neon */
+                    g_dbg.paint_override = 0; g_dbg.neon_on = 0;
+                    g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
+                }
+                char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
+                int previewing = shop_ui_is_open(shop_ui) && !career_owns(&career, key);
+                if (!previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
                 }
@@ -8344,6 +8353,20 @@ int main(int argc, char **argv) {
                          shop_kinds[shop_sites[shop_near].kind].label);
                 shop_notice = notice;
             }
+        }
+        /* Car lot and safe house: the car under the cursor is the car on the turntable. Leaving
+           without buying or selecting it brings back the car you came in with. */
+        {
+            static int entry_car = -1, was_open;
+            int open = shop_ui_is_open(shop_ui) && (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE);
+            if (open && !was_open) { entry_car = g_dbg.sel_car; g_shop_car_chosen = 0; }
+            if (open) {
+                int f = shop_ui_focus_item(shop_ui);
+                if (f >= 0 && shop_menu.item[f].action == SHOP_DO_CAR && shop_menu.item[f].a != g_dbg.sel_car && g_shop_want_car < 0)
+                    g_shop_want_car = shop_menu.item[f].a;
+            } else if (was_open && !g_shop_car_chosen && entry_car >= 0 && entry_car != g_dbg.sel_car) g_shop_want_car = entry_car;
+            if (!open && was_open) g_shop_car_chosen = 0;
+            was_open = open;
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;

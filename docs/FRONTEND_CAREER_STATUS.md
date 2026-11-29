@@ -86,8 +86,12 @@ texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
 alone lists 13). The car stands on the front turntable (DISC01) facing the
 camera, which sits between the two rear turntables looking along the room; traffic, the HUD and the street are not
-drawn. The car lot still shows the player's car on the turntable, not the car
-being browsed.
+drawn. In the car lot and the safe house the car under the cursor is
+switched in on the turntable (the engine's in-process car switch, position
+kept); leaving without buying or selecting it brings back the car you came in
+with, and a switched car starts with its own look rather than the previous
+car's paint and neon. The platform files hold only the room and the three
+turntables; the two rear turntables stay empty.
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
 `PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
 markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases
