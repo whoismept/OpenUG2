@@ -97,7 +97,10 @@ peak wheel torque over mass, rev limit through the top gear, and the axles' peak
 grip, scaled across the cars listed.
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
 `PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
-markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases
+markers come from the authored `XEE_Event_<KIND>` effect placements; the
+marker smoke and ring follow the region's particle definitions (each shop's
+own colours, rates and size keys; SmokeA streams from above the door onto the
+ring along its placement axis). Purchases
 spend the career balance and record ownership (`own` lines in `career.sav`);
 installing drives the same requests as the developer menu. Kits and parts are
 charged only once the engine has installed them; one it cannot attach costs

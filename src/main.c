@@ -5263,6 +5263,13 @@ int main(int argc, char **argv) {
                 for(int k=0;common && k<2;k++) {
                     N2Tpk tpk=n2_tpk_open(common,length);N2Tex t={0};
                     if(n2_tpk_decode(common,length,tpk,shop_hash(fx[k]),&t)) {
+                        /* SFX_SMOKE_A_CS is stored at half scale on every channel (colour peaks at
+                           129, alpha at 68, where XE_RINGWAVEA spans 0..255): brought to full scale
+                           here, PROVENANCE SHOP-05 */
+                        if(k==1 && t.rgb && !t.dxt) {
+                            for(long i=0;i<(long)t.w*t.h*3;i++) t.rgb[i]=(unsigned char)(t.rgb[i]>127?255:t.rgb[i]*2);
+                            for(long i=0;t.alpha && i<(long)t.w*t.h;i++) t.alpha[i]=(unsigned char)(t.alpha[i]>127?255:t.alpha[i]*2);
+                        }
                         shop_fx_tex[k]=upload_tex(&t);render_texture_clamp_edges(shop_fx_tex[k]);
                     }
                     free(t.rgb);free(t.alpha);free(t.dxt);free(tpk.blk);
@@ -6778,6 +6785,7 @@ int main(int argc, char **argv) {
     int career_on = career_opt && (!shot || shop_open_opt != -3), career_writable = 0, career_recorded = 0, career_pay = 0;
     career_new(&career);
     ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1;
+    static ShopFxDef shop_fx_def[SHOP_KINDS][SHOP_FX_PARTS];   /* the region's marker particle definitions */
     char shop_track[64] = "";
     static ShopMenu shop_menu;
     ShopUi *shop_ui = NULL;   /* created on the first shop visit */
@@ -8351,7 +8359,14 @@ int main(int argc, char **argv) {
             unsigned char *bundle = n2_read_file(path, &length);
             shop_nsites = bundle ? shop_sites_from_effects(bundle, length, shop_sites, 0, SHOP_MAX_SITES) : 0;
             free(bundle);
-            printf("shops: %d sites in %s\n", shop_nsites, trackname);
+            /* the marker particles are defined in the region bundle: STREAML4RA -> L4RA.BUN */
+            memset(shop_fx_def, 0, sizeof shop_fx_def);
+            const char *stem = strncmp(trackname, "STREAM", 6) ? trackname : trackname + 6;
+            snprintf(path, sizeof path, "%s/%s.BUN", troot, stem);
+            length = 0; bundle = n2_read_file(path, &length);
+            int ndefs = bundle ? shop_fx_defs_from_bundle(bundle, length, shop_fx_def) : 0;
+            free(bundle);
+            printf("shops: %d sites in %s, %d marker particle definitions\n", shop_nsites, trackname, ndefs);
             for (int i = 0; i < shop_nsites; i++)
                 printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
@@ -11481,11 +11496,14 @@ int main(int argc, char **argv) {
             g_dbg.drawn+=render_world_glows(&rp,glowbatch,nglow,MVP);
 
         /* Shop markers, as the authored XEE_Event_<KIND> effects place them: the
-           white SHOP_ICON over a ring wave on the ground, inside a cloud of
-           shop-coloured smoke. Stateless particles: each puff's age comes from
-           the clock and its index, so nothing is simulated or stored. */
+           white SHOP_ICON over a ring wave on the ground, inside the shop-coloured
+           smoke. Each part follows its region definition (shop.h ShopFxDef): rate x
+           lifetime particles alive, leaving along the placement's z axis at the
+           authored speed and spread, coloured and sized by the four keys. Stateless:
+           a particle's age comes from the clock and its index. */
         if (shop_nsites && g_dbg.show_track && !ai_race && !world.city.race.active && (passmode==0 || passmode==2)) {
-            static RenderSprite smoke[SHOP_MAX_SITES*28], ring[SHOP_MAX_SITES*3], icon[SHOP_MAX_SITES];
+            enum { SMOKE_CAP = SHOP_MAX_SITES*64, RING_CAP = SHOP_MAX_SITES*8 };
+            static RenderSprite smoke[SMOKE_CAP], ring[RING_CAP], icon[SHOP_MAX_SITES];
             int nsmoke = 0, nring = 0, nicon[SHOP_KINDS] = {0}, first[SHOP_KINDS];
             float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
             float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz}, rt[3]={ld[1],-ld[0],0};
@@ -11493,53 +11511,72 @@ int main(int argc, char **argv) {
             float up[3]={rt[1]*ld[2], -rt[0]*ld[2], rt[0]*ld[1]-rt[1]*ld[0]};
             float t = weather_time;
             static const float atlas[4][4] = { {0,0,.5f,.5f}, {.5f,0,1,.5f}, {0,.5f,.5f,1}, {.5f,.5f,1,1} };
+            /* used when the region bundle has no definition: the L4RA values */
+            static const ShopFxDef fallback_ring = { 1, 1, 3, 0.4f, 0, 0, {{.5f,.5f,.5f,.16f},{.5f,.5f,.5f,.24f},{.5f,.5f,.5f,.06f},{.5f,.5f,.5f,0}}, {1,10,10,9} };
+            static const ShopFxDef fallback_smoke[2] = {
+                { 1, 5, 2, 8, 0.2f, 0, {{.8f,.8f,.8f,0},{.6f,.6f,.6f,.59f},{.4f,.4f,.4f,.39f},{.2f,.2f,.2f,.2f}}, {1,3,8,10} },
+                { 1, 30, 1.25f, 7, 0.3f, -2, {{.6f,.6f,.6f,0},{.4f,.4f,.4f,0},{.3f,.3f,.3f,.59f},{.2f,.2f,.2f,0}}, {1.5f,3,4,6} } };
             /* icons are drawn per texture: order the sites by kind */
             int order[SHOP_MAX_SITES], no = 0;
             for (int k = 0; k < SHOP_KINDS; k++) { first[k] = no; for (int i = 0; i < shop_nsites; i++) if (shop_sites[i].kind == k) order[no++] = i; }
             for (int q = 0; q < no; q++) {
                 const ShopSite *site = &shop_sites[order[q]];
-                const float *kc = shop_kinds[site->kind].rgb;
                 float d = hypotf(site->pos[0]-cam[0], site->pos[1]-cam[1]);
                 if (d > 300.0f) continue;
                 float fade = d > 240.0f ? (300.0f - d) / 60.0f : 1.0f;
                 const float *ip = site->have[SHOP_FX_ICON] ? site->fx[SHOP_FX_ICON] : site->pos;
                 const float *rp0 = site->have[SHOP_FX_RING] ? site->fx[SHOP_FX_RING] : site->pos;
-                const float *sp = site->have[SHOP_FX_SMOKEA] ? site->fx[SHOP_FX_SMOKEA] : ip;
-                /* icon: 128x64 texel art, 4.5 m wide, white, gently bobbing */
+                /* icon: 128x64 texel art, 4.5 m wide (its size key), white */
                 RenderSprite *ic = &icon[first[site->kind] + nicon[site->kind]++];
-                float bob = 0.15f * sinf(t * 2.0f + (float)q);
-                for (int a = 0; a < 3; a++) { ic->c[a] = ip[a] + (a == 2 ? bob : 0); ic->ax[a] = rt[a]*2.25f; ic->ay[a] = up[a]*1.125f; }
+                for (int a = 0; a < 3; a++) { ic->c[a] = ip[a]; ic->ax[a] = rt[a]*2.25f; ic->ay[a] = up[a]*1.125f; }
                 ic->uv[0]=0; ic->uv[1]=0; ic->uv[2]=1; ic->uv[3]=1;
                 ic->rgba[0]=ic->rgba[1]=ic->rgba[2]=255; ic->rgba[3]=(unsigned char)(230*fade);
-                /* ring waves: three staggered, flat on the ground, growing 3 -> 10 m */
-                for (int w = 0; w < 3; w++) {
-                    float ph = fmodf(t / 1.5f + w / 3.0f, 1.0f), r = 3.0f + 7.0f * ph;
+                /* ring waves: flat on the ground, growing by the size keys */
+                const ShopFxDef *rd = shop_fx_def[site->kind][SHOP_FX_RING].have ? &shop_fx_def[site->kind][SHOP_FX_RING] : &fallback_ring;
+                int nr = (int)lroundf(rd->rate * rd->life); if (nr < 1) nr = 1; if (nr > 8) nr = 8;
+                for (int w = 0; w < nr && nring < RING_CAP; w++) {
+                    float u = fmodf(t / rd->life + (float)w / (float)nr, 1.0f), r = 0.5f * shop_fx_key(rd->size, u);
                     RenderSprite *g = &ring[nring++];
                     for (int a = 0; a < 3; a++) { g->c[a] = rp0[a] + (a == 2 ? 0.08f : 0); g->ax[a] = a == 0 ? r : 0; g->ay[a] = a == 1 ? r : 0; }
-                    memcpy(g->uv, atlas[(int)(ph * 4) & 3], sizeof g->uv);
-                    for (int a = 0; a < 3; a++) g->rgba[a] = (unsigned char)(255 * kc[a]);
-                    g->rgba[3] = (unsigned char)(200 * (1.0f - ph) * fade);
+                    memcpy(g->uv, atlas[(int)(u * 4) & 3], sizeof g->uv);
+                    float col[4]; for (int c = 0; c < 4; c++) col[c] = shop_fx_key((const float[4]){rd->rgba[0][c],rd->rgba[1][c],rd->rgba[2][c],rd->rgba[3][c]}, u);
+                    for (int a = 0; a < 3; a++) g->rgba[a] = (unsigned char)(255 * fminf(1, col[a]));
+                    g->rgba[3] = (unsigned char)(255 * fminf(1, col[3] * (255.0f / 128.0f)) * fade);   /* alpha keys: 128 opaque */
                 }
-                /* smoke: puffs rising from the effect's smoke point and its base */
-                for (int k = 0; k < 28; k++) {
-                    float seed = (float)(order[q] * 28 + k);
-                    float j1 = fmodf(sinf(seed * 12.9898f) * 43758.5453f, 1.0f), j2 = fmodf(sinf(seed * 78.233f) * 12345.678f, 1.0f);
-                    j1 = fabsf(j1); j2 = fabsf(j2);
-                    float ph = fmodf(t / 3.0f + k / 28.0f, 1.0f);
-                    int base = k < 12;                                  /* low puffs round the ring */
-                    const float *o = base ? rp0 : sp;
-                    float ang = 6.2831853f * j1, rad = base ? 1.5f + 3.0f * j2 : 0.4f + 1.6f * j2;
-                    RenderSprite *p = &smoke[nsmoke++];
-                    float size = base ? 2.5f + 2.5f * ph : 2.0f + 4.0f * ph;
-                    p->c[0] = o[0] + cosf(ang) * rad; p->c[1] = o[1] + sinf(ang) * rad;
-                    p->c[2] = (base ? o[2] + 0.5f + 2.0f * ph : ip[2] - 1.5f + 3.5f * ph);
-                    for (int a = 0; a < 3; a++) { p->ax[a] = rt[a] * size * .5f; p->ay[a] = up[a] * size * .5f; }
-                    memcpy(p->uv, atlas[k & 3], sizeof p->uv);
-                    for (int a = 0; a < 3; a++) p->rgba[a] = (unsigned char)(255 * (0.2f + 0.8f * kc[a]));
-                    p->rgba[3] = (unsigned char)(255 * fminf(1.0f, 1.6f * sinf(3.14159265f * ph)) * fade);
+                /* smoke: SmokeA streams from above the door down onto the ring, SmokeB rises from the ring */
+                for (int part = SHOP_FX_SMOKEA; part <= SHOP_FX_SMOKEB; part++) {
+                    const ShopFxDef *sd = shop_fx_def[site->kind][part].have ? &shop_fx_def[site->kind][part] : &fallback_smoke[part - SHOP_FX_SMOKEA];
+                    const float *o = site->have[part] ? site->fx[part] : rp0;
+                    float ax[3] = { site->axis[part][0], site->axis[part][1], site->axis[part][2] };
+                    if (!site->have[part]) { ax[0] = ax[1] = 0; ax[2] = 1; }
+                    /* two directions across the axis */
+                    float p1[3] = { -ax[1], ax[0], 0 }; float pl = hypotf(p1[0], p1[1]);
+                    if (pl < 1e-3f) { p1[0] = 1; p1[1] = 0; pl = 1; }
+                    p1[0] /= pl; p1[1] /= pl;
+                    float p2[3] = { ax[1]*p1[2]-ax[2]*p1[1], ax[2]*p1[0]-ax[0]*p1[2], ax[0]*p1[1]-ax[1]*p1[0] };
+                    int np = (int)lroundf(sd->rate * sd->life); if (np < 1) np = 1; if (np > 48) np = 48;
+                    for (int k = 0; k < np && nsmoke < SMOKE_CAP; k++) {
+                        float cyc = t / sd->life + (float)k / (float)np, u = fmodf(cyc, 1.0f), age = u * sd->life;
+                        float seed = (float)(order[q] * 97 + part * 53 + k) + 131.0f * floorf(cyc);
+                        float j1 = fabsf(fmodf(sinf(seed * 12.9898f) * 43758.5453f, 1.0f));
+                        float j2 = fabsf(fmodf(sinf(seed * 78.233f) * 12345.678f, 1.0f));
+                        float ang = 6.2831853f * j1, sp = sd->spread * sqrtf(j2);
+                        float v[3]; for (int a = 0; a < 3; a++) v[a] = sd->speed * (ax[a] + sp * (cosf(ang) * p1[a] + sinf(ang) * p2[a]));
+                        float size = shop_fx_key(sd->size, u);
+                        RenderSprite *p = &smoke[nsmoke++];
+                        for (int a = 0; a < 3; a++) p->c[a] = o[a] + v[a] * age;
+                        p->c[2] -= 0.5f * sd->accel * age * age;      /* negative acceleration: the smoke lifts */
+                        float floor_z = rp0[2] + 0.35f * size;           /* the stream spreads over the ground */
+                        if (p->c[2] < floor_z) p->c[2] = floor_z;
+                        for (int a = 0; a < 3; a++) { p->ax[a] = rt[a] * size * .5f; p->ay[a] = up[a] * size * .5f; }
+                        memcpy(p->uv, atlas[k & 3], sizeof p->uv);
+                        float col[4]; for (int c = 0; c < 4; c++) col[c] = shop_fx_key((const float[4]){sd->rgba[0][c],sd->rgba[1][c],sd->rgba[2][c],sd->rgba[3][c]}, u);
+                        for (int a = 0; a < 3; a++) p->rgba[a] = (unsigned char)(255 * fminf(1, col[a]));
+                        p->rgba[3] = (unsigned char)(255 * fminf(1, col[3] * (255.0f / 128.0f)) * fade);
+                    }
                 }
             }
-            if (nsmoke && shop_fx_tex[1].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[1], smoke, nsmoke, MVP, 1);   /* glowing, as the night captures show it */
+            if (nsmoke && shop_fx_tex[1].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[1], smoke, nsmoke, MVP, 0);   /* SFX_SMOKE_A_CS is authored for ordinary blending (TPK blend 1); XE_RINGWAVEA additive (blend 2) */
             if (nring && shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], ring, nring, MVP, 1);
             for (int k = 0; k < SHOP_KINDS; k++)
                 if (nicon[k] && shop_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, shop_icon_tex[k], icon + first[k], nicon[k], MVP, 1);

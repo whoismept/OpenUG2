@@ -5,8 +5,9 @@
  * chunk 0x35020 places XEE_Event_<KIND>_IconA / RingA / SmokeA / SmokeB, each a
  * 4x4 transform followed by its name. The effect definitions (chunk 0x35021 of
  * the region bundle) name the textures: SHOP_ICON_* for the icon, XE_RINGWAVEA
- * for the ground ring and SFX_SMOKE_A_CS for the smoke. Entry radius and prices
- * are OpenUG2 choices, listed in docs/PROVENANCE.md as SHOP-01..04. */
+ * for the ground ring and SFX_SMOKE_A_CS for the smoke, and carry each part's
+ * particle rate, lifetime, speed and colour/size keys (ShopFxDef, SHOP-05). Entry
+ * radius and prices are OpenUG2 choices, listed in docs/PROVENANCE.md as SHOP-01..04. */
 #ifndef OPENUG2_SHOP_H
 #define OPENUG2_SHOP_H
 
@@ -84,6 +85,7 @@ static int shop_kind_of(const char *name) {
 typedef struct {
     int kind; float pos[3]; int beams, icon; float out[2];
     float fx[SHOP_FX_PARTS][3]; int have[SHOP_FX_PARTS];
+    float axis[SHOP_FX_PARTS][3];    /* each part's local z: the way its particles leave */
 } ShopSite;
 
 /* Add one beam centre. Beams of the same kind within SHOP_MERGE_M merge into
@@ -148,6 +150,9 @@ static int shop_sites_from_effects(const unsigned char *d, long len, ShopSite *s
                 }
                 memcpy(s[at].fx[part], pos, sizeof pos);
                 s[at].have[part] = 1;
+                float ax[3] = { shop_rd_f32(m + 32), shop_rd_f32(m + 36), shop_rd_f32(m + 40) };
+                float al = sqrtf(ax[0]*ax[0] + ax[1]*ax[1] + ax[2]*ax[2]);
+                for (int a = 0; a < 3; a++) s[at].axis[part][a] = al > 1e-3f && isfinite(al) ? ax[a] / al : (a == 2);
                 if (part == SHOP_FX_RING) memcpy(s[at].pos, pos, sizeof pos);
                 s[at].beams++;
                 o += k;
@@ -156,6 +161,79 @@ static int shop_sites_from_effects(const unsigned char *d, long len, ShopSite *s
         p = e;
     }
     return n;
+}
+
+/* Particle definition of one marker part, from the region bundle's chunk 0x35021: after
+ * alignment padding (0x11 bytes) a 16-byte header whose last word is the record count, then
+ * 0x220-byte records, each naming itself at +0x180 and its texture at +0x1c0. The fields read
+ * here are the ones that line up across all 37 L4RA records (PROVENANCE SHOP-05): +0x34 rate
+ * (particles a second), +0x3c lifetime (s), +0x44 speed along the placement's z axis (m/s),
+ * +0x48 spread, +0x84 vertical acceleration, four RGBA keys (0..255) at +0xa0 and four size
+ * keys (m) at +0xe0, taken as evenly spaced over the lifetime. */
+typedef struct {
+    int have;
+    float rate, life, speed, spread, accel;
+    float rgba[4][4], size[4];
+} ShopFxDef;
+#define SHOP_FXDEF_BYTES 0x220
+
+static void shop_fx_def_read(const unsigned char *r, ShopFxDef *f) {
+    memset(f, 0, sizeof *f);
+    f->rate = shop_rd_f32(r + 0x34); f->life = shop_rd_f32(r + 0x3c);
+    f->speed = shop_rd_f32(r + 0x44); f->spread = shop_rd_f32(r + 0x48);
+    f->accel = shop_rd_f32(r + 0x84);
+    for (int k = 0; k < 4; k++) {
+        for (int c = 0; c < 4; c++) f->rgba[k][c] = shop_rd_f32(r + 0xa0 + 16 * k + 4 * c) / 255.0f;
+        f->size[k] = shop_rd_f32(r + 0xe0 + 4 * k);
+    }
+    int ok = isfinite(f->rate) && f->rate > 0 && f->rate <= 100 && isfinite(f->life) && f->life > 0 && f->life <= 30 &&
+             isfinite(f->speed) && fabsf(f->speed) <= 100 && isfinite(f->spread) && fabsf(f->spread) <= 10 &&
+             isfinite(f->accel) && fabsf(f->accel) <= 50;
+    for (int k = 0; k < 4 && ok; k++) {
+        if (!isfinite(f->size[k]) || f->size[k] < 0 || f->size[k] > 100) ok = 0;
+        for (int c = 0; c < 4; c++) if (!isfinite(f->rgba[k][c]) || f->rgba[k][c] < 0 || f->rgba[k][c] > 1.01f) ok = 0;
+    }
+    f->have = ok;
+}
+
+/* Fills def[kind][part] from every 0x35021 chunk (containers walked); returns the number of
+ * marker definitions read. Entries never seen keep have = 0. */
+static int shop_fx_defs_from_bundle(const unsigned char *d, long len, ShopFxDef def[SHOP_KINDS][SHOP_FX_PARTS]) {
+    long p = 0; int got = 0;
+    while (d && p + 8 <= len) {
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long b = p + 8, e = b + (long)size;
+        if (e > len || e < b) break;
+        if (tag & 0x80000000u) got += shop_fx_defs_from_bundle(d + b, (long)size, def);
+        else if (tag == 0x35021u) {
+            long h = b;
+            while (h < e && h - b < 16 && d[h] == 0x11) h++;
+            if (h + 16 <= e) {
+                uint32_t count = shop_rd_u32(d + h + 12);
+                long r0 = h + 16;
+                if (count && (long)count <= (e - r0) / SHOP_FXDEF_BYTES)
+                    for (uint32_t i = 0; i < count; i++) {
+                        const unsigned char *r = d + r0 + (long)i * SHOP_FXDEF_BYTES;
+                        char name[64]; int k = 0;
+                        while (k < 63 && r[0x180 + k] > 32 && r[0x180 + k] < 127) { name[k] = (char)r[0x180 + k]; k++; }
+                        name[k] = 0;
+                        int part, kind = shop_effect_of(name, &part);
+                        if (kind < 0 || def[kind][part].have) continue;
+                        shop_fx_def_read(r, &def[kind][part]);
+                        got += def[kind][part].have;
+                    }
+            }
+        }
+        p = e;
+    }
+    return got;
+}
+
+/* Value of four evenly spaced keys at phase u in [0,1]. */
+static float shop_fx_key(const float k[4], float u) {
+    u = u < 0 ? 0 : u > 1 ? 1 : u;
+    float x = u * 3.0f; int i = (int)x; if (i > 2) i = 2;
+    return k[i] + (k[i + 1] - k[i]) * (x - (float)i);
 }
 
 /* Nearest site within radius (horizontal, and within 8 m vertically so a road

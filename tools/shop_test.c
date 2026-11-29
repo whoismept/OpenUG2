@@ -94,6 +94,38 @@ int main(int argc, char **argv) {
         CHECK(fx[0].pos[2] == 13.6f && fx[0].fx[SHOP_FX_ICON][2] == 16.2f, "the site stands on its ground ring");
         CHECK(fabsf(fx[0].out[0] + 0.37f) < 1e-3f && fabsf(fx[0].out[1] - 0.93f) < 1e-3f, "facing from the transform's first row");
         CHECK(shop_sites_from_effects(d, 12, fx, 0, 8) == 0, "a truncated bundle yields nothing");
+        CHECK(fabsf(fx[0].axis[SHOP_FX_SMOKEA][2] - 1.0f) < 1e-4f, "each part keeps its emission axis");
+    }
+    /* marker particle definitions: a synthetic 0x35021 chunk, padding, header, two records */
+    {
+        enum { PAD = 8, REC = SHOP_FXDEF_BYTES };
+        static unsigned char d[8 + PAD + 16 + 2 * REC];
+        uint32_t w; float f;
+        w = 0x35021u; memcpy(d, &w, 4); w = PAD + 16 + 2 * REC; memcpy(d + 4, &w, 4);
+        memset(d + 8, 0x11, PAD);
+        w = 2; memcpy(d + 8 + PAD + 12, &w, 4);
+        static const char *const names[2] = { "XEE_Event_BODYSHOP_SmokeA_01", "XE_IP_Smelt_SmokeA_01" };
+        for (int r = 0; r < 2; r++) {
+            unsigned char *rec = d + 8 + PAD + 16 + r * REC;
+            f = 5; memcpy(rec + 0x34, &f, 4); f = 2; memcpy(rec + 0x3c, &f, 4);
+            f = 8; memcpy(rec + 0x44, &f, 4); f = 0.2f; memcpy(rec + 0x48, &f, 4);
+            for (int k = 0; k < 4; k++) {
+                f = 200; memcpy(rec + 0xa0 + 16 * k, &f, 4);
+                f = (float)(50 * k); memcpy(rec + 0xa0 + 16 * k + 12, &f, 4);
+                f = (float)(1 + 3 * k); memcpy(rec + 0xe0 + 4 * k, &f, 4);
+            }
+            memcpy(rec + 0x180, names[r], strlen(names[r]));
+        }
+        static ShopFxDef def[SHOP_KINDS][SHOP_FX_PARTS];
+        int got = shop_fx_defs_from_bundle(d, (long)sizeof d, def);
+        const ShopFxDef *s = &def[SHOP_BODY][SHOP_FX_SMOKEA];
+        CHECK(got == 1 && s->have && s->rate == 5 && s->life == 2 && s->speed == 8, "smoke definition read by name");
+        CHECK(fabsf(s->rgba[0][0] - 200 / 255.0f) < 1e-5f && fabsf(s->rgba[3][3] - 150 / 255.0f) < 1e-5f && s->size[3] == 10,
+              "colour and size keys");
+        CHECK(fabsf(shop_fx_key(s->size, 0.5f) - 5.5f) < 1e-4f && shop_fx_key(s->size, 2) == 10, "keys evenly spaced, clamped");
+        memset(def, 0, sizeof def);
+        w = 3; memcpy(d + 8 + PAD + 12, &w, 4);
+        CHECK(shop_fx_defs_from_bundle(d, (long)sizeof d, def) == 0, "a record count past the chunk is refused");
     }
 
     CHECK(shop_price(SHOP_DO_ENGINE, 3) == 3000 && shop_price(SHOP_DO_NONE, 0) == 0, "engine price scales with level");
