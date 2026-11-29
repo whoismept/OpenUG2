@@ -1,0 +1,314 @@
+/* shop_ui.c -- see shop_ui.h. Built on the same view code as the pause menu (gui_view.c): a screen is a
+ * loaded package, its icon carousel is bound by the authored object names and the state machine
+ * (gui_carousel.c) is written into it; the authored scripts animate. */
+#include "shop_ui.h"
+#include "gui_view.h"
+#include "gui_carousel.h"
+#include "ugui/ugui_gl.h"
+#include "ugui/ugui_assets.h"
+#include "ugui/ugui_scene.h"
+#include "ugui/ugui_ui.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+/* Authored object names (case-insensitive name hashes) of the shop packages. */
+#define N_PART_NAME   0xD28B9316u    /* PART_NAME, UI_Rims_Browser */
+#define N_PRICE       0x0380B632u    /* PRICE */
+#define N_CASH        0xEB3A688Au    /* "$999999999" in the cash box */
+#define N_PLAYER      0xEB406FECu    /* "PLAYER NAME" beside it */
+#define N_TOTAL       0x2F5E7DA3u    /* "00000" Total Cost value */
+#define N_HELP        0x00169268u    /* "Help" and its button token: no help screen here */
+#define N_HELP_KEY    0xA314F2BAu
+#define N_PART_PANEL  0x4A1316E9u    /* UI_Rims_Browser: group of the part name / price box */
+#define S_FADE_IN     0x5B0D9106u    /* its FadeIn script (Init leaves it hidden) */
+#define N_ENG_TYPE    0x02EDBDE5u    /* UI_EngageShopDialog: "Shop Type" */
+#define N_ENG_MSG     0x04A04E7Cu    /* "Message content goes here." */
+#define N_ENG_LEFT    0x949F4947u    /* button groups: Enter Shop (left), Resume (right) */
+#define N_ENG_RIGHT   0x949F4948u
+#define N_ENG_LBL_L   0xD72F002Au    /* "Enter Shop" */
+#define N_ENG_LBL_R   0x63857DE0u    /* "Resume Race" */
+#define N_ENG_YES     0xB8A7C6CEu    /* "Yes" (button3), unused */
+
+/* Language keys. */
+#define K_ENTER_SHOP  0x054B17DCu    /* "Enter Shop" */
+#define K_ASK_SHOP    0x15D6B438u    /* "Would you like to enter the Shop?" */
+#define K_ASK_LOT     0x201E4AA2u    /* "Would you like to enter the Car Lot?" */
+#define K_PURCHASED   0x1E6178FEu    /* "Purchased" */
+static const uint32_t k_shop_name[SHOP_KINDS] = {
+    0x0B9253E9u, 0x1CBFA047u, 0x373DAD1Au, 0x35B4E6B3u, 0x4DC0A646u, 0
+};
+
+typedef enum { SU_CLOSED = 0, SU_ENGAGE, SU_CATEGORY, SU_ITEMS } SuScreen;
+
+struct ShopUi {
+    UgAssets assets;
+    UgSkin skin;
+    UgGL *gl;
+    UgCanvas canvas;
+    UgCtx ui;
+    int assets_open, compatible;
+    float ui_ms;
+    ShopMenu *menu;
+    SuScreen want, shown;
+    int cat;                      /* category whose items are browsed */
+    int engage_focus;             /* 0 Enter Shop, 1 Resume */
+    GvScreen scr;
+    int visual;
+    GvCarousel cv;
+    GuiCarousel car;
+    int off, total;               /* window of up to GC_MAX entries over `total` */
+    unsigned move_serial; int move_dir;
+    int pick;                     /* chosen item, delivered by update */
+    char cash[32], price[48], total_text[32], notice[64], header[48];
+    char status[256];
+};
+
+static const char *package_for(const ShopUi *u, SuScreen s) {
+    if (s == SU_ENGAGE) return "UI_EngageShopDialog.fng";
+    if (s == SU_ITEMS) return "UI_Rims_Browser.fng";
+    switch (u->menu ? u->menu->kind : SHOP_BODY) {
+    case SHOP_GRAPHICS: return "UI_ChoosePaintCategory.fng";
+    case SHOP_PERFORMANCE: return "UI_ChoosePerformanceCategory.fng";
+    case SHOP_GARAGE: return "UI_CareerCrib.fng";
+    default: return "UI_ChooseCustomizeCategory.fng";
+    }
+}
+
+static int entry_count(const ShopUi *u, SuScreen s) {
+    if (!u->menu) return 0;
+    return s == SU_CATEGORY ? u->menu->ncat : s == SU_ITEMS ? u->menu->cat[u->cat].count : 0;
+}
+
+static void drop_screen(ShopUi *u) {
+    if (u->scr.loaded) gv_screen_free(&u->scr);
+    u->visual = 0;
+    u->shown = SU_CLOSED;
+}
+
+static void set_window(ShopUi *u, int focus) {
+    int n = u->total < GC_MAX ? u->total : GC_MAX;
+    u->off = focus - n / 2;
+    if (u->off > u->total - n) u->off = u->total - n;
+    if (u->off < 0) u->off = 0;
+    gc_set_entries(&u->car, n, NULL);
+    gc_snap_to(&u->car, focus - u->off);
+}
+
+static void load_screen(ShopUi *u, SuScreen s, int focus) {
+    drop_screen(u);
+    u->shown = s;
+    if (!u->assets_open || !u->compatible) return;
+    const char *name = package_for(u, s);
+    int ok = gv_screen_load(&u->scr, &u->assets, name);
+    if (ok && s != SU_ENGAGE) {
+        gc_init(&u->car, GC_RAIL_PAUSE);
+        gc_enable_fade(&u->car, 1);
+        ok = gv_carousel_bind(&u->cv, &u->scr, &u->car);
+        if (ok) { u->total = entry_count(u, s); set_window(u, focus); }
+    }
+    if (ok) {
+        gv_set_hidden(&u->scr, N_HELP, 1);
+        gv_set_hidden(&u->scr, N_HELP_KEY, 1);
+        gv_set_text(&u->scr, N_PLAYER, "");
+        gv_set_text(&u->scr, N_CASH, u->cash);
+        gv_set_text(&u->scr, N_TOTAL, u->total_text);
+        gv_set_text(&u->scr, N_PRICE, u->price);
+    }
+    if (ok && s == SU_ITEMS) {
+        int panel = ug_scene_find_name(&u->scr.scene, N_PART_PANEL);
+        if (panel >= 0) ug_scene_start_script(&u->scr.scene, panel, S_FADE_IN);
+    }
+    if (ok && s == SU_ENGAGE) {
+        const ShopKindInfo *k = &shop_kinds[u->menu->kind];
+        gv_set_text(&u->scr, N_ENG_TYPE, k_shop_name[u->menu->kind] ? gv_text(&u->assets, k_shop_name[u->menu->kind], k->label) : k->label);
+        gv_set_text(&u->scr, N_ENG_MSG, u->menu->kind == SHOP_CARLOT ? gv_text(&u->assets, K_ASK_LOT, "Would you like to enter the Car Lot?")
+                                                                     : gv_text(&u->assets, K_ASK_SHOP, "Would you like to enter the Shop?"));
+        gv_set_text(&u->scr, N_ENG_LBL_L, gv_text(&u->assets, K_ENTER_SHOP, "Enter Shop"));
+        gv_set_hidden(&u->scr, N_ENG_YES, 1);
+        u->engage_focus = 0;
+    }
+    u->visual = ok;
+    if (!ok) {
+        snprintf(u->status, sizeof u->status, "%s", u->scr.status);
+        fprintf(stderr, "shop: %s; screen not drawn (no native fallback)\n", u->status);
+        if (u->scr.loaded) gv_screen_free(&u->scr);
+    }
+}
+
+ShopUi *shop_ui_create(const char *dataroot) {
+    ShopUi *u = calloc(1, sizeof *u);
+    if (!u) return NULL;
+    ug_cv_init(&u->canvas);
+    ug_ctx_init(&u->ui);
+    u->assets.main_face = -1;
+    u->pick = -1;
+    u->assets_open = ug_assets_open_ingame(&u->assets, dataroot, NULL, u->status, sizeof u->status);
+    if (u->assets_open) {
+        ug_skin_resolve(&u->skin, &u->assets);
+        const UgFace *face = ug_assets_main_face(&u->assets);
+        u->compatible = face && face->tex > 0;
+        if (u->compatible) {
+            u->gl = ug_gl_create();
+            if (u->gl) ug_gl_set_texlib(u->gl, &u->assets.tex);
+        } else snprintf(u->status, sizeof u->status, "the frontend font is unavailable");
+    }
+    if (!u->compatible || !u->gl) fprintf(stderr, "shop: authored screens unavailable (%s)\n", u->status);
+    return u;
+}
+
+void shop_ui_destroy(ShopUi *u) {
+    if (!u) return;
+    drop_screen(u);
+    ug_gl_destroy(u->gl);
+    ug_cv_free(&u->canvas);
+    ug_assets_close(&u->assets);
+    free(u);
+}
+
+void shop_ui_open(ShopUi *u, ShopMenu *menu) {
+    if (!u || !menu) return;
+    u->menu = menu;
+    u->want = SU_ENGAGE;
+    u->cat = 0;
+    u->pick = -1;
+    u->notice[0] = 0;
+    u->ui_ms = 0;
+    load_screen(u, SU_ENGAGE, 0);
+}
+int shop_ui_is_open(const ShopUi *u) { return u && u->want != SU_CLOSED; }
+void shop_ui_close(ShopUi *u) {
+    if (!u) return;
+    drop_screen(u);
+    u->want = SU_CLOSED;
+    if (u->menu) u->menu->open = 0;
+    u->menu = NULL;
+}
+void shop_ui_notice(ShopUi *u, const char *text) { if (u) snprintf(u->notice, sizeof u->notice, "%s", text ? text : ""); }
+const char *shop_ui_status(const ShopUi *u) { return u ? u->status : "shop screens unavailable"; }
+
+/* The browse level a shop starts at: the car lot, the safe house and one-category shops skip the
+ * category carousel. */
+static SuScreen first_screen(const ShopUi *u) {
+    if (u->menu->kind == SHOP_CARLOT || u->menu->ncat <= 1) return SU_ITEMS;
+    return SU_CATEGORY;
+}
+
+static int focused(const ShopUi *u) { return u->off + u->car.cur; }
+
+void shop_ui_key(ShopUi *u, int key) {
+    if (!shop_ui_is_open(u)) return;
+    if (u->want == SU_ENGAGE) {
+        if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT;
+        else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && u->engage_focus)) shop_ui_close(u);
+        else if (key == SHOP_UI_ACCEPT) { u->cat = 0; u->want = first_screen(u); load_screen(u, u->want, 0); }
+        return;
+    }
+    if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) {
+        int dir = key == SHOP_UI_RIGHT ? 1 : -1;
+        u->notice[0] = 0;
+        if (!gc_step(&u->car, dir)) {                       /* at the window edge: slide the window */
+            int f = focused(u) + dir;
+            if (f >= 0 && f < u->total) set_window(u, f);
+            else return;
+        }
+        u->move_serial++; u->move_dir = dir;
+        return;
+    }
+    if (key == SHOP_UI_BACK) {
+        u->notice[0] = 0;
+        if (u->want == SU_ITEMS && first_screen(u) == SU_CATEGORY) { u->want = SU_CATEGORY; load_screen(u, SU_CATEGORY, u->cat); }
+        else shop_ui_close(u);
+        return;
+    }
+    if (key == SHOP_UI_ACCEPT) {
+        if (u->want == SU_CATEGORY) {
+            int c = focused(u);
+            if (c < 0 || c >= u->menu->ncat || !u->menu->cat[c].count) return;
+            u->cat = c; u->want = SU_ITEMS;
+            /* open on the fitted item when there is one */
+            load_screen(u, SU_ITEMS, 0);
+        } else if (u->want == SU_ITEMS) {
+            int i = focused(u);
+            if (i >= 0 && i < u->menu->cat[u->cat].count) u->pick = u->menu->cat[u->cat].first + i;
+        }
+    }
+}
+
+static int item_texture(const ShopUi *u, const ShopItem *it, const ShopCategory *c) {
+    int t = it && it->icon[0] ? gv_texture_named(&u->assets, it->icon) : 0;
+    if (!t && c && c->icon[0]) t = gv_texture_named(&u->assets, c->icon);
+    if (!t) t = gv_texture_named(&u->assets, "VISUAL_PART_BODY");
+    return t;
+}
+
+int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
+                   int (*owned)(const ShopItem *), int (*fitted)(const ShopItem *)) {
+    if (!shop_ui_is_open(u)) return -1;
+    float ms = seconds > 0 ? seconds * 1000.0f : 0.0f;
+    u->ui_ms += ms;
+    u->ui.time_ms = u->ui_ms;
+    snprintf(u->cash, sizeof u->cash, "$%lld", (long long)bank);
+    int pick = u->pick; u->pick = -1;
+    if (!u->visual || !u->scr.loaded) return pick;
+    gv_screen_update(&u->scr, ms);
+    if (u->shown == SU_ENGAGE) {
+        int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
+        int want = u->engage_focus ? r : l;
+        if (want >= 0 && u->scr.scene.focus != want) ug_scene_set_focus(&u->scr.scene, want);
+        int ll = ug_scene_find_name(&u->scr.scene, N_ENG_LBL_L), lr = ug_scene_find_name(&u->scr.scene, N_ENG_LBL_R);
+        if (ll >= 0) ug_scene_app_set_alpha(&u->scr.scene, ll, u->engage_focus ? 110.0f : 255.0f);
+        if (lr >= 0) ug_scene_app_set_alpha(&u->scr.scene, lr, u->engage_focus ? 255.0f : 110.0f);
+        ug_scene_relayout(&u->scr.scene);
+        return pick;
+    }
+    gc_update(&u->car, seconds);
+    GvEntry e[GC_MAX];
+    int n = u->total - u->off < GC_MAX ? u->total - u->off : GC_MAX;
+    const char *header = shop_kinds[u->menu->kind].label;
+    if (k_shop_name[u->menu->kind]) header = gv_text(&u->assets, k_shop_name[u->menu->kind], header);
+    if (u->shown == SU_CATEGORY) {
+        for (int i = 0; i < n; i++) {
+            const ShopCategory *c = &u->menu->cat[u->off + i];
+            e[i].tex = item_texture(u, NULL, c);
+            e[i].label = c->title;
+        }
+        u->price[0] = 0; u->total_text[0] = 0;
+    } else {
+        const ShopCategory *c = &u->menu->cat[u->cat];
+        for (int i = 0; i < n; i++) {
+            const ShopItem *it = &u->menu->item[c->first + u->off + i];
+            e[i].tex = item_texture(u, it, c);
+            e[i].label = it->label;
+        }
+        snprintf(u->header, sizeof u->header, "%s", c->title);
+        header = u->header;
+        const ShopItem *it = &u->menu->item[c->first + focused(u)];
+        if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
+        else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
+        else snprintf(u->price, sizeof u->price, "$%d", it->price);
+        snprintf(u->total_text, sizeof u->total_text, "%d", it->price);
+        gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
+    }
+    gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
+    return pick;
+}
+
+void shop_ui_draw(ShopUi *u, int width, int height) {
+    if (!shop_ui_is_open(u) || !u->gl || !u->visual || !u->scr.loaded || width <= 0 || height <= 0) return;
+    const UgFace *face = ug_text_face();
+    const UgSkin *old = ug_kit_skin();
+    UgSkin saved;
+    if (old) saved = *old;
+    ug_text_set_face(ug_assets_main_face(&u->assets));
+    ug_kit_set_skin(&u->skin);
+    ug_cv_clear(&u->canvas);
+    if (!gv_screen_draw(&u->scr, &u->ui, &u->canvas)) {
+        snprintf(u->status, sizeof u->status, "%s", u->scr.status);
+        fprintf(stderr, "shop: %s\n", u->status);
+        u->visual = 0;
+    } else if (ug_cv_visual_status(&u->canvas) == UG_VIS_OK) ug_gl_render_overlay(u->gl, &u->canvas, width, height);
+    ug_text_set_face(face);
+    ug_kit_set_skin(old ? &saved : NULL);
+}

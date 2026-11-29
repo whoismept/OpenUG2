@@ -49,10 +49,12 @@
 #include "graphics_policy.h"
 #include "career.h"
 #include "shop.h"
+#include "shop_ui.h"
 #include "camera.h"
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
+static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 static void shop_key_text(char *out, size_t cap, const char *s) {   /* career key characters only */
     size_t n = 0;
     for (; s && *s && n + 1 < cap; s++)
@@ -70,8 +72,13 @@ static ShopItem *shop_colour_item(ShopMenu *m, const char *label, const char *ke
 }
 static void shop_part_category(ShopMenu *m, int p, const char *car) {
     if (!g_dbg.mod_parts || g_dbg.mod_parts[p].count < 2) return;
+    static const char *const icon[N2_PART_COUNT] = {
+        "VISUAL_PART_FRONT_BUMPE", "VISUAL_PART_REAR_BUMPER", "VISUAL_PART_SIDE_SKIRT", "VISUAL_PART_HOOD",
+        "VISUAL_PART_HEAD_LIGHTS", "VISUAL_PART_TAIL_LIGHTS", "VISUAL_PART_HOOD", "VISUAL_PART_TRUNK_AUDIO",
+        "VISUAL_PART_SPOILER", "VISUAL_PART_MUFFLERTIP", "VISUAL_PART_ROOF_SCOOP" };
     char title[40]; snprintf(title, sizeof title, "%s", n2_part_labels[p]);
     shop_menu_category(m, title);
+    shop_set_icon(m->cat[m->ncat - 1].icon, icon[p]);
     const N2PartMenu *menu = g_dbg.mod_parts + p;
     for (int i = 0; i < menu->count; i++) {
         int v = menu->options[i].value; char key[48] = "";
@@ -86,10 +93,11 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
     shop_menu_begin(m, site, kind);
     if (kind == SHOP_BODY) {
         if (g_dbg.body_kit_count > 1) {
-            shop_menu_category(m, "BODY KIT");
+            shop_menu_category(m, "Body Kits");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_BODY");
             for (int i = 0; i < g_dbg.body_kit_count; i++) {
                 int id = g_dbg.body_kit_ids[i];
-                snprintf(label, sizeof label, id ? "KIT %02d" : "STOCK", id);
+                snprintf(label, sizeof label, id ? "Kit %02d" : "Stock", id);
                 snprintf(key, sizeof key, "%s/KIT/%d", car, id);
                 shop_menu_item(m, label, id ? key : "", SHOP_DO_KIT, id, 0, id ? shop_price(SHOP_DO_KIT, 0) : 0);
             }
@@ -97,74 +105,91 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         for (int p = 0; p < N2_PART_COUNT; p++)
             if (p != N2_PART_AUDIO && p != N2_PART_ENGINE) shop_part_category(m, p, car);
         if (g_dbg.wheel_brands && g_dbg.wheel_brand_n > 0) {
-            shop_menu_category(m, "RIMS");
+            shop_menu_category(m, "Rims");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_RIMS");
             for (int b = 0; b < g_dbg.wheel_brand_n && b < 32; b++)
                 for (int st = 1; st <= 8; st++) {
                     char brand[24]; shop_key_text(brand, sizeof brand, g_dbg.wheel_brands[b]);
                     snprintf(label, sizeof label, "%s %d", g_dbg.wheel_brands[b], st);
                     snprintf(key, sizeof key, "RIM/%s/%d", brand, st);
-                    shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, shop_price(SHOP_DO_RIM, 0));
+                    ShopItem *it = shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, shop_price(SHOP_DO_RIM, 0));
+                    char up[24]; size_t k = 0;
+                    for (; brand[k] && k < 5; k++) up[k] = (char)toupper((unsigned char)brand[k]);
+                    up[k] = 0;
+                    if (it) snprintf(it->icon, sizeof it->icon, "VISUAL_RIMS_BRAND_%s", up);
                 }
         }
     } else if (kind == SHOP_SPECIALTIES) {
         shop_part_category(m, N2_PART_AUDIO, car);
-        shop_menu_category(m, "NEON");
-        shop_colour_item(m, "OFF", NULL, SHOP_DO_NEON, 0, 0, 0, 0, 0);
+        shop_menu_category(m, "Neon");
+        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_NEON");
+        shop_colour_item(m, "No Neon", NULL, SHOP_DO_NEON, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } neon[] = {
-            {"BLUE",{.15f,.45f,1}}, {"GREEN",{.15f,1,.3f}}, {"RED",{1,.1f,.1f}}, {"PURPLE",{.6f,.2f,1}},
-            {"PINK",{1,.3f,.75f}}, {"WHITE",{.9f,.9f,1}}, {"YELLOW",{1,.85f,.15f}}, {"ORANGE",{1,.45f,.08f}} };
-        for (int i = 0; i < (int)(sizeof neon / sizeof *neon); i++)
-            shop_colour_item(m, neon[i].n, "NEON/%s", SHOP_DO_NEON, i + 1, neon[i].c[0], neon[i].c[1], neon[i].c[2],
-                             shop_price(SHOP_DO_NEON, 0));
+            {"Blue",{.15f,.45f,1}}, {"Green",{.15f,1,.3f}}, {"Red",{1,.1f,.1f}}, {"Purple",{.6f,.2f,1}},
+            {"Pink",{1,.3f,.75f}}, {"White",{.9f,.9f,1}}, {"Yellow",{1,.85f,.15f}}, {"Orange",{1,.45f,.08f}} };
+        for (int i = 0; i < (int)(sizeof neon / sizeof *neon); i++) {
+            ShopItem *it = shop_colour_item(m, neon[i].n, "NEON/%s", SHOP_DO_NEON, i + 1, neon[i].c[0], neon[i].c[1], neon[i].c[2],
+                                            shop_price(SHOP_DO_NEON, 0));
+            if (it) snprintf(it->icon, sizeof it->icon, "NEON_COLOR%d", i + 1);
+        }
     } else if (kind == SHOP_GRAPHICS) {
-        shop_menu_category(m, "PAINT");
-        shop_colour_item(m, "STOCK", NULL, SHOP_DO_PAINT, 0, 0, 0, 0, 0);
+        shop_menu_category(m, "Paint");
+        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
+        shop_colour_item(m, "Stock", NULL, SHOP_DO_PAINT, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } paint[] = {
-            {"RED",{.70f,.05f,.05f}}, {"BLUE",{.05f,.10f,.60f}}, {"BLACK",{.02f,.02f,.03f}}, {"SILVER",{.60f,.62f,.66f}},
-            {"WHITE",{.85f,.86f,.88f}}, {"YELLOW",{.85f,.65f,.05f}}, {"ORANGE",{.85f,.30f,.03f}}, {"GREEN",{.05f,.40f,.12f}},
-            {"PURPLE",{.30f,.06f,.45f}}, {"GUNMETAL",{.18f,.19f,.22f}} };
+            {"Red",{.70f,.05f,.05f}}, {"Blue",{.05f,.10f,.60f}}, {"Black",{.02f,.02f,.03f}}, {"Silver",{.60f,.62f,.66f}},
+            {"White",{.85f,.86f,.88f}}, {"Yellow",{.85f,.65f,.05f}}, {"Orange",{.85f,.30f,.03f}}, {"Green",{.05f,.40f,.12f}},
+            {"Purple",{.30f,.06f,.45f}}, {"Gunmetal",{.18f,.19f,.22f}} };
         for (int i = 0; i < (int)(sizeof paint / sizeof *paint); i++)
             shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2],
                              shop_price(SHOP_DO_PAINT, 0));
-        shop_menu_category(m, "VINYL");
+        shop_menu_category(m, "Vinyls");
+        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
         if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
-            shop_menu_item(m, "NONE", "", SHOP_DO_VINYL, 0, 0, 0);
+            shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
             for (int i = 0; i < g_dbg.vinyl_count; i++) {
                 snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
                 shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_price(SHOP_DO_VINYL, 0));
             }
-        } else shop_menu_item(m, "LOADING - LEAVE AND RE-ENTER", "", SHOP_DO_NONE, 0, 0, 0);
-        shop_menu_category(m, "RIM PAINT");
-        shop_colour_item(m, "OEM", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
+        } else shop_menu_item(m, "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
+        shop_menu_category(m, "Paint Rims");
+        shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_RIMS");
+        shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } rim[] = {
-            {"CHROME",{.85f,.88f,.92f}}, {"GUNMETAL",{.30f,.32f,.36f}}, {"BLACK",{.05f,.05f,.06f}},
-            {"WHITE",{.92f,.92f,.94f}}, {"GOLD",{.80f,.62f,.20f}}, {"RED",{.70f,.06f,.06f}} };
+            {"Chrome",{.85f,.88f,.92f}}, {"Gunmetal",{.30f,.32f,.36f}}, {"Black",{.05f,.05f,.06f}},
+            {"White",{.92f,.92f,.94f}}, {"Gold",{.80f,.62f,.20f}}, {"Red",{.70f,.06f,.06f}} };
         for (int i = 0; i < (int)(sizeof rim / sizeof *rim); i++)
             shop_colour_item(m, rim[i].n, "RIMPAINT/%s", SHOP_DO_RIMPAINT, i + 1, rim[i].c[0], rim[i].c[1], rim[i].c[2],
                              shop_price(SHOP_DO_RIMPAINT, 0));
     } else if (kind == SHOP_PERFORMANCE) {
-        static const char *const level[4] = { "STOCK", "STREET", "PRO", "EXTREME" };
+        static const char *const level[4] = { "Stock", "Street", "Pro", "Extreme" };
         if (g_dbg.perf_source_available) {
-            shop_menu_category(m, g_dbg.perf_stock_drivetrain ? "ENGINE - CLASSIC PHYSICS ONLY" : "ENGINE");
+            shop_menu_category(m, "Engine");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_ENGINE");
             for (int l = 0; l < 4; l++) {
                 snprintf(key, sizeof key, "%s/ENGINE/%d", car, l);
                 shop_menu_item(m, level[l], l ? key : "", SHOP_DO_ENGINE, l, 0, shop_price(SHOP_DO_ENGINE, l));
             }
-            shop_menu_category(m, g_dbg.perf_stock_drivetrain ? "TRANSMISSION - CLASSIC PHYSICS ONLY" : "TRANSMISSION");
+            shop_menu_category(m, "Transmission");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_ICON_PACKAG");
             for (int l = 0; l < 4; l++) {
                 snprintf(key, sizeof key, "%s/GEARBOX/%d", car, l);
                 shop_menu_item(m, level[l], l ? key : "", SHOP_DO_GEARBOX, l, 0, shop_price(SHOP_DO_GEARBOX, l));
             }
         }
     } else if (kind == SHOP_CARLOT || kind == SHOP_GARAGE) {
-        shop_menu_category(m, kind == SHOP_CARLOT ? "CARS FOR SALE" : "MY CARS");
+        shop_menu_category(m, kind == SHOP_CARLOT ? "Car Lot" : "Car Select");
+        shop_set_icon(m->cat[m->ncat - 1].icon, kind == SHOP_CARLOT ? "SHOP_ICON_CAR_LOT" : "CRIB_ICON_CAR_SELECT");
         for (int i = 0; g_dbg.car_list && i < g_dbg.n_cars; i++) {
             char name[32]; shop_key_text(name, sizeof name, g_dbg.car_list[i]);
             snprintf(key, sizeof key, "CAR/%s", name);
             int owned = !career_on || career_owns(career, key) || i == g_dbg.sel_car;
             if (kind == SHOP_GARAGE && !owned) continue;
-            shop_menu_item(m, g_dbg.car_list[i], key, SHOP_DO_CAR, i, 0,
-                           kind == SHOP_GARAGE ? 0 : shop_price(SHOP_DO_CAR, 0));
+            ShopItem *it = shop_menu_item(m, g_dbg.car_list[i], key, SHOP_DO_CAR, i, 0,
+                                          kind == SHOP_GARAGE ? 0 : shop_price(SHOP_DO_CAR, 0));
+            if (it) { char up[24]; size_t k = 0;
+                for (; g_dbg.car_list[i][k] && k < 8; k++) up[k] = (char)toupper((unsigned char)g_dbg.car_list[i][k]);
+                up[k] = 0; snprintf(it->icon, sizeof it->icon, "SECONDARY_LOGO_%s", up); }
         }
     }
 }
@@ -186,6 +211,9 @@ static int shop_item_fitted(const ShopItem *it) {
     default:               return 0;
     }
 }
+static int shop_owned(const ShopItem *it) {
+    return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
+}
 static void shop_apply(const ShopItem *it) {
     switch (it->action) {
     case SHOP_DO_KIT:      g_dbg.body_kit_request = it->a; break;
@@ -206,20 +234,20 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     if (index < 0 || index >= m->nitem) return;
     const ShopItem *it = &m->item[index];
     if (it->action == SHOP_DO_NONE) return;
-    if (shop_item_fitted(it)) { snprintf(m->message, sizeof m->message, "ALREADY FITTED"); return; }
+    if (shop_item_fitted(it)) { snprintf(m->message, sizeof m->message, "Already installed"); return; }
     int result = CAREER_BUY_OWNED;
     if (career_on && it->key[0] && it->price > 0) result = career_buy(career, it->key, it->price);
     if (result == CAREER_BUY_FUNDS) {
-        snprintf(m->message, sizeof m->message, "NOT ENOUGH MONEY - COSTS %d", it->price);
+        snprintf(m->message, sizeof m->message, "Not enough cash: $%d", it->price);
         return;
     }
-    if (result == CAREER_BUY_FAIL) { snprintf(m->message, sizeof m->message, "CANNOT BUY THIS ITEM"); return; }
+    if (result == CAREER_BUY_FAIL) { snprintf(m->message, sizeof m->message, "This part cannot be bought"); return; }
     shop_apply(it);
     if (result == CAREER_BUY_DONE) {
-        snprintf(m->message, sizeof m->message, "BOUGHT FOR %d", it->price);
+        snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
         if (writable) { cam_mkdir_parents(file); if (!career_save(career, file))
             fprintf(stderr, "Career: could not write %s\n", file); }
-    } else snprintf(m->message, sizeof m->message, "FITTED");
+    } else snprintf(m->message, sizeof m->message, "Installed");
     printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label,
            result == CAREER_BUY_DONE ? "bought" : "fitted");
     if (it->action == SHOP_DO_CAR) m->open = 0;   /* the menu lists the old car's parts */
@@ -2569,7 +2597,7 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
-    int shop_open_opt = -2;  /* --shop-open N: capture with the nearest shop open, category N (-1 the list) */
+    int shop_open_opt = -3;  /* --shop-open N: capture with the nearest shop open (see the frame loop) */
     int shop_pick_opt = -1;  /* --shop-pick N: then buy or fit item N of that category */
     int drivetrain_explicit = 0, drivetrain_off = 0;          /* --drivetrain / --no-drivetrain */
     int hud_imperial = 0;
@@ -4264,6 +4292,7 @@ int main(int argc, char **argv) {
     HeadlightShadows headlight_shadows = {0};
     RhiTexture headlight_pool_tex = {0};   /* 2PLAYERHEADLIGHT1, original-style lights */
     RhiTexture shop_icon_tex[SHOP_KINDS]; memset(shop_icon_tex, 0, sizeof shop_icon_tex);   /* SHOP_ICON_* */
+    RhiTexture shop_fx_tex[2] = {{0},{0}};   /* XE_RINGWAVEA, SFX_SMOKE_A_CS */
     RhiBuffer rain_vbo = {0};
     RhiBuffer wall_debug_vbo = {0};
     RoadReflections road_reflections = {0};
@@ -5054,6 +5083,20 @@ int main(int argc, char **argv) {
                 }
             }
             printf("shop icons: %d of %d resolved\n",icons,SHOP_KINDS);
+            if(!shop_fx_tex[0].id) {   /* the marker effects' ring wave and smoke (InGameCommon) */
+                char path[1024];snprintf(path,sizeof path,"%s/GLOBAL/InGameCommon.bun",dataroot);
+                long length=0;unsigned char *common=n2_read_file(path,&length);
+                static const char *const fx[2]={"XE_RINGWAVEA","SFX_SMOKE_A_CS"};
+                for(int k=0;common && k<2;k++) {
+                    N2Tpk tpk=n2_tpk_open(common,length);N2Tex t={0};
+                    if(n2_tpk_decode(common,length,tpk,shop_hash(fx[k]),&t)) {
+                        shop_fx_tex[k]=upload_tex(&t);render_texture_clamp_edges(shop_fx_tex[k]);
+                    }
+                    free(t.rgb);free(t.alpha);free(t.dxt);free(tpk.blk);
+                }
+                free(common);
+                printf("shop marker effects: ring %s, smoke %s\n",shop_fx_tex[0].id?"resolved":"missing",shop_fx_tex[1].id?"resolved":"missing");
+            }
         }
         nkit_ids = n2_car_variant_numbers(cdata, clen, 1, kit_ids,
                                           (int)(sizeof kit_ids / sizeof kit_ids[0]));
@@ -6557,10 +6600,12 @@ int main(int argc, char **argv) {
     /* Career state (career.h). Captures never read or write it, so evidence
        frames do not depend on the machine's save. */
     Career career; char career_file[512] = "";
-    int career_on = career_opt && (!shot || shop_open_opt != -2), career_writable = 0, career_recorded = 0, career_pay = 0;
+    int career_on = career_opt && (!shot || shop_open_opt != -3), career_writable = 0, career_recorded = 0, career_pay = 0;
     career_new(&career);
-    ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_scanned = -1, shop_near = -1;
+    ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1;
+    char shop_track[64] = "";
     static ShopMenu shop_menu;
+    ShopUi *shop_ui = NULL;   /* created on the first shop visit */
     const char *shop_notice = NULL;
     if (career_on && career_path(career_file, sizeof career_file)) {
         int loaded = career_load(&career, career_file);
@@ -6888,27 +6933,32 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
-            if (shop_menu.open) {   /* the shop takes every key and pad press while open */
+            if (shop_ui_is_open(shop_ui)) {   /* the shop screens take every key and pad press */
                 int in = -1;
                 if (e.type == SDL_KEYDOWN) {
                     SDL_Keycode k = e.key.keysym.sym;
-                    if (k == SDLK_UP) in = SHOP_IN_UP;
-                    else if (k == SDLK_DOWN) in = SHOP_IN_DOWN;
-                    else if (k == SDLK_ESCAPE || k == SDLK_BACKSPACE) in = SHOP_IN_BACK;
+                    if (k == SDLK_LEFT) in = SHOP_UI_LEFT;
+                    else if (k == SDLK_RIGHT) in = SHOP_UI_RIGHT;
+                    else if (k == SDLK_UP) in = SHOP_UI_UP;
+                    else if (k == SDLK_DOWN) in = SHOP_UI_DOWN;
+                    else if (!e.key.repeat && (k == SDLK_ESCAPE || k == SDLK_BACKSPACE)) in = SHOP_UI_BACK;
                     else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER ||
-                             cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE))) in = SHOP_IN_CONFIRM;
-                } else if (pad_edge & (1u<<CB_ACT_ENTER_RACE)) in = SHOP_IN_CONFIRM;
-                else if (pad_edge & (1u<<CB_ACT_PAUSE)) in = SHOP_IN_BACK;
-                if (in >= 0)
-                    shop_choose(&shop_menu, shop_menu_input(&shop_menu, in), &career, career_on,
-                                career_writable, career_file);
-                if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || pad_edge) continue;
+                             cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE))) in = SHOP_UI_ACCEPT;
+                } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
+                    int bt = e.cbutton.button;
+                    in = bt == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? SHOP_UI_LEFT : bt == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? SHOP_UI_RIGHT :
+                         bt == SDL_CONTROLLER_BUTTON_A ? SHOP_UI_ACCEPT : bt == SDL_CONTROLLER_BUTTON_B ? SHOP_UI_BACK : -1;
+                } else if (pad_edge & (1u<<CB_ACT_ENTER_RACE)) in = SHOP_UI_ACCEPT;
+                if (in >= 0) shop_ui_key(shop_ui, in);
+                if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_CONTROLLERBUTTONDOWN || pad_edge) continue;
             }
             if (shop_near >= 0 && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat &&
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
+                shop_ui_open(shop_ui, &shop_menu);
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
                 continue;
             }
@@ -8086,42 +8136,18 @@ int main(int argc, char **argv) {
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop);
-        /* Shops: sites from the authored beam meshes, rescanned when the scene changes. */
-        if (scene.count != shop_scanned) {
-            shop_scanned = scene.count; shop_nsites = 0;
-            for (int i = 0; i < scene.count; i++) {
-                const N2Mesh *sm = &scene.meshes[i];
-                int kind = shop_kind_of(sm->sname);
-                if (kind < 0 || !sm->verts || sm->nidx <= 0) continue;
-                /* The beam's foot: where it meets the ground in front of the door,
-                   the mean of its vertices within 1 m of its lowest point. */
-                float lo = 1e9f;
-                for (int t = 0; t < sm->nidx; t++) lo = fminf(lo, sm->verts[5*sm->idx[t]+2]);
-                double c[3] = {0,0,0}; int nc = 0;
-                for (int t = 0; t < sm->nidx; t++) {
-                    const float *v = sm->verts + 5*sm->idx[t];
-                    if (v[2] > lo + 1.0f) continue;
-                    c[0]+=v[0]; c[1]+=v[1]; c[2]+=v[2]; nc++;
-                }
-                if (!nc) continue;
-                float p[3] = { (float)(c[0]/nc), (float)(c[1]/nc), (float)(c[2]/nc) };
-                /* The lamp end hangs on the wall: lamp to foot points out to the street. */
-                float hi = -1e9f; double l[2] = {0,0}; int nl = 0;
-                for (int t = 0; t < sm->nidx; t++) hi = fmaxf(hi, sm->verts[5*sm->idx[t]+2]);
-                for (int t = 0; t < sm->nidx; t++) {
-                    const float *v = sm->verts + 5*sm->idx[t];
-                    if (v[2] >= hi - 0.5f) { l[0]+=v[0]; l[1]+=v[1]; nl++; }
-                }
-                int before = shop_nsites;
-                shop_nsites = shop_site_add(shop_sites, shop_nsites, SHOP_MAX_SITES, kind, p);
-                if (shop_nsites > before && nl) {
-                    float ox = p[0]-(float)(l[0]/nl), oy = p[1]-(float)(l[1]/nl), ol = hypotf(ox, oy);
-                    if (ol > 0.2f) { shop_sites[before].out[0] = ox/ol; shop_sites[before].out[1] = oy/ol; }
-                }
-            }
-            printf("shops: %d sites\n", shop_nsites);
+        /* Shops: one site per authored marker effect in the track's STREAM bundle,
+           read again only when the track changes. */
+        if (strcmp(shop_track, trackname)) {
+            snprintf(shop_track, sizeof shop_track, "%s", trackname);
+            char path[1024]; long length = 0;
+            snprintf(path, sizeof path, "%s/%s.BUN", troot, trackname);
+            unsigned char *bundle = n2_read_file(path, &length);
+            shop_nsites = bundle ? shop_sites_from_effects(bundle, length, shop_sites, 0, SHOP_MAX_SITES) : 0;
+            free(bundle);
+            printf("shops: %d sites in %s\n", shop_nsites, trackname);
             for (int i = 0; i < shop_nsites; i++)
-                printf("  %s at %.1f,%.1f,%.1f (%d beams)\n", shop_kinds[shop_sites[i].kind].label,
+                printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
         }
         if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
@@ -8130,31 +8156,45 @@ int main(int argc, char **argv) {
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
         }
         {
-            int roam = race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -2);
+            int roam = race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3);
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
-            if (!roam) shop_menu.open = 0;
+            if (!roam && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (shop_near >= 0 && shop_sites[shop_near].kind == SHOP_GRAPHICS && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;
-            if (shop_open_opt > -2 && shop_near >= 0 && !shop_menu.open && g_dbg.wheel_brands) {
+            /* --shop-open N [--shop-pick M]: the same key presses a player makes. -2 shows only the
+               engage dialog, -1 enters the shop, N >= 0 opens category N, M then chooses item M. */
+            if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near >= 0 && !shop_ui_is_open(shop_ui) && g_dbg.wheel_brands) {
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
-                if (shop_open_opt >= 0 && shop_open_opt < shop_menu.ncat) { shop_menu.cat_sel = shop_open_opt; shop_menu.depth = 1; }
-                if (shop_menu.depth && shop_pick_opt >= 0 && shop_pick_opt < shop_menu.cat[shop_menu.cat_sel].count) {
-                    shop_menu.item_sel = shop_pick_opt;
-                    shop_choose(&shop_menu, shop_menu_input(&shop_menu, SHOP_IN_CONFIRM), &career, career_on,
-                                career_writable, career_file);
+                shop_ui_open(shop_ui, &shop_menu);
+                if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                if (shop_open_opt >= 0) {
+                    int multi = shop_menu.kind != SHOP_CARLOT && shop_menu.ncat > 1;
+                    if (multi) { for (int k = 0; k < shop_open_opt; k++) shop_ui_key(shop_ui, SHOP_UI_RIGHT); shop_ui_key(shop_ui, SHOP_UI_ACCEPT); }
+                    for (int k = 0; k < shop_pick_opt; k++) shop_ui_key(shop_ui, SHOP_UI_RIGHT);
+                    if (shop_pick_opt >= 0) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 }
                 shop_open_opt = -1000;   /* once */
             }
             static char notice[64];
             shop_notice = NULL;
-            if (shop_near >= 0 && !shop_menu.open) {
+            if (shop_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP TO ENTER %s",
                          shop_kinds[shop_sites[shop_near].kind].label);
                 shop_notice = notice;
             }
         }
-        int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_menu.open;
+        if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
+            g_shop_career = &career;
+            int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, shop_owned, shop_item_fitted);
+            if (pick >= 0) {
+                shop_choose(&shop_menu, pick, &career, career_on, career_writable, career_file);
+                shop_ui_notice(shop_ui, shop_menu.message);
+                if (!shop_menu.open) shop_ui_close(shop_ui);
+            }
+        }
+        int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
@@ -11127,38 +11167,69 @@ int main(int argc, char **argv) {
         if(nglow && g_dbg.show_track && (passmode==0 || passmode==2))
             g_dbg.drawn+=render_world_glows(&rp,glowbatch,nglow,MVP);
 
-        /* Shop icons floating in front of each shop's door, camera-facing, additive
-           in the shop's colour like the beam, depth-tested so buildings hide them.
-           Free roam only. */
+        /* Shop markers, as the authored XEE_Event_<KIND> effects place them: the
+           white SHOP_ICON over a ring wave on the ground, inside a cloud of
+           shop-coloured smoke. Stateless particles: each puff's age comes from
+           the clock and its index, so nothing is simulated or stored. */
         if (shop_nsites && g_dbg.show_track && !ai_race && !world.city.race.active && (passmode==0 || passmode==2)) {
-            UG2Params saved=*rp.p;
+            static RenderSprite smoke[SHOP_MAX_SITES*28], ring[SHOP_MAX_SITES*3], icon[SHOP_MAX_SITES];
+            int nsmoke = 0, nring = 0, nicon[SHOP_KINDS] = {0}, first[SHOP_KINDS];
             float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
             float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz}, rt[3]={ld[1],-ld[0],0};
             float rl=sqrtf(rt[0]*rt[0]+rt[1]*rt[1]); if(rl<1e-4f)rl=1; rt[0]/=rl; rt[1]/=rl;
             float up[3]={rt[1]*ld[2], -rt[0]*ld[2], rt[0]*ld[1]-rt[1]*ld[0]};
-            rhi_cmd_bind_pipeline(cpipe.halo);
-            render_model(&rp,NULL);
-            ug2_vec3(rp.p->uFogColor,0,0,0);   /* additive: fade to nothing, not to fog */
-            rp.p->uUnlit=0; rp.p->uEmissiveTex=1; rp.p->uUseTex=1; rp.p->uVColor=0; rp.p->uSoft=0;
-            rp.p->uVista=0; rp.p->uAlphaTest=0;
-            for (int i = 0; i < shop_nsites; i++) {
-                RhiTexture tex = shop_icon_tex[shop_sites[i].kind];
-                if (!tex.id || !shop_sites[i].icon) continue;
-                const float *kc = shop_kinds[shop_sites[i].kind].rgb;
-                ug2_vec3(rp.p->uColor, kc[0], kc[1], kc[2]);
-                float c[3] = { shop_sites[i].pos[0] + shop_sites[i].out[0]*2.5f,
-                               shop_sites[i].pos[1] + shop_sites[i].out[1]*2.5f, shop_sites[i].pos[2] + 6.0f };
-                float d = sqrtf((c[0]-cam[0])*(c[0]-cam[0])+(c[1]-cam[1])*(c[1]-cam[1])+(c[2]-cam[2])*(c[2]-cam[2]));
+            float t = weather_time;
+            static const float atlas[4][4] = { {0,0,.5f,.5f}, {.5f,0,1,.5f}, {0,.5f,.5f,1}, {.5f,.5f,1,1} };
+            /* icons are drawn per texture: order the sites by kind */
+            int order[SHOP_MAX_SITES], no = 0;
+            for (int k = 0; k < SHOP_KINDS; k++) { first[k] = no; for (int i = 0; i < shop_nsites; i++) if (shop_sites[i].kind == k) order[no++] = i; }
+            for (int q = 0; q < no; q++) {
+                const ShopSite *site = &shop_sites[order[q]];
+                const float *kc = shop_kinds[site->kind].rgb;
+                float d = hypotf(site->pos[0]-cam[0], site->pos[1]-cam[1]);
                 if (d > 300.0f) continue;
-                float s = fmaxf(3.2f, d * 0.05f);   /* readable from a block away */
-                float M[16]={ rt[0]*s,rt[1]*s,rt[2]*s,0, -up[0]*s,-up[1]*s,-up[2]*s,0, 0,0,1,0,
-                              c[0]-rt[0]*s*.5f+up[0]*s*.5f, c[1]-rt[1]*s*.5f+up[1]*s*.5f, c[2]-rt[2]*s*.5f+up[2]*s*.5f, 1 };
-                float MV[16]; mat_mul(MVP,M,MV); ug2_copy(rp.p->uMVP,MV,16);
-                rp.p->uAlpha = d > 240.0f ? (300.0f - d) / 60.0f : 1.0f;
-                rhi_cmd_bind_texture(0,tex);
-                render_draw_gpumesh(&quad); g_dbg.drawn++;
+                float fade = d > 240.0f ? (300.0f - d) / 60.0f : 1.0f;
+                const float *ip = site->have[SHOP_FX_ICON] ? site->fx[SHOP_FX_ICON] : site->pos;
+                const float *rp0 = site->have[SHOP_FX_RING] ? site->fx[SHOP_FX_RING] : site->pos;
+                const float *sp = site->have[SHOP_FX_SMOKEA] ? site->fx[SHOP_FX_SMOKEA] : ip;
+                /* icon: 128x64 texel art, 4.5 m wide, white, gently bobbing */
+                RenderSprite *ic = &icon[first[site->kind] + nicon[site->kind]++];
+                float bob = 0.15f * sinf(t * 2.0f + (float)q);
+                for (int a = 0; a < 3; a++) { ic->c[a] = ip[a] + (a == 2 ? bob : 0); ic->ax[a] = rt[a]*2.25f; ic->ay[a] = up[a]*1.125f; }
+                ic->uv[0]=0; ic->uv[1]=0; ic->uv[2]=1; ic->uv[3]=1;
+                ic->rgba[0]=ic->rgba[1]=ic->rgba[2]=255; ic->rgba[3]=(unsigned char)(230*fade);
+                /* ring waves: three staggered, flat on the ground, growing 3 -> 10 m */
+                for (int w = 0; w < 3; w++) {
+                    float ph = fmodf(t / 1.5f + w / 3.0f, 1.0f), r = 3.0f + 7.0f * ph;
+                    RenderSprite *g = &ring[nring++];
+                    for (int a = 0; a < 3; a++) { g->c[a] = rp0[a] + (a == 2 ? 0.08f : 0); g->ax[a] = a == 0 ? r : 0; g->ay[a] = a == 1 ? r : 0; }
+                    memcpy(g->uv, atlas[(int)(ph * 4) & 3], sizeof g->uv);
+                    for (int a = 0; a < 3; a++) g->rgba[a] = (unsigned char)(255 * kc[a]);
+                    g->rgba[3] = (unsigned char)(200 * (1.0f - ph) * fade);
+                }
+                /* smoke: puffs rising from the effect's smoke point and its base */
+                for (int k = 0; k < 28; k++) {
+                    float seed = (float)(order[q] * 28 + k);
+                    float j1 = fmodf(sinf(seed * 12.9898f) * 43758.5453f, 1.0f), j2 = fmodf(sinf(seed * 78.233f) * 12345.678f, 1.0f);
+                    j1 = fabsf(j1); j2 = fabsf(j2);
+                    float ph = fmodf(t / 3.0f + k / 28.0f, 1.0f);
+                    int base = k < 12;                                  /* low puffs round the ring */
+                    const float *o = base ? rp0 : sp;
+                    float ang = 6.2831853f * j1, rad = base ? 1.5f + 3.0f * j2 : 0.4f + 1.6f * j2;
+                    RenderSprite *p = &smoke[nsmoke++];
+                    float size = base ? 2.5f + 2.5f * ph : 2.0f + 4.0f * ph;
+                    p->c[0] = o[0] + cosf(ang) * rad; p->c[1] = o[1] + sinf(ang) * rad;
+                    p->c[2] = (base ? o[2] + 0.5f + 2.0f * ph : ip[2] - 1.5f + 3.5f * ph);
+                    for (int a = 0; a < 3; a++) { p->ax[a] = rt[a] * size * .5f; p->ay[a] = up[a] * size * .5f; }
+                    memcpy(p->uv, atlas[k & 3], sizeof p->uv);
+                    for (int a = 0; a < 3; a++) p->rgba[a] = (unsigned char)(255 * (0.2f + 0.8f * kc[a]));
+                    p->rgba[3] = (unsigned char)(255 * fminf(1.0f, 1.6f * sinf(3.14159265f * ph)) * fade);
+                }
             }
-            *rp.p=saved;
+            if (nsmoke && shop_fx_tex[1].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[1], smoke, nsmoke, MVP, 1);   /* glowing, as the night captures show it */
+            if (nring && shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], ring, nring, MVP, 1);
+            for (int k = 0; k < SHOP_KINDS; k++)
+                if (nicon[k] && shop_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, shop_icon_tex[k], icon + first[k], nicon[k], MVP, 1);
         }
 
         g_dbg.road_reflection_draws=0;
@@ -11407,68 +11478,6 @@ int main(int argc, char **argv) {
             ug2_vec3(rp.p->uColor, 0.3f, 0.95f, 0.4f);
             draw_text(&quad, &rp, b, -text_width(b,0.03f)/2, 0.30f, 0.03f, 0.045f);
         }
-        /* Shop menu: a panel on the left, categories then items, in the shop's colour. */
-        if (shop_menu.open) {
-            const float *kc = shop_kinds[shop_menu.kind].rgb;
-            /* 3x5 glyphs: px wide, px*W/H tall so they stay square on any aspect. */
-            const float x0 = -0.52f, x1 = 0.52f, top = 0.90f, height = 1.42f, tp = 0.0058f, th = tp*(float)W/(float)H;
-            const float row = th*7.2f;
-            const int rows = (int)((height - 0.36f) / row);
-            float panel[16] = { x1-x0,0,0,0, 0,height,0,0, 0,0,1,0, x0,top-height,0,1 };
-            ug2_copy(rp.p->uMVP, panel, 16); ug2_vec3(rp.p->uColor, 0.025f, 0.03f, 0.045f); render_draw_gpumesh(&quad);
-            float band[16] = { x1-x0,0,0,0, 0,0.006f,0,0, 0,0,1,0, x0,top-th*9.5f,0,1 };
-            ug2_copy(rp.p->uMVP, band, 16); ug2_vec3(rp.p->uColor, kc[0], kc[1], kc[2]); render_draw_gpumesh(&quad);
-            char line[96];
-            ug2_vec3(rp.p->uColor, kc[0], kc[1], kc[2]);
-            draw_text(&quad, &rp, shop_kinds[shop_menu.kind].label, x0+0.03f, top-th*1.5f, tp*1.5f, th*1.5f);
-            snprintf(line, sizeof line, career_on ? "BANK %lld" : "NO CAREER - FREE", (long long)career.money);
-            ug2_vec3(rp.p->uColor, 0.85f, 0.88f, 0.92f);
-            draw_text(&quad, &rp, line, x1-0.03f-text_width(line,tp), top-th*2.5f, tp, th);
-            int count = shop_menu.depth ? shop_menu.cat[shop_menu.cat_sel].count : shop_menu.ncat;
-            int sel = shop_menu.depth ? shop_menu.item_sel : shop_menu.cat_sel;
-            int first = sel - rows/2; if (first > count - rows) first = count - rows; if (first < 0) first = 0;
-            float y = top - th*13.0f;
-            if (shop_menu.depth) {
-                ug2_vec3(rp.p->uColor, kc[0], kc[1], kc[2]);
-                draw_text(&quad, &rp, shop_menu.cat[shop_menu.cat_sel].title, x0+0.03f, y, tp, th);
-                y -= row;
-            }
-            if (!count) {
-                ug2_vec3(rp.p->uColor, 0.6f, 0.62f, 0.66f);
-                draw_text(&quad, &rp, "NOTHING FOR THIS CAR", x0+0.03f, y, tp, th);
-            }
-            for (int r = first; r < count && r < first + rows; r++, y -= row) {
-                if (r == sel) {
-                    float hl[16] = { x1-x0-0.02f,0,0,0, 0,row,0,0, 0,0,1,0, x0+0.01f,y-th*6.0f,0,1 };
-                    ug2_copy(rp.p->uMVP, hl, 16); ug2_vec3(rp.p->uColor, kc[0]*0.35f, kc[1]*0.35f, kc[2]*0.35f);
-                    render_draw_gpumesh(&quad);
-                }
-                if (!shop_menu.depth) {
-                    ug2_vec3(rp.p->uColor, 0.92f, 0.94f, 0.97f);
-                    draw_text(&quad, &rp, shop_menu.cat[r].title, x0+0.03f, y, tp, th);
-                    continue;
-                }
-                const ShopItem *it = &shop_menu.item[shop_menu.cat[shop_menu.cat_sel].first + r];
-                int fitted = shop_item_fitted(it), owned = it->key[0] && career_owns(&career, it->key);
-                ug2_vec3(rp.p->uColor, fitted ? kc[0] : 0.92f, fitted ? kc[1] : 0.94f, fitted ? kc[2] : 0.97f);
-                draw_text(&quad, &rp, it->label, x0+0.03f, y, tp, th);
-                if (fitted) snprintf(line, sizeof line, "FITTED");
-                else if (owned) snprintf(line, sizeof line, "OWNED");
-                else if (!it->price || it->action == SHOP_DO_NONE) line[0] = 0;
-                else if (!career_on) snprintf(line, sizeof line, "FREE");
-                else snprintf(line, sizeof line, "%d", it->price);
-                if (!fitted && !owned && it->price && career_on && it->price > career.money) ug2_vec3(rp.p->uColor, 0.85f, 0.3f, 0.3f);
-                else ug2_vec3(rp.p->uColor, 0.75f, 0.78f, 0.82f);
-                draw_text(&quad, &rp, line, x1-0.03f-text_width(line,tp), y, tp, th);
-            }
-            if (shop_menu.message[0]) {
-                ug2_vec3(rp.p->uColor, 1.0f, 0.9f, 0.4f);
-                draw_text(&quad, &rp, shop_menu.message, x0+0.03f, top-height+th*14.0f, tp, th);
-            }
-            ug2_vec3(rp.p->uColor, 0.55f, 0.58f, 0.63f);
-            draw_text(&quad, &rp, shop_menu.depth ? "UP/DOWN - ENTER BUY OR FIT - ESC BACK" : "UP/DOWN - ENTER OPEN - ESC LEAVE",
-                      x0+0.03f, top-height+th*7.0f, tp*0.85f, th*0.85f);
-        }
 
         g_dbg.nav = world.city.nav; g_dbg.nnav = world.city.nnav;
         g_dbg.navedge = world.city.navedge; g_dbg.nnavedge = world.city.nnavedge;
@@ -11712,7 +11721,7 @@ int main(int argc, char **argv) {
                       !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":shop_notice;
             static HudMapIcon shop_icons[SHOP_MAX_SITES];
             int shop_icon_n = 0;
-            for (int i = 0; i < shop_nsites; i++) if (shop_sites[i].icon) {
+            for (int i = 0; i < shop_nsites; i++) {
                 HudMapIcon *ic = &shop_icons[shop_icon_n++];
                 ic->xy[0] = shop_sites[i].pos[0]; ic->xy[1] = shop_sites[i].pos[1];
                 ic->texture = shop_icon_tex[shop_sites[i].kind];
@@ -11771,8 +11780,9 @@ int main(int argc, char **argv) {
                 hud_host_preview_apply(&hs, hud_preview_tank);
             }
             hud_last_state = hs;
-            hud_draw(hud, &rp, &quad, &hs, W, H);
+            if (!shop_ui_is_open(shop_ui)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
+        if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         /* State the in-game shops read, in every build (the developer block below
            republishes it with the rest of its readouts). */
         g_dbg.kmh=PHYS_KMH(speed);
@@ -12755,6 +12765,7 @@ int main(int argc, char **argv) {
     rhi_buffer_destroy(rain_vbo);
     rhi_buffer_destroy(wall_debug_vbo);
     free_headlight_shadows(&headlight_shadows);
+    shop_ui_destroy(shop_ui);
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();

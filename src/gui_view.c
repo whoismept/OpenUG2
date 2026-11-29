@@ -1,6 +1,7 @@
 /* gui_view.c -- see gui_view.h. Rules: SPEC_GUI_ART 1.2 (property writes), 1.3 (visibility), 1.4
  * (handler, exit, dim), 3 (carousel), 4 (rows, sliders, scrollbar), 5 (headers), 6 (dialogs), 8. */
 #include "gui_view.h"
+#include <strings.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -246,6 +247,24 @@ int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) {
     v->seen_move = 0;
     v->bound = 1;
     return 1;
+}
+
+int gv_set_text(GvScreen *s, uint32_t name_hash, const char *text) {
+    int n = 0;
+    for (int i = 0; s && s->loaded && i < s->scene.n; i++)
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == name_hash) { settext(&s->scene, i, text); n++; }
+    return n;
+}
+int gv_set_hidden(GvScreen *s, uint32_t name_hash, int hidden) {
+    int n = 0;
+    for (int i = 0; s && s->loaded && i < s->scene.n; i++)
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == name_hash) { hide(&s->scene, i, hidden); n++; }
+    return n;
+}
+int gv_texture_named(const UgAssets *a, const char *stored_name) {
+    for (int i = 0; a && stored_name && i < a->tex.n; i++)
+        if (!strcasecmp(a->tex.t[i].name, stored_name) && ug_texlib_pixels((UgTexLib *)&a->tex, i)) return i + 1;
+    return 0;
 }
 
 static void set_color(UgScene *sc, int node, int alpha) {

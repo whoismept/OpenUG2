@@ -64,12 +64,12 @@ region with `--track`. For a closed-loop path directly, use
   uses the classic physics.
 - Winning a race event adds prize money to the Bank shown in free roam. The
   balance is kept in `career.sav` in the config folder; `--no-career` turns it off.
-- Shops show on the minimap and above their doors in their colour: green Body Shop,
-  yellow Car Specialties, red Graphics Shop, blue Performance Shop, cyan Car Lot and
-  the purple Safe House. Stop in a shop's light beam and press the Enter Race key.
-  Up and Down choose, Enter buys or fits, Escape goes back. Each item is paid for
-  once; owned items fit for free. Engine and transmission upgrades only change the
-  car with `--no-drivetrain`.
+- Shops show on the minimap and in front of their doors as the original marks them:
+  the shop's icon over a ring wave in coloured smoke. Stop in the ring and press the
+  Enter Race key, then Enter Shop. Left and Right move along the carousel, Enter
+  buys or installs, Escape goes back. Each item is paid for once; owned items
+  install for free. Engine and transmission upgrades only change the car with
+  `--no-drivetrain`.
 - The headlights use the original game's projected pool on the road.
   `--lighting modern` switches to the per-pixel beams with shadows.
 - `--help` shows the command syntax. Select a single region for driving.

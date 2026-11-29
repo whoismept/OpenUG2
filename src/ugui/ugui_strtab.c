@@ -67,18 +67,21 @@ int ug_strtab_load(UgStrTab *t, const uint8_t *chunk, size_t len,
     const uint8_t *p = chunk + 8;
     if (psize < 36 + 512) return fail(err, errlen, "string table: payload too small");
     uint32_t hdr = rd32(p), count = rd32(p + 4), tab = rd32(p + 8), area = rd32(p + 12);
-    if (hdr != 0x20) return fail(err, errlen, "string table: bad header size");
-    if (rd32(p + 32) != 256) return fail(err, errlen, "string table: bad code map length");
+    /* 0x20: count, entry table, string area, 16-byte name, code map length, map.
+       0x10 (the PC language files): the same without the name. */
+    if (hdr != 0x20 && hdr != 0x10) return fail(err, errlen, "string table: bad header size");
+    const uint32_t mapat = hdr == 0x20 ? 32 : 16;
+    if (rd32(p + mapat) != 256) return fail(err, errlen, "string table: bad code map length");
     if ((uint64_t)tab + (uint64_t)count * 8 > psize) return fail(err, errlen, "string table: entry table out of range");
     if (area > psize) return fail(err, errlen, "string table: string area out of range");
 
     UgStrTab nt;
     ug_strtab_init(&nt);
-    memcpy(nt.name, p + 16, 16);
+    if (hdr == 0x20) memcpy(nt.name, p + 16, 16);
     nt.name[16] = 0;
 
     uint16_t map[256];
-    for (int i = 0; i < 256; i++) map[i] = (uint16_t)rd16(p + 36 + 2 * i);
+    for (int i = 0; i < 256; i++) map[i] = (uint16_t)rd16(p + mapat + 4 + 2 * i);
 
     for (uint32_t i = 0; i < count; i++) {
         uint32_t hash = rd32(p + tab + i * 8);

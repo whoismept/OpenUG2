@@ -52,8 +52,8 @@ int main(int argc, char **argv) {
     shop_menu_category(&m, "EMPTY");
     shop_menu_category(&m, "Rims");
     shop_menu_item(&m, "5zigen 1", "RIM/5ZIGEN/1", SHOP_DO_RIM, 0, 1, shop_price(SHOP_DO_RIM, 0));
-    CHECK(m.ncat == 3 && m.nitem == 3 && !strcmp(m.item[0].label, "KIT 00 STOCK") && !strcmp(m.cat[2].title, "RIMS"),
-          "items and categories are upper-cased for the menu font");
+    CHECK(m.ncat == 3 && m.nitem == 3 && !strcmp(m.item[0].label, "Kit 00 stock") && !strcmp(m.cat[2].title, "Rims"),
+          "labels keep their case for the authored font");
     CHECK(shop_menu_input(&m, SHOP_IN_UP) == -1 && m.cat_sel == 2, "up wraps to the last category");
     CHECK(shop_menu_input(&m, SHOP_IN_DOWN) == -1 && m.cat_sel == 0, "down wraps to the first");
     shop_menu_input(&m, SHOP_IN_DOWN);
@@ -65,6 +65,35 @@ int main(int argc, char **argv) {
     CHECK(m.open && m.depth == 0, "back returns to the category list");
     shop_menu_input(&m, SHOP_IN_BACK);
     CHECK(!m.open && shop_menu_input(&m, SHOP_IN_CONFIRM) == -1, "back again closes; a closed menu ignores input");
+
+    /* authored marker effects: a synthetic 0x35020 record inside a container */
+    int part = -1;
+    CHECK(shop_effect_of("XEE_Event_BODYSHOP_IconA_02", &part) == SHOP_BODY && part == SHOP_FX_ICON, "body icon effect");
+    CHECK(shop_effect_of("XEE_Event_CARLOT_SmokeB_01", &part) == SHOP_CARLOT && part == SHOP_FX_SMOKEB, "car lot smoke B");
+    CHECK(shop_effect_of("XEE_Event_Circuit_IconA_01", &part) == -1 && shop_effect_of("XEE_Event_GARAGE_Beam_01", &part) == -1,
+          "race markers and unknown parts are not shops");
+    {
+        static unsigned char d[8 + 8 + 4 * 208];
+        uint32_t w;
+        w = 0x80035000u; memcpy(d, &w, 4); w = 8 + 4 * 208; memcpy(d + 4, &w, 4);
+        w = 0x35020u; memcpy(d + 8, &w, 4); w = 4 * 208; memcpy(d + 12, &w, 4);
+        static const char *const names[4] = { "XEE_Event_GRAPHICS_IconA_01", "XEE_Event_GRAPHICS_RingA_01",
+                                              "XEE_Event_GRAPHICS_SmokeA_01", "XEE_Event_PERFORMANCE_RingA_01" };
+        const float pos[4][3] = { {454.6f, -1554.1f, 16.2f}, {454.6f, -1554.1f, 13.6f}, {462.2f, -1551.1f, 21.7f}, {839.4f, -1404.5f, 9.2f} };
+        for (int r = 0; r < 4; r++) {
+            unsigned char *rec = d + 16 + r * 208;
+            float m[16] = { -0.37f, 0.93f, 0, 0,  -0.93f, -0.37f, 0, 0,  0, 0, 1, 0,  pos[r][0], pos[r][1], pos[r][2], 1 };
+            memcpy(rec + 88, m, sizeof m);
+            memcpy(rec + 168, names[r], strlen(names[r]));
+        }
+        ShopSite fx[8]; int nf = shop_sites_from_effects(d, (long)sizeof d, fx, 0, 8);
+        CHECK(nf == 2 && fx[0].kind == SHOP_GRAPHICS && fx[1].kind == SHOP_PERFORMANCE, "one site per shop");
+        CHECK(fx[0].have[SHOP_FX_ICON] && fx[0].have[SHOP_FX_RING] && fx[0].have[SHOP_FX_SMOKEA] && !fx[0].have[SHOP_FX_SMOKEB],
+              "parts within 20 m join their shop");
+        CHECK(fx[0].pos[2] == 13.6f && fx[0].fx[SHOP_FX_ICON][2] == 16.2f, "the site stands on its ground ring");
+        CHECK(fabsf(fx[0].out[0] + 0.37f) < 1e-3f && fabsf(fx[0].out[1] - 0.93f) < 1e-3f, "facing from the transform's first row");
+        CHECK(shop_sites_from_effects(d, 12, fx, 0, 8) == 0, "a truncated bundle yields nothing");
+    }
 
     CHECK(shop_price(SHOP_DO_ENGINE, 3) == 3000 && shop_price(SHOP_DO_NONE, 0) == 0, "engine price scales with level");
 

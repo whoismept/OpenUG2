@@ -72,14 +72,24 @@ state: payouts and the starting balance are guesses (`PROVENANCE.md` CAR-01..04)
 nothing is read from or written to the retail profile's career region, and it
 has no stages or unlocks yet. `make career-test` needs no game data.
 
-`src/shop.h` finds each shop door from its `XO_SHOPBEAM_<KIND>` mesh and draws the
-shipped `SHOP_ICON_*` texture on the minimap and in front of the door. Stopping in
-the beam and pressing Enter Race opens an in-game menu drawn with the engine's
-pixel font, not the retail shop screens. Purchases spend the career balance and
-record ownership (`own` lines in `career.sav`); fitting drives the same requests as
-the developer menu's Modification tab. The fitted setup itself is not saved
-between sessions yet. Prices and layout are in `PROVENANCE.md` SHOP-01..04.
-`make shop-test` needs no game data; `--shop-open N --shop-pick M` captures a menu.
+Shops follow the retail flow with the authored packages, through the same
+`gui_view` code as the pause menu (`src/shop_ui.c`): `UI_EngageShopDialog.fng`
+asks to enter, a category carousel follows (`UI_ChooseCustomizeCategory`,
+`UI_ChoosePaintCategory`, `UI_ChoosePerformanceCategory`, `UI_CareerCrib`) and
+`UI_Rims_Browser.fng` browses the items with its PART_NAME and PRICE fields.
+Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
+`PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
+markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases
+spend the career balance and record ownership (`own` lines in `career.sav`);
+installing drives the same requests as the developer menu. The installed setup is
+not saved between sessions yet, the browser's list column and dedicated screens
+such as `UI_GenericParts_Browser`, `UI_Paint` and `UI_CareerCarLot` are not bound
+yet, and prices are guesses (`PROVENANCE.md` SHOP-01..05). `make shop-test` needs
+no game data; `--shop-open N --shop-pick M` captures a screen.
+
+The PC language files have a 16-byte string-table header; the reader accepted only
+the 32-byte form, so every authored screen showed its English fallback texts. Both
+forms are read now.
 
 ## Contract still needed for New Game / Continue
 

@@ -85,6 +85,14 @@ int gv_screen_ready(const GvScreen *s);
  * the screen's geometry is dropped and draw_ok is cleared. */
 int gv_screen_draw(GvScreen *s, UgCtx *ctx, UgCanvas *cv);
 
+/* Application text / visibility for every object named `name_hash` (a shared name may repeat). The
+ * scene keeps the text pointer: it must outlive the screen. Returns the number of objects written. */
+int gv_set_text(GvScreen *s, uint32_t name_hash, const char *text);
+int gv_set_hidden(GvScreen *s, uint32_t name_hash, int hidden);
+/* Texture library index + 1 of a texture by its stored name (names longer than 23 characters are
+ * stored truncated, so the stored form is what a caller can know), 0 when missing. */
+int gv_texture_named(const UgAssets *a, const char *stored_name);
+
 /* ---- icon carousel (UI_pause.fng, UI_PauseOptionsMain.fng) -------------------------------- */
 typedef struct GvEntry { int tex; const char *label; } GvEntry;
 

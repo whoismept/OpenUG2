@@ -176,15 +176,17 @@ OpenUG2's own state (`src/career.h`), not the retail career; see `docs/GAME_FLOW
 
 ## Shops
 
-Sites and icons come from shipped data (`XO_SHOPBEAM_<KIND>` meshes, `SHOP_ICON_*` textures in GLOBALB);
-the rest is OpenUG2's own, not the retail shop screens.
+Sites, markers and screens come from shipped data: the `XEE_Event_<KIND>_IconA/RingA/SmokeA/SmokeB`
+placements (STREAM chunk `0x35020`), their textures (`SHOP_ICON_*`, `XE_RINGWAVEA`, `SFX_SMOKE_A_CS`, named by
+the definitions in region chunk `0x35021`) and the authored shop packages drawn through ugui.
 
 | ID | Item | Status | Code | Ref |
 |---|---|---|---|---|
-| SHOP-01 | One site per door: beam meshes within 25 m merge; entry within 14 m of the beam's foot, below 3 km/h | choice | `src/shop.h` | — |
+| SHOP-01 | Entry within 14 m of the marker's ground ring, below 3 km/h | choice | `src/shop.h` | — |
 | SHOP-02 | Prices (kit 1500, part 600, rims 800, neon 300, paint 200, vinyl 500, rim paint 150, engine/gearbox 1000/800 per level, car 6000) | guessed | `src/shop.h` | GAME_FLOW "prices" |
 | SHOP-03 | Every item for sale from the start; no stage gates or unlocks | choice | — | GAME_FLOW open items |
-| SHOP-04 | Menu layout, paint/neon/rim-paint colour lists, Safe House as free switching between owned cars | choice | — | — |
+| SHOP-04 | Which authored package shows each level (category carousels; `UI_Rims_Browser` as the item browser for every category), paint/neon/rim-paint colour lists, Safe House as free switching between owned cars | choice | `src/shop_ui.c` | — |
+| SHOP-05 | Marker animation: ring waves 3 to 10 m every 1.5 s, 28 smoke puffs over 3 s, icon 4.5 m wide; the definitions' particle fields are not decoded | guessed | `src/main.c` | — |
 
 ## Not covered
 

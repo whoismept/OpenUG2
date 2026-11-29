@@ -1,0 +1,40 @@
+/* shop_ui.h -- the shop screens: the retail authored packages evaluated through ugui, as the pause
+ * menu does (pause_menu.c), never a native substitute.
+ *
+ * Flow, as the packages are named and wired in the original:
+ *   UI_EngageShopDialog.fng                      "Would you like to enter the Shop?"  Enter Shop / Resume
+ *   category carousel                            UI_ChooseCustomizeCategory (Body Shop, Car Specialties),
+ *                                                UI_ChoosePaintCategory (Graphics), UI_ChoosePerformanceCategory
+ *                                                (Performance), UI_CareerCrib (Safe House)
+ *   item browser                                 UI_Rims_Browser.fng: icon carousel, PART_NAME and PRICE
+ * The car lot and a shop with a single category go straight to the browser. Left/Right move along a
+ * carousel, Enter chooses, Escape goes back one screen and leaves from the first.
+ *
+ * The content (categories, items, prices, ownership) is the ShopMenu of shop.h; this adapter only shows
+ * it and reports which item was chosen. If a package, its art or its font is missing nothing is drawn and
+ * input keeps working. */
+#ifndef OPENUG2_SHOP_UI_H
+#define OPENUG2_SHOP_UI_H
+#include <stdint.h>
+#include "shop.h"
+
+typedef struct ShopUi ShopUi;
+enum { SHOP_UI_LEFT, SHOP_UI_RIGHT, SHOP_UI_UP, SHOP_UI_DOWN, SHOP_UI_ACCEPT, SHOP_UI_BACK };
+
+ShopUi *shop_ui_create(const char *dataroot);      /* needs a current GL context */
+void shop_ui_destroy(ShopUi *u);
+/* Shows the engage dialog for `menu` (borrowed until the shop closes). */
+void shop_ui_open(ShopUi *u, ShopMenu *menu);
+int  shop_ui_is_open(const ShopUi *u);
+void shop_ui_close(ShopUi *u);
+void shop_ui_key(ShopUi *u, int key);
+/* Advances the screens. Returns the item index (into menu->item) the player chose, or -1. `bank` is
+ * shown in the cash box; owned(item) and fitted(item) decide what the PRICE field says. */
+int  shop_ui_update(ShopUi *u, float seconds, int64_t bank,
+                    int (*owned)(const ShopItem *), int (*fitted)(const ShopItem *));
+void shop_ui_draw(ShopUi *u, int width, int height);
+/* Brief line shown in the browser's part-name field (a purchase result), cleared on the next move. */
+void shop_ui_notice(ShopUi *u, const char *text);
+const char *shop_ui_status(const ShopUi *u);
+
+#endif

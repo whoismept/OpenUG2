@@ -246,6 +246,15 @@ int render_car_glass_order(const N2Scene *scene,const float mvp[16],int *order);
  * and fog on exit. Caller binds the program and texture unit zero. */
 int render_world_glows(const RProg *r,const N2Batch *batches,int count,
                         const float mvp[16]);
+/* Textured sprites in one draw: each is centre +- ax +- ay (half extents in
+ * world units), a texture sub-rectangle uv = u0,v0,u1,v1 and an RGBA tint that
+ * multiplies the texel (alpha scales its opacity). additive selects the halo
+ * pipeline (src alpha, one), else ordinary alpha blending; both depth-test
+ * without writing. Fog fades additive sprites to nothing and blended ones to
+ * the fog colour. Restores the uniforms and state it changes. */
+typedef struct { float c[3], ax[3], ay[3], uv[4]; unsigned char rgba[4]; } RenderSprite;
+int render_sprites(const RProg *r, RhiTexture texture, const RenderSprite *s, int count,
+                   const float MVP[16], int additive);
 int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
                            const N2LightSrc *lights, int nlights,
                            const float cam[3], const float look[3],

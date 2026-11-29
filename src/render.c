@@ -78,6 +78,70 @@ static int flare_mesh_reserve(int count) {
     return g_flare_cap >= count;
 }
 
+int render_sprites(const RProg *r, RhiTexture texture, const RenderSprite *s, int count,
+                   const float MVP[16], int additive) {
+    static GpuMesh mesh; static int cap;
+    if (!texture.id || !s || count <= 0) return 0;
+    if (count > 4096) count = 4096;
+    if (count > cap) {
+        int want = cap ? cap : 64;
+        while (want < count) want *= 2;
+        uint16_t *index = (uint16_t *)malloc((size_t)want * 6 * sizeof *index);
+        float *normal = (float *)malloc((size_t)want * 12 * sizeof *normal);
+        if (!index || !normal) { free(index); free(normal); return 0; }
+        for (int i = 0; i < want; i++) {
+            uint16_t v = (uint16_t)(i * 4);
+            uint16_t q[6] = { v, (uint16_t)(v+1), (uint16_t)(v+2), v, (uint16_t)(v+2), (uint16_t)(v+3) };
+            memcpy(index + i * 6, q, sizeof q);
+            for (int k = 0; k < 4; k++) { normal[i*12+k*3] = 0; normal[i*12+k*3+1] = 0; normal[i*12+k*3+2] = 1; }
+        }
+        rhi_buffer_destroy(mesh.vbo); rhi_buffer_destroy(mesh.nbo);
+        rhi_buffer_destroy(mesh.cbo); rhi_buffer_destroy(mesh.ibo);
+        mesh.vbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)want*4*5*sizeof(float), NULL});
+        mesh.cbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)want*4*4, NULL});
+        mesh.nbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STATIC, (size_t)want*12*sizeof(float), normal});
+        mesh.ibo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX, RHI_UPDATE_STATIC, (size_t)want*6*sizeof(uint16_t), index});
+        free(index); free(normal);
+        cap = mesh.vbo.id && mesh.cbo.id && mesh.nbo.id && mesh.ibo.id ? want : 0;
+        if (!cap) return 0;
+    }
+    static float *vertex; static unsigned char *colour; static int stash;
+    if (stash < count) {
+        float *v = (float *)realloc(vertex, (size_t)count * 20 * sizeof(float));
+        unsigned char *c = (unsigned char *)realloc(colour, (size_t)count * 16);
+        if (v) vertex = v;
+        if (c) colour = c;
+        if (!v || !c) return 0;
+        stash = count;
+    }
+    static const float corner[4][2] = { {-1,-1}, {1,-1}, {1,1}, {-1,1} };
+    for (int i = 0; i < count; i++)
+        for (int k = 0; k < 4; k++) {
+            float *p = vertex + (i * 4 + k) * 5;
+            for (int a = 0; a < 3; a++) p[a] = s[i].c[a] + s[i].ax[a]*corner[k][0] + s[i].ay[a]*corner[k][1];
+            p[3] = corner[k][0] < 0 ? s[i].uv[0] : s[i].uv[2];
+            p[4] = corner[k][1] < 0 ? s[i].uv[3] : s[i].uv[1];
+            memcpy(colour + (i * 4 + k) * 4, s[i].rgba, 4);
+        }
+    rhi_buffer_replace(mesh.vbo, (size_t)count * 20 * sizeof(float), vertex);
+    rhi_buffer_replace(mesh.cbo, (size_t)count * 16, colour);
+    mesh.nidx = count * 6;
+    UG2Params saved_params = *r->p;
+    RhiStateSnapshot saved; rhi_cmd_save_state(&saved);
+    rhi_cmd_bind_pipeline(additive ? pipelines_of(r)->car.halo : pipelines_of(r)->car.glass);
+    render_model(r, NULL);
+    ug2_copy(r->p->uMVP, MVP, 16);
+    r->p->uUnlit = 0.0f; r->p->uEmissiveTex = 1.0f; r->p->uUseTex = 1.0f; r->p->uSoft = 0.0f;
+    r->p->uVista = 0.0f; r->p->uAlphaTest = 0.0f; r->p->uVColor = 3.0f; r->p->uAlpha = 1.0f;
+    ug2_vec3(r->p->uColor, 1.0f, 1.0f, 1.0f);
+    if (additive) ug2_vec3(r->p->uFogColor, 0.0f, 0.0f, 0.0f);
+    rhi_cmd_bind_texture(0, texture);
+    render_draw_gpumesh(&mesh);
+    *r->p = saved_params;
+    rhi_cmd_restore_state(&saved);
+    return 1;
+}
+
 int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
                            const N2LightSrc *lights, int nlights,
                            const float cam[3], const float look[3],

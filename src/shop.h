@@ -1,11 +1,12 @@
 /* shop.h -- free-roam shops: where they are, their icons and their menus.
  *
  * Header-only, GL-free and data-free: tools/shop_test.c drives it directly.
- * Shop sites come from the authored XO_SHOPBEAM_<KIND> meshes, the coloured
- * light beams over each shop door; a shop with two doors has two sites. The icon names are texture records in
- * GLOBALB. Entry radius, prices and the menu layout are OpenUG2 choices,
- * listed in docs/PROVENANCE.md as SHOP-01..04; the retail shop screens are
- * not reproduced. */
+ * Shop sites come from the authored shop marker effects in the STREAM bundle:
+ * chunk 0x35020 places XEE_Event_<KIND>_IconA / RingA / SmokeA / SmokeB, each a
+ * 4x4 transform followed by its name. The effect definitions (chunk 0x35021 of
+ * the region bundle) name the textures: SHOP_ICON_* for the icon, XE_RINGWAVEA
+ * for the ground ring and SFX_SMOKE_A_CS for the smoke. Entry radius and prices
+ * are OpenUG2 choices, listed in docs/PROVENANCE.md as SHOP-01..04. */
 #ifndef OPENUG2_SHOP_H
 #define OPENUG2_SHOP_H
 
@@ -26,6 +27,11 @@ static const ShopKindInfo shop_kinds[SHOP_KINDS] = {
     { "GARAGE",      "SAFE HOUSE",       "SHOP_ICON_CRIB",        { 0.80f, 0.55f, 1.00f } },
 };
 
+/* Marker-effect token of each kind in XEE_Event_<TOKEN>_<PART>_NN. */
+static const char *const shop_effect_tokens[SHOP_KINDS] = {
+    "BODYSHOP", "SPECIALTIES", "GRAPHICS", "PERFORMANCE", "CARLOT", "GARAGE" };
+enum { SHOP_FX_ICON, SHOP_FX_RING, SHOP_FX_SMOKEA, SHOP_FX_SMOKEB, SHOP_FX_PARTS };
+
 #define SHOP_MAX_SITES 64
 #define SHOP_MERGE_M 25.0f   /* PROVENANCE[SHOP-01]: beam meshes of one door lie within this */
 #define SHOP_ICON_M 75.0f    /* doors of one shop: one map icon for all within this */
@@ -36,6 +42,23 @@ static uint32_t shop_hash(const char *s) {
     uint32_t h = 0xFFFFFFFFu;
     for (; s && *s; s++) h = h * 33u + (unsigned char)*s;
     return h;
+}
+
+/* Kind and part of an XEE_Event_<TOKEN>_<IconA|RingA|SmokeA|SmokeB>_NN name; -1 otherwise. */
+static int shop_effect_of(const char *name, int *part) {
+    static const char prefix[] = "XEE_Event_";
+    static const char *const parts[SHOP_FX_PARTS] = { "IconA", "RingA", "SmokeA", "SmokeB" };
+    if (!name || strncmp(name, prefix, sizeof prefix - 1)) return -1;
+    const char *rest = name + sizeof prefix - 1;
+    for (int k = 0; k < SHOP_KINDS; k++) {
+        size_t t = strlen(shop_effect_tokens[k]);
+        if (strncmp(rest, shop_effect_tokens[k], t) || rest[t] != '_') continue;
+        for (int p = 0; p < SHOP_FX_PARTS; p++) {
+            size_t pl = strlen(parts[p]);
+            if (!strncmp(rest + t + 1, parts[p], pl) && rest[t + 1 + pl] == '_') { if (part) *part = p; return k; }
+        }
+    }
+    return -1;
 }
 
 /* Kind of an XO_SHOPBEAM_<KIND>... mesh name, case-insensitive; -1 otherwise. */
@@ -54,9 +77,14 @@ static int shop_kind_of(const char *name) {
     return -1;
 }
 
-/* One site per shop door. icon is 1 for the first door of a shop, 0 for its
- * other doors, so the map shows each shop once. */
-typedef struct { int kind; float pos[3]; int beams, icon; float out[2]; } ShopSite;
+/* One site per shop: its marker effect. pos is the ground ring (the place you
+ * stop in); fx[] holds each part's position and have[] says which were found.
+ * out is the effect's facing (row 0 of its transform, horizontal). beams and
+ * icon serve the older beam-based sites the tests still build. */
+typedef struct {
+    int kind; float pos[3]; int beams, icon; float out[2];
+    float fx[SHOP_FX_PARTS][3]; int have[SHOP_FX_PARTS];
+} ShopSite;
 
 /* Add one beam centre. Beams of the same kind within SHOP_MERGE_M merge into
  * one site at their mean position. Returns the new site count. */
@@ -71,11 +99,63 @@ static int shop_site_add(ShopSite *s, int n, int cap, int kind, const float p[3]
             return n;
         }
     if (n >= cap) return n;
-    s[n].kind = kind; s[n].beams = 1; s[n].icon = 1; s[n].out[0] = s[n].out[1] = 0;
+    memset(&s[n], 0, sizeof s[n]);
+    s[n].kind = kind; s[n].beams = 1; s[n].icon = 1;
     for (int i = 0; i < n; i++)
         if (s[i].kind == kind && hypotf(s[i].pos[0] - p[0], s[i].pos[1] - p[1]) < SHOP_ICON_M) s[n].icon = 0;
     for (int a = 0; a < 3; a++) s[n].pos[a] = p[a];
     return n + 1;
+}
+
+static float shop_rd_f32(const unsigned char *p) { float f; memcpy(&f, p, 4); return f; }
+static uint32_t shop_rd_u32(const unsigned char *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* Adds every shop marker part placed in chunk 0x35020 records of `d` to the
+ * sites: parts of one kind within 20 m of a site's ring belong to it. Containers
+ * (high bit set) are walked. Returns the new site count. */
+static int shop_sites_from_effects(const unsigned char *d, long len, ShopSite *s, int n, int cap) {
+    long p = 0;
+    while (d && p + 8 <= len) {
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long b = p + 8, e = b + (long)size;
+        if (e > len || e < b) break;
+        if (tag & 0x80000000u) n = shop_sites_from_effects(d + b, (long)size, s, n, cap);
+        else if (tag == 0x35020u) {
+            for (long o = b + 80; o + 10 < e; o++) {
+                if (d[o] != 'X' || memcmp(d + o, "XEE_Event_", 10)) continue;
+                char name[48]; int k = 0;
+                while (k < 47 && o + k < e && d[o + k] > 32 && d[o + k] < 127) { name[k] = (char)d[o + k]; k++; }
+                name[k] = 0;
+                int part, kind = shop_effect_of(name, &part);
+                if (kind < 0) continue;
+                const unsigned char *m = d + o - 80;   /* rows 0..2 then the position, w = 1 */
+                float pos[3] = { shop_rd_f32(m + 48), shop_rd_f32(m + 52), shop_rd_f32(m + 56) };
+                if (fabsf(shop_rd_f32(m + 60) - 1.0f) > 1e-3f || !isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]))
+                    continue;
+                int at = -1;
+                for (int i = 0; i < n; i++) {
+                    const float *ref = s[i].have[SHOP_FX_RING] ? s[i].fx[SHOP_FX_RING] : s[i].pos;
+                    if (s[i].kind == kind && hypotf(ref[0] - pos[0], ref[1] - pos[1]) < 20.0f) { at = i; break; }
+                }
+                if (at < 0) {
+                    if (n >= cap) continue;
+                    at = n++;
+                    memset(&s[at], 0, sizeof s[at]);
+                    s[at].kind = kind; s[at].icon = 1;
+                    memcpy(s[at].pos, pos, sizeof pos);
+                    float ox = shop_rd_f32(m), oy = shop_rd_f32(m + 4), ol = hypotf(ox, oy);
+                    if (ol > 1e-3f) { s[at].out[0] = ox / ol; s[at].out[1] = oy / ol; }
+                }
+                memcpy(s[at].fx[part], pos, sizeof pos);
+                s[at].have[part] = 1;
+                if (part == SHOP_FX_RING) memcpy(s[at].pos, pos, sizeof pos);
+                s[at].beams++;
+                o += k;
+            }
+        }
+        p = e;
+    }
+    return n;
 }
 
 /* Nearest site within radius (horizontal, and within 8 m vertically so a road
@@ -113,6 +193,7 @@ static int shop_price(int action, int level) {
 }
 
 #define SHOP_MAX_CATS 16
+static void shop_set_icon(char dst[24], const char *name) { snprintf(dst, 24, "%s", name ? name : ""); }
 #define SHOP_MAX_ITEMS 768
 typedef struct {
     char label[40];
@@ -120,8 +201,9 @@ typedef struct {
     int action, a, b; /* action arguments, e.g. part slot and value */
     int price;
     float rgb[3];
+    char icon[24];    /* stored texture name of its carousel icon; empty = the category's */
 } ShopItem;
-typedef struct { char title[40]; int first, count; } ShopCategory;
+typedef struct { char title[40]; int first, count; char icon[24]; } ShopCategory;
 
 typedef struct {
     int open, site, kind;
@@ -141,24 +223,19 @@ static void shop_menu_begin(ShopMenu *m, int site, int kind) {
 static int shop_menu_category(ShopMenu *m, const char *title) {
     if (m->ncat >= SHOP_MAX_CATS) return 0;
     ShopCategory *c = &m->cat[m->ncat++];
-    size_t i = 0;
-    for (; title && title[i] && i < sizeof c->title - 1; i++)
-        c->title[i] = (char)(title[i] >= 'a' && title[i] <= 'z' ? title[i] - 32 : title[i]);
-    c->title[i] = 0;
+    snprintf(c->title, sizeof c->title, "%s", title ? title : "");
+    c->icon[0] = 0;
     c->first = m->nitem; c->count = 0;
     return 1;
 }
 
-/* Upper-case the label for the 3x5 menu font. Stock items pass price 0. */
+/* Stock items pass price 0. */
 static ShopItem *shop_menu_item(ShopMenu *m, const char *label, const char *key,
                                 int action, int a, int b, int price) {
     if (m->ncat == 0 || m->nitem >= SHOP_MAX_ITEMS) return NULL;
     ShopItem *it = &m->item[m->nitem++];
     memset(it, 0, sizeof *it);
-    size_t i = 0;
-    for (; label && label[i] && i < sizeof it->label - 1; i++)
-        it->label[i] = (char)(label[i] >= 'a' && label[i] <= 'z' ? label[i] - 32 : label[i]);
-    it->label[i] = 0;
+    snprintf(it->label, sizeof it->label, "%s", label ? label : "");
     snprintf(it->key, sizeof it->key, "%s", key ? key : "");
     it->action = action; it->a = a; it->b = b; it->price = price;
     m->cat[m->ncat - 1].count++;
