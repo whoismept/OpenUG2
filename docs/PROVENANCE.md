@@ -163,6 +163,12 @@ Tier 4, least to most important:
 All driving items share one gap: no retail runtime trace validates any per-tick behaviour (U-16). The
 best value for effort is PHY-13 (bounded static work) and PHY-01.
 
+## Vehicle stance
+
+| ID | Item | Status | Code | Ref |
+|---|---|---|---|---|
+| VEH-01 | Body lowered per car until 3.5 cm remains between tyre top and the lowest fender vertex over either axle (outboard of 0.55 m), capped at 25 cm | inferred | `src/main.c` | GAME_FLOW vehicle presentation |
+
 ## Career
 
 OpenUG2's own state (`src/career.h`), not the retail career; see `docs/GAME_FLOW.md` for the research.

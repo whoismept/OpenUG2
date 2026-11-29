@@ -482,17 +482,16 @@ are not normal dealer rewards.
 
 ## Vehicle presentation and world-placement follow-up
 
-The current default requests **14 cm** of body lowering (was 6 cm), limited by
-available body clearance; wheels retain their contact height. The clearance
-budget is measured against the **body shell only** and keeps 2 cm under it. The
-earlier limit used the whole car AABB, which also covers the rim and brake
-slices at hub height: that reported roughly zero clearance on every car and
-silently cancelled the entire requested drop, so the cars rode visibly tall. The
-shared body pose feeds rendering and collision; collision still uses the full
-AABB. `Vehicle Diagnostics -> body lowering` tunes it per car, and the boot log
-prints both the requested and the applied drop. This is an adjustable
-presentation trim, not a decoded performance suspension package. Clear coat is
-slightly stronger by default; Graphics owns its preview controls.
+The car models put the tyre's hub at the body origin, which leaves 14-23 cm
+between the tyre top and the fender lip (MIATA 19 cm, RX8 23 cm, 240SX 14 cm), so
+every car rode tall on oversized-looking wheels. Each car is now lowered by its own
+fit: the lowest body vertex over either axle, outboard of 0.55 m, minus the tyre
+radius and a 3.5 cm gap (MIATA 11.2 cm, RX8 18.5 cm, 240SX 10.3 cm, SKYLINE 10.2 cm;
+at most 25 cm, and never below 2 cm of body clearance). It is recomputed for every
+car switch, opponent and body kit, and `Vehicle Diagnostics -> body lowering` adds
+to it. This is a fit to the model, not a decoded suspension value (PROVENANCE
+VEH-01); wheels keep their contact height and collision keeps the full AABB. Clear
+coat is slightly stronger by default; Graphics owns its preview controls.
 
 Reported misplaced water/river and greenhouse-like scenery remain a separate
 investigation. First identify the location, source model and placement; then

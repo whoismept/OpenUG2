@@ -3013,6 +3013,7 @@ typedef struct {
     float track_f;       /* DERIVED from body width */
     float track_r;       /* DERIVED from body width */
     float clearance;     /* EXACT once ride is known: ride + body z0 */
+    float fender_drop;   /* DERIVED: body lowering that leaves FENDER_GAP over the tyres (car_fender_drop) */
 } N2CarProfile;
 
 /* Fallback ratios, used ONLY by the 2 of 31 cars that ship no tyre mesh.

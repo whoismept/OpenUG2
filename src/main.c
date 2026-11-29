@@ -515,6 +515,29 @@ static VehicleWheelConfig wheel_config_for(const char *name, const N2CarProfile 
  * ponytail: conservative AABB clearance, not decoded retail suspension tuning.
  * Keep at least 2 cm under the body where the original model permits it, so the
  * default stance sits low like the retail cars instead of riding tall. */
+/* The car models put the tyre's hub at the body origin, which leaves 14-23 cm
+   between the tyre top and the fender lip (MIATA 19, RX8 23, 240SX 14): the cars
+   rode visibly tall on oversized-looking wheels. Measure each car's own lip -- the
+   lowest body vertex over either axle, outboard of 0.55 m -- and lower the body
+   until FENDER_GAP remains over the tyre. A fit from the model, not a decoded
+   suspension value (PROVENANCE VEH-01). */
+#define FENDER_GAP 0.035f
+static float car_fender_drop(const N2Scene *car, float front_axle, float rear_axle, float wheel_r) {
+    float lip = 1e9f;
+    const float axle[2] = { front_axle, rear_axle };
+    for (int i = 0; car && i < car->count; i++) {
+        const N2Mesh *m = &car->meshes[i];
+        if (m->cat != N2_CAR_BODY || !m->verts) continue;
+        for (int v = 0; v < m->nverts; v++) {
+            const float *p = m->verts + v * 5;
+            if (fabsf(p[1]) <= 0.55f || p[2] <= 0.0f) continue;
+            for (int a = 0; a < 2; a++) if (fabsf(p[0] - axle[a]) < 0.06f && p[2] < lip) lip = p[2];
+        }
+    }
+    if (lip > 5.0f || wheel_r <= 0.05f) return 0.0f;
+    float drop = lip - wheel_r - FENDER_GAP;
+    return drop < 0.0f ? 0.0f : drop > 0.25f ? 0.25f : drop;
+}
 static float body_ride_height(float wheel_ride, float body_bottom, float drop) {
     float base=fmaxf(0.05f,wheel_ride);
     float available=fmaxf(0.0f,base+body_bottom-0.02f);
@@ -527,7 +550,7 @@ static float body_ride_height(float wheel_ride, float body_bottom, float drop) {
  * far below the rest hub instead of riding on it. */
 static float ai_body_ride(const N2CarProfile *p,float floor,
                           const VehicleWheelConfig *wheel,float scale) {
-    return body_ride_height(p->ride*scale,floor,g_dbg.body_drop)+wheel->ride_y-wheel->hub_body_z;
+    return body_ride_height(p->ride*scale,floor,g_dbg.body_drop+p->fender_drop)+wheel->ride_y-wheel->hub_body_z;
 }
 
 /* The retail light records do not carry bulb wattage. Keep the visual response
@@ -844,6 +867,8 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
     int from_global = 0;
     candidate->wheel = wheel_config_for(name, &candidate->profile,
         candidate->globaldata, candidate->globallen, &from_global);
+    candidate->profile.fender_drop = car_fender_drop(&candidate->scene, candidate->wheel.front_axle,
+                                                     candidate->wheel.rear_axle, candidate->profile.wheel_r);
     candidate->has_physics=n2_global_physics_attr(candidate->globaldata,
         candidate->globallen,name,&candidate->physics);
     (void)from_global;
@@ -5289,6 +5314,7 @@ int main(int argc, char **argv) {
                        &carprof);
         int wheel_from_global = 0;
         g_dbg.wheel = wheel_config_for(carname, &carprof, globdata, globlen, &wheel_from_global);
+        carprof.fender_drop = car_fender_drop(&car, g_dbg.wheel.front_axle, g_dbg.wheel.rear_axle, carprof.wheel_r);
         wR = carprof.wheel_r; wHW = 0.5f * carprof.wheel_w;
         if (wHW < 0.04f) wHW = 0.04f;
         carWheelR = carprof.wheel_r;               /* aftermarket rims fit to this */
@@ -6827,7 +6853,7 @@ int main(int argc, char **argv) {
     }
     {   /* report the drop the model actually permits, not just the request */
         float sride = carprof.ride * (g_dbg.wheel_scale > 0.05f ? g_dbg.wheel_scale : 1.0f);
-        float sbody = body_ride_height(sride, car_floor, g_dbg.body_drop);
+        float sbody = body_ride_height(sride, car_floor, g_dbg.body_drop + carprof.fender_drop);
         float applied = sride - sbody;
         printf("stance %-12s requested body drop %.3f m, applied %.3f m%s "
                "(wheels remain on contact)\n", carname, g_dbg.body_drop, applied,
@@ -7760,7 +7786,8 @@ int main(int argc, char **argv) {
                     float scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
                     float ride=body_ride_height(carprof.ride*scale,
                                                 car_body_floor(&kit.scene,kit.bb[2]),
-                                                g_dbg.body_drop);
+                                                g_dbg.body_drop+car_fender_drop(&kit.scene,g_dbg.wheel.front_axle,
+                                                    g_dbg.wheel.rear_axle,carprof.wheel_r));
                     float z0=pos[2]+ride+kit.bb[2], z1=pos[2]+ride+kit.bb[5];
                     if(collide_body_walls(pos,v,heading,kit.bb,obst,obstz,nobst,z0,z1,
                                           &scene,obstsrc,NULL,0)>0 ||
@@ -7781,6 +7808,7 @@ int main(int argc, char **argv) {
                         mapalpha[nmap]=kit.alpha[j];mapmode[nmap++]=kit.mode[j];
                     }
                     memset(&kit.scene,0,sizeof kit.scene);kit.gpu=NULL;kit.ntextures=0;
+                    carprof.fender_drop=car_fender_drop(&car,g_dbg.wheel.front_axle,g_dbg.wheel.rear_axle,carprof.wheel_r);
                     carcfg=next;kit_cursor=cursor;g_dbg.body_kit_current=carcfg.body_kit;
                     g_dbg.mod_current=carcfg;
                     g_dbg.insp_sel=-1;
@@ -8303,7 +8331,7 @@ int main(int argc, char **argv) {
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
-        float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop);
+        float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
         if (strcmp(shop_track, trackname)) {
