@@ -86,10 +86,11 @@ texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
 alone lists 13). The car stands on the front turntable (DISC01) facing down
 the room to the displays at its far end, and the camera looks at its rear from
-14.5 m back, 1.9 m up, through a long lens (17 degrees tall), with the room's
-prelight at twice the street gain: the framing and tone of a retail Car
-Specialties frame, measured against the room's own geometry (PROVENANCE
-SHOP-07). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
+6.5 m back with the street lens. The turntables and the car are brought down
+each room toward its displays (none in the car lot, whose rope posts stand
+round the turntable), the room's prelight is drawn at twice the street gain,
+and the turntable tops' half-scale alpha is read at full scale so they are
+solid (PROVENANCE SHOP-07). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
 switched in on the turntable (the engine's in-process car switch, position
 kept); leaving without buying or selecting it brings back the car you came in
 with, and a switched car starts with its own look rather than the previous

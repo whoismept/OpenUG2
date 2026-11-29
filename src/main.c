@@ -263,6 +263,15 @@ static int shop_item_fitted(const ShopItem *it) {
 }
 /* The shop's interior: the retail platform scene the shop screens are shown over
    (FRONTEND/PLATFORMS/<name>.BIN, a solid list plus its texture packs). */
+/* Shop framing (PROVENANCE SHOP-07). */
+/* how far down each room the turntables are brought toward its displays (body, specialties, graphics,
+   performance, car lot, safe house); the car lot's rope posts stand round the turntable where it is */
+static const float shop_platform_advance[SHOP_KINDS] = { 10.0f, 20.0f, 10.0f, 8.0f, 0.0f, 8.0f };
+#define SHOP_PLATFORM_ADVANCE (shop_platform_advance[shop_room.kind >= 0 && shop_room.kind < SHOP_KINDS ? shop_room.kind : 0])
+#define SHOP_CAM_BACK  6.5f   /* behind the car's centre */
+#define SHOP_CAM_UP    1.6f
+#define SHOP_CAM_AIM   1.1f   /* aimed this far above the car's base */
+#define SHOP_VIEW_FOVY 0.9f   /* the street's own lens */
 static const char *const shop_platform_file[SHOP_KINDS] = {
     "PartsShop01", "AudioShop01", "PaintShop01", "PerfShop01", "CarLot01", "Crib01" };
 typedef struct { int kind; N2Scene scene; GpuMesh *gpu; RhiTexture *tex; unsigned char *mode; int ready; } ShopPlatform;
@@ -299,6 +308,11 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
         o += 8 + (long)size;
     }
     if (n2_load_scene(d, len, &p->scene, keys, nkeys) <= 0) { free(d); return 0; }
+    /* prelight alpha is on the 128 = opaque scale (the disc tops peak at 115, the floor at 184) */
+    for (int i = 0; i < p->scene.count; i++) {
+        N2Mesh *m = &p->scene.meshes[i];
+        for (int v = 0; m->vcol && v < m->nverts; v++) { int a = m->vcol[v*4+3] * 2; m->vcol[v*4+3] = (unsigned char)(a > 255 ? 255 : a); }
+    }
     p->gpu = upload_scene(&p->scene);
     p->tex = (RhiTexture *)calloc((size_t)p->scene.count, sizeof *p->tex);
     p->mode = (unsigned char *)calloc((size_t)p->scene.count, 1);   /* the texture's authored usage: 0 opaque, 1 cutout, 2 blended */
@@ -314,6 +328,16 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
                 if (p->tex[i].id) continue;
                 N2Tex t = {0};
                 if (n2_tpk_decode(d + o, (long)size + 8, tpk, p->scene.meshes[i].texkey, &t)) {
+                    /* alpha that never passes 0x80 (the turntable tops: 119..136) is on the 128 = opaque
+                       scale; when the colour stays under 0x80 too (AUD_SUBDISK: 126) every channel is at
+                       half scale, as SFX_SMOKE_A_CS is. Either is brought to full scale (SHOP-07). */
+                    long px = (long)t.w * t.h; int amax = 0, cmax = 0;
+                    for (long q = 0; t.alpha && !t.dxt && q < px; q++) if (t.alpha[q] > amax) amax = t.alpha[q];
+                    for (long q = 0; t.rgb && !t.dxt && q < px * 3; q++) if (t.rgb[q] > cmax) cmax = t.rgb[q];
+                    if (t.alpha && t.rgb && !t.dxt && amax > 0 && amax <= 140 && cmax > 0) {   /* a pure black layer is a shade: its alpha is its darkness */
+                        for (long q = 0; q < px; q++) t.alpha[q] = (unsigned char)(t.alpha[q] > 127 ? 255 : t.alpha[q] * 2);
+                        if (cmax <= 130) for (long q = 0; q < px * 3; q++) t.rgb[q] = (unsigned char)(t.rgb[q] > 127 ? 255 : t.rgb[q] * 2);
+                    }
                     p->tex[i] = upload_tex(&t); found++;
                     p->mode[i] = (unsigned char)(t.usage > 2 ? 2 : t.usage);
                 }
@@ -9752,12 +9776,11 @@ int main(int argc, char **argv) {
                              displays at its far end (platform +y), as the original frames its shop screens */
             shop_room_spin += 0.004f*frame_scale;
             float fx = cosf(render_player.head), fy = sinf(render_player.head);   /* car forward = platform +y */
-            /* PROVENANCE SHOP-07: distance, height and lens measured from a retail Car Specialties
-               frame against this room's own geometry (disc 6.2 m, map monitor 8.5 m past the car) */
-            float back = 14.5f;
+            /* PROVENANCE SHOP-07: the turntables are brought down the room instead of a long lens */
+            float back = SHOP_CAM_BACK;
             want[0] = render_player.pos[0] - fx*back;
             want[1] = render_player.pos[1] - fy*back;
-            want[2] = render_player.pos[2] + 1.9f;
+            want[2] = render_player.pos[2] + SHOP_CAM_UP;
         } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
@@ -9798,7 +9821,7 @@ int main(int argc, char **argv) {
         k=1-powf(1-k,frame_scale);
         if (orbit_active || shotyaw < 1e8f || showroom) k = 1.0f;   /* capture pose must be exact, not eased */
         static float camtgt[3]; static int camtgt_init = 0;
-        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+(showroom?1.15f:1.5f) };  /* car centre, slightly up */
+        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+(showroom?SHOP_CAM_AIM:1.5f) };  /* car centre, slightly up */
         if (!camtgt_init) { camtgt[0]=idealtgt[0]; camtgt[1]=idealtgt[1]; camtgt[2]=idealtgt[2]; camtgt_init=1; }
         int camera_mode=free_active?3:orbit_active?2:race_state==3?1:0;
         if(pose_snap || camera_history_mode!=camera_mode) {
@@ -9920,7 +9943,7 @@ int main(int argc, char **argv) {
                    ? 1.2f * sqrtf(-logf(0.01f)) / g_dbg.fog_density : 2000.0f;
         if (zfar < 500.0f) zfar = 500.0f;
         if(gcam_on)cam_projection(arg_cam_projection,gcam_pose.fov_bau,W,H,GAMECAM_MAIN_VIEW_SCALING,znear,zfar,P);
-        else mat_persp(showroom ? 0.30f : 0.9f, (float)W/H, znear, zfar, P);   /* shops: the long lens, 17 deg tall */
+        else mat_persp(showroom ? SHOP_VIEW_FOVY : 0.9f, (float)W/H, znear, zfar, P);
         float view_cam[3]={cam[0],cam[1],cam[2]};
         if(!gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion) {
             view_cam[2]+=render_landing;
@@ -10462,16 +10485,32 @@ int main(int argc, char **argv) {
             M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
             M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
             M[14] = render_player.pos[2] - 0.2f;
+            /* the room is drawn SHOP_PLATFORM_ADVANCE metres back along +y, which brings the turntables
+               (and the car) that far down the room toward the displays (SHOP-07) */
+            float Mr[16]; memcpy(Mr, M, sizeof Mr);
+            Mr[12] += sn * SHOP_PLATFORM_ADVANCE; Mr[13] -= c * SHOP_PLATFORM_ADVANCE;
+            float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
             UG2Params saved = *rp.p;
-            float MV[16]; mat_mul(MVP, M, MV); ug2_copy(rp.p->uMVP, MV, 16);
-            render_model(&rp, M);
             rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
             rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
             rp.p->uAmbient = 2.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
+            /* blended layers back to front from the floor up: floor, then the turntable tops */
+            int order[256], no = 0;
+            for (int i = 0; i < shop_room.scene.count && no < 256; i++) order[no++] = i;
+            for (int a = 1; a < no; a++) for (int b = a; b > 0; b--) {
+                const N2Mesh *x = &shop_room.scene.meshes[order[b-1]], *y = &shop_room.scene.meshes[order[b]];
+                int xf = !strncmp(x->sname, "BACKDROP_FLOOR", 14), yf = !strncmp(y->sname, "BACKDROP_FLOOR", 14);
+                if (yf && !xf) { int s = order[b]; order[b] = order[b-1]; order[b-1] = s; } else break;
+            }
             for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
                 if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
-                for (int i = 0; i < shop_room.scene.count; i++) {
+                for (int q = 0; q < no; q++) {
+                    int i = order[q];
                     if ((shop_room.mode[i] == 2) != pass) continue;
+                    const char *nm = shop_room.scene.meshes[i].sname;
+                    int platform = !strncmp(nm, "DISC", 4) || !strncmp(nm, "PLATFORMBASE", 12);
+                    ug2_copy(rp.p->uMVP, platform ? MV : MVr, 16);
+                    render_model(&rp, platform ? M : Mr);
                     rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
                     rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
                     rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
