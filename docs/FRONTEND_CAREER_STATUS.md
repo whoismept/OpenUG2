@@ -85,10 +85,11 @@ AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
 texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
 alone lists 13). The car stands on the front turntable (DISC01) facing down
-the room to the displays at its far end, and the camera looks at its rear from
-6.5 m back with the street lens. The turntables and the car are brought down
-each room toward its displays (none in the car lot, whose rope posts stand
-round the turntable), the room's prelight is drawn at twice the street gain,
+the room to the displays at its far end, and the camera looks at its rear. Each
+shop has its own framing: the turntables and the car are brought down the room
+toward its displays (none in the car lot, whose rope posts stand round the
+turntable), and Car Specialties is fitted to a retail frame (room turned on the
+turntable, a long lens from beyond its one-sided walls), the room's prelight is drawn at twice the street gain,
 and the turntable tops' half-scale alpha is read at full scale so they are
 solid (PROVENANCE SHOP-07). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
 switched in on the turntable (the engine's in-process car switch, position

@@ -261,17 +261,29 @@ static int shop_item_fitted(const ShopItem *it) {
     default:               return 0;
     }
 }
+/* Each shop's framing: how far down its room the turntables are brought toward the displays (m), the
+   room's turn on the turntable (deg, the car keeps facing the camera), the camera's distance behind the
+   car and height, its aim above the car's base, the horizontal lens (rad), and whether the room's walls
+   are one-sided. Body, specialties, graphics, performance, car lot, safe house. The car lot's rope posts
+   stand round the turntable where it is. Car Specialties is fitted to a retail frame (SHOP-07). */
+typedef struct { float advance, yaw, back, up, aim, hfov; int one_sided; } ShopFraming;
+static const ShopFraming shop_framing[SHOP_KINDS] = {
+    { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    {  3.0f, -9.0f, 13.0f, 1.55f, 1.0f, 0.464f, 1 },
+    { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+};
+#define SHOP_FRAMING (&shop_framing[shop_room.kind >= 0 && shop_room.kind < SHOP_KINDS ? shop_room.kind : 0])
+#define SHOP_PLATFORM_ADVANCE (SHOP_FRAMING->advance)
+#define SHOP_CAM_BACK  (SHOP_FRAMING->back)
+#define SHOP_CAM_UP    (SHOP_FRAMING->up)
+#define SHOP_CAM_AIM   (SHOP_FRAMING->aim)
+/* vertical field for this aspect from the shop's horizontal lens */
+#define SHOP_VIEW_FOVY (2.0f * atanf(tanf(0.5f * SHOP_FRAMING->hfov) * (float)H / (float)W))
 /* The shop's interior: the retail platform scene the shop screens are shown over
    (FRONTEND/PLATFORMS/<name>.BIN, a solid list plus its texture packs). */
-/* Shop framing (PROVENANCE SHOP-07). */
-/* how far down each room the turntables are brought toward its displays (body, specialties, graphics,
-   performance, car lot, safe house); the car lot's rope posts stand round the turntable where it is */
-static const float shop_platform_advance[SHOP_KINDS] = { 10.0f, 20.0f, 10.0f, 8.0f, 0.0f, 8.0f };
-#define SHOP_PLATFORM_ADVANCE (shop_platform_advance[shop_room.kind >= 0 && shop_room.kind < SHOP_KINDS ? shop_room.kind : 0])
-#define SHOP_CAM_BACK  6.5f   /* behind the car's centre */
-#define SHOP_CAM_UP    1.6f
-#define SHOP_CAM_AIM   1.1f   /* aimed this far above the car's base */
-#define SHOP_VIEW_FOVY 0.9f   /* the street's own lens */
 static const char *const shop_platform_file[SHOP_KINDS] = {
     "PartsShop01", "AudioShop01", "PaintShop01", "PerfShop01", "CarLot01", "Crib01" };
 typedef struct { int kind; N2Scene scene; GpuMesh *gpu; RhiTexture *tex; unsigned char *mode; int ready; } ShopPlatform;
@@ -10480,7 +10492,8 @@ int main(int argc, char **argv) {
         }
 
         if (showroom) {   /* the shop interior, the car on its turntable (DISC01, centre 0,5.4) */
-            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);   /* platform +y = car front: the display end */
+            float room_yaw = SHOP_FRAMING->yaw * 0.017453293f;
+            float c = cosf(render_player.head - 1.5707963f - room_yaw), sn = sinf(render_player.head - 1.5707963f - room_yaw);   /* platform +y = car front: the display end */
             float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
             M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
             M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
@@ -10491,7 +10504,7 @@ int main(int argc, char **argv) {
             Mr[12] += sn * SHOP_PLATFORM_ADVANCE; Mr[13] -= c * SHOP_PLATFORM_ADVANCE;
             float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
             UG2Params saved = *rp.p;
-            rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
+            rhi_cmd_bind_pipeline(cpipe.opaque[SHOP_FRAMING->one_sided ? RHI_CULL_BACK : RHI_CULL_NONE]);
             rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
             rp.p->uAmbient = 2.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
             /* blended layers back to front from the floor up: floor, then the turntable tops */
