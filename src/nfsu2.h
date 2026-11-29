@@ -97,6 +97,7 @@ typedef struct {
     unsigned char car_mount; /* N2_MOUNT_*; shared by every slice of a car part */
     unsigned char car_part; /* independent modification slot + 1, or zero */
     unsigned char car_under; /* hood underside, retained beneath replacement skins */
+    unsigned char car_door;  /* 1 left, 2 right: a door, its inner panel or the mirror on it (not the sill) */
     /* Optional gameplay boundary derived after world placement. Rendering and
        ground queries retain the original mesh. Owned by this scene member. */
     float *wall_verts;
@@ -116,6 +117,14 @@ typedef struct {
     unsigned char prop_broken;
 } N2Mesh;
 
+/* Which door a car part belongs to, from its name: DOOR_LEFT, DOOR_PANEL_LEFT and LEFT_SIDE_MIRROR
+   swing with the left door (likewise right); DOOR_SILL stays on the body. */
+static unsigned char n2_car_door_of(const char *part) {
+    if (!part || strstr(part, "_DOOR_SILL")) return 0;
+    if (strstr(part, "_DOOR_LEFT") || strstr(part, "_DOOR_PANEL_LEFT") || strstr(part, "_LEFT_SIDE_MIRROR")) return 1;
+    if (strstr(part, "_DOOR_RIGHT") || strstr(part, "_DOOR_PANEL_RIGHT") || strstr(part, "_RIGHT_SIDE_MIRROR")) return 2;
+    return 0;
+}
 static int n2_world_body_disabled(const N2Mesh *m) {
     return m->wall_policy == 1 || (m->wall_policy == 2 && !m->wall_verts);
 }
@@ -2456,6 +2465,7 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].car_source = ds;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
+                    scene->meshes[before].car_door=n2_car_door_of(part);
                     /* The dominant slice keeps the plain family key so it
                        still dedupes against LOD tiers that never split
                        (a lower tier can lack the badge slot entirely, so
@@ -2487,6 +2497,7 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].car_source = ds;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
+                    scene->meshes[before].car_door=n2_car_door_of(part);
                     scene->meshes[before].namekey = nk2;
                     scene->meshes[before].vkind = vkind;
                     scene->meshes[before].vnum = vnum;

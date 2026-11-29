@@ -50,6 +50,7 @@
 #include "career.h"
 #include "shop.h"
 #include "shop_ui.h"
+#include "pause_menu_layout.h"
 #include "garage.h"
 #include "camera.h"
 
@@ -2889,7 +2890,8 @@ int main(int argc, char **argv) {
          --no-career      do not keep a bank balance or write career.sav
          --shop-open N    capture with the nearest shop's menu open on category N
                           (-1 shows the category list); --shop-pick M then buys
-                          or fits item M of that category
+                          or fits item M of that category; --shop-click X,Y[:X,Y]
+                          then clicks at those 640x480 points (the button bar)
          --hud-mph        enable the player HUD with imperial speed units
          --hud-fitted L   which parts the HUD treats as fitted: nos,turbo | none
          --hud-fit P      widescreen HUD fitment, a project policy (not original
@@ -2940,6 +2942,7 @@ int main(int argc, char **argv) {
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
     int shop_open_opt = -3;  /* --shop-open N: capture with the nearest shop open (see the frame loop) */
     int shop_pick_opt = -1;  /* --shop-pick N: then buy or fit item N of that category */
+    float shop_click_opt[4] = { -1, -1, -1, -1 };   /* --shop-click X,Y[:X,Y]: then clicks at those 640x480 points */
     int drivetrain_explicit = 0, drivetrain_off = 0;          /* --drivetrain / --no-drivetrain */
     int hud_imperial = 0;
     int hud_skin = 0;
@@ -3272,6 +3275,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shop-pick") && i+1 < argc) shop_pick_opt = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--shop-click") && i+1 < argc) sscanf(argv[++i], "%f,%f:%f,%f", &shop_click_opt[0], &shop_click_opt[1], &shop_click_opt[2], &shop_click_opt[3]);
         else if (!strcmp(argv[i], "--drivetrain-trace")) {
             if(i+1>=argc || !argv[i+1][0] || argv[i+1][0]=='-') {
                 fprintf(stderr,"--drivetrain-trace requires a CSV file path\n");return 2;
@@ -6960,6 +6964,7 @@ int main(int argc, char **argv) {
     ShopUi *shop_ui = NULL;   /* created on the first shop visit */
     static ShopPlatform shop_room = { .kind = -1 };
     float shop_room_spin = 0.0f;
+    int shop_click_pending = 0;
     const char *shop_notice = NULL;
     if (career_on && career_path(career_file, sizeof career_file)) {
         int loaded = career_load(&career, career_file);
@@ -7314,6 +7319,17 @@ int main(int argc, char **argv) {
                          bt == SDL_CONTROLLER_BUTTON_A ? SHOP_UI_ACCEPT : bt == SDL_CONTROLLER_BUTTON_B ? SHOP_UI_BACK : -1;
                 } else if (pad_edge & (1u<<CB_ACT_ENTER_RACE)) in = SHOP_UI_ACCEPT;
                 if (in >= 0) shop_ui_key(shop_ui, in);
+                /* the mouse: the PC button bar and the quit confirmation; right click goes back */
+                if (e.type == SDL_MOUSEMOTION || (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)) {
+                    int ww, wh; SDL_GetWindowSize(win, &ww, &wh);
+                    if (ww > 0 && wh > 0) {
+                        float vx, vy; int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x, my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+                        pause_menu_to_virtual(pause_menu_transform(ww, wh), mx, my, &vx, &vy);
+                        shop_ui_pointer(shop_ui, vx, vy, e.type == SDL_MOUSEBUTTONDOWN);
+                    }
+                    continue;
+                }
+                if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) { shop_ui_key(shop_ui, SHOP_UI_BACK); continue; }
                 if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_CONTROLLERBUTTONDOWN || pad_edge) continue;
             }
             if (shop_near >= 0 && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f &&
@@ -8608,6 +8624,7 @@ int main(int argc, char **argv) {
                     for (int k = 0; k < shop_pick_opt; k++) shop_ui_key(shop_ui, SHOP_UI_RIGHT);
                     if (shop_pick_opt >= 0) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 }
+                shop_click_pending = shop_click_opt[0] >= 0 ? 20 : 0;   /* frames: let the bar load first */
                 shop_open_opt = -1000;   /* once */
             }
             static char notice[64];
@@ -8634,7 +8651,22 @@ int main(int argc, char **argv) {
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;
+            if (shop_click_pending > 0) {
+                --shop_click_pending;
+                if (shop_click_pending == 0) shop_ui_pointer(shop_ui, shop_click_opt[0], shop_click_opt[1], 1);
+                if (shop_click_pending == 0 && shop_click_opt[2] >= 0) {   /* the second click 20 frames later */
+                    shop_click_opt[0] = shop_click_opt[2]; shop_click_opt[1] = shop_click_opt[3]; shop_click_opt[2] = -1; shop_click_pending = 20; }
+            }
             int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, shop_owned, shop_item_fitted);
+            if (shop_ui_take_quit(shop_ui)) { printf("SHOP: Quit Game confirmed\n"); running = 0; }
+            {   /* the pointer is shown while a shop screen is up */
+                static int cursor_shown, cursor_before; int want = shop_ui_inside(shop_ui);
+                if (want != cursor_shown) {
+                    if (want) { cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
+                    else SDL_ShowCursor(cursor_before);
+                    cursor_shown = want;
+                }
+            }
             if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
                 const ShopItem *it = &g_shop_txn_item;
                 if (g_shop_txn_result > 0) {
@@ -10957,6 +10989,47 @@ int main(int argc, char **argv) {
                since Phase 6: none of the lit-path work (gloss, badges,
                reflections) was ever reaching the screen. */
             rp.p->uUnlit = 0.0f; rp.p->uSoft = 0.0f;
+            /* Fitted Scissor / Suicide doors open on the shop turntable (SHOP-09): each door's parts
+               turn about a hinge at its front (scissor: up about the car's width axis) or rear edge
+               (suicide: out about the vertical). The hinge comes from the door parts' own box. */
+            static float door_open = 0.0f;
+            int door_style = g_dbg.spec[SPEC_DOORS];
+            door_open += ((showroom && door_style > 0 ? 1.0f : 0.0f) - door_open) * fminf(1.0f, 0.05f * frame_scale);
+            float DoorModel[2][16], DoorMVP[2][16]; int door_live = door_open > 0.002f && door_style > 0;
+            if (door_live) {
+                float lo[2][3], hi[2][3], fx = 0; int have[2] = {0, 0}, nl = 0;
+                for (int s = 0; s < 2; s++) for (int a = 0; a < 3; a++) { lo[s][a] = 1e9f; hi[s][a] = -1e9f; }
+                for (int i = 0; i < ncar; i++) {
+                    const N2Mesh *m = &car.meshes[i];
+                    if (m->cat == N2_CAR_LIGHT) for (int v = 0; v < m->nverts; v++, nl++) fx += m->verts[v*5];
+                    int s = m->car_door - 1; if (s < 0 || s > 1) continue;
+                    for (int v = 0; v < m->nverts; v++) for (int a = 0; a < 3; a++) {
+                        float x = m->verts[v*5+a]; if (x < lo[s][a]) lo[s][a] = x; if (x > hi[s][a]) hi[s][a] = x; }
+                    have[s] = 1;
+                }
+                float fs = nl && fx < 0 ? -1.0f : 1.0f;   /* the headlights' side is the front */
+                for (int s = 0; s < 2; s++) {
+                    float D[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+                    if (have[s]) {
+                        float out = 0.5f * (lo[s][1] + hi[s][1]) >= 0 ? 1.0f : -1.0f, p[3], ang;
+                        if (door_style == 1) {   /* scissor */
+                            p[0] = fs > 0 ? hi[s][0] : lo[s][0]; p[1] = 0.5f * (lo[s][1] + hi[s][1]);
+                            p[2] = lo[s][2] + 0.55f * (hi[s][2] - lo[s][2]);
+                            ang = fs * 1.25f * door_open;
+                            float c = cosf(ang), sn = sinf(ang);
+                            D[0] = c; D[2] = -sn; D[8] = sn; D[10] = c;
+                        } else {                 /* suicide */
+                            p[0] = fs > 0 ? lo[s][0] : hi[s][0]; p[1] = out > 0 ? hi[s][1] : lo[s][1];
+                            p[2] = 0.5f * (lo[s][2] + hi[s][2]);
+                            ang = out * fs * 1.15f * door_open;
+                            float c = cosf(ang), sn = sinf(ang);
+                            D[0] = c; D[1] = sn; D[4] = -sn; D[5] = c;
+                        }
+                        for (int a = 0; a < 3; a++) D[12+a] = p[a] - (D[a]*p[0] + D[4+a]*p[1] + D[8+a]*p[2]);
+                    }
+                    mat_mul(Model, D, DoorModel[s]); mat_mul(MVP, DoorModel[s], DoorMVP[s]);
+                }
+            }
             /* per-mesh: each part wears its own bound texture (body/wheel/...);
                parts with no in-TPK texture get a sensible flat colour by class. */
             for (int i = 0; !player_hidden && i < ncar; i++) {
@@ -11130,7 +11203,10 @@ int main(int argc, char **argv) {
                     float alpha_test=rp.p->uAlphaTest;
                     if (tex.id && n2_car_cutout(c, texmode,material)) rp.p->uAlphaTest = 1.0f;
                     rhi_cmd_bind_pipeline(cpipe.opaque[cull]);
+                    int door = door_live ? car.meshes[i].car_door : 0;
+                    if (door) { ug2_copy(rp.p->uMVP, DoorMVP[door-1], 16); render_model(&rp, DoorModel[door-1]); }
                     render_draw_gpumesh(&cgm[i]); g_dbg.drawn++;
+                    if (door) { ug2_copy(rp.p->uMVP, MVPc, 16); render_model(&rp, Model); }
                     rp.p->uAlphaTest = alpha_test;
                 }
 #ifdef DEBUG_UI
@@ -11345,7 +11421,10 @@ int main(int argc, char **argv) {
                     }
                     if(selected && g_dbg.insp_wire)rhi_cmd_set_wireframe(1);
 #endif
+                    int door = door_live ? car.meshes[i].car_door : 0;
+                    if(door){ug2_copy(rp.p->uMVP, DoorMVP[door-1], 16);render_model(&rp, DoorModel[door-1]);}
                     render_draw_gpumesh(cgm+i);g_dbg.drawn++;
+                    if(door){ug2_copy(rp.p->uMVP, MVPc, 16);render_model(&rp, Model);}
 #ifdef DEBUG_UI
                     if(selected && g_dbg.insp_wire)rhi_cmd_set_wireframe(0);
 #endif

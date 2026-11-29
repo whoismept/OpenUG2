@@ -37,6 +37,11 @@ int  shop_ui_update(ShopUi *u, float seconds, int64_t bank,
 void shop_ui_draw(ShopUi *u, int width, int height);
 /* Brief line shown in the browser's part-name field (a purchase result), cleared on the next move. */
 void shop_ui_notice(ShopUi *u, const char *text);
+/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it (Back,
+ * Continue, or Quit Game, which asks the in-game quit confirmation). */
+void shop_ui_pointer(ShopUi *u, float x, float y, int click);
+/* 1 once the player confirmed Quit Game. */
+int  shop_ui_take_quit(ShopUi *u);
 const char *shop_ui_status(const ShopUi *u);
 
 #endif

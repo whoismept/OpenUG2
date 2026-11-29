@@ -4,6 +4,7 @@
 #include "shop_ui.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
+#include "gui_dialog.h"
 #include "ugui/ugui_gl.h"
 #include "ugui/ugui_assets.h"
 #include "ugui/ugui_scene.h"
@@ -69,6 +70,9 @@ struct ShopUi {
     int engage_focus;             /* 0 Enter Shop, 1 Resume */
     GvScreen scr;
     GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
+    int bar_hover;                /* button under the pointer (0..2) or -1 */
+    GuiDialog quit;               /* Quit Game: the in-game quit confirmation (GD_QUIT) */
+    GvDialog quit_v; int quit_loaded, quit_failed, quit_dimmed, quit_chosen;
     int visual;
     GvCarousel cv;
     GuiCarousel car;
@@ -179,10 +183,39 @@ static void load_bar(ShopUi *u) {
         gv_set_hidden(&u->bar, hb_glow[i], 1);
     }
     gv_set_hidden(&u->bar, HB_PLAYER, 1);
+    u->bar_hover = -1;
     /* these are the PC button labels, not console hints: the bottom-strip text rule must not hide them */
     u->bar.scene.hide_hint_text = 0;
     int cash = ug_scene_find_name(&u->bar.scene, HB_CASH);
     if (cash >= 0) ug_scene_start_script(&u->bar.scene, cash, 0xBCC00F05u);   /* Fade_In */
+}
+/* The bar's button under a top-left virtual point (640 x 480), from the buttons' own placement: 0 Quit
+   Game, 1 Continue, 2 Back; -1 none. */
+static int bar_button_at(const ShopUi *u, float x, float y) {
+    if (!u->bar.loaded || !shop_ui_inside(u)) return -1;
+    for (int i = 0; i < 3; i++) {
+        int n = ug_scene_find_name(&u->bar.scene, hb_icon[i]);
+        if (n < 0 || !u->bar.scene.nodes[n].visible) continue;
+        float cx = u->bar.scene.nodes[n].we + 320.0f, cy = u->bar.scene.nodes[n].wf + 240.0f;
+        if (fabsf(x - cx) <= 72.0f && fabsf(y - cy) <= 12.0f) return i;
+    }
+    return -1;
+}
+static void bar_glow(ShopUi *u, int hover) {
+    if (hover == u->bar_hover) return;
+    u->bar_hover = hover;
+    for (int i = 0; i < 3 && u->bar.loaded; i++) gv_set_hidden(&u->bar, hb_glow[i], i != hover);
+}
+static void drop_quit(ShopUi *u) {
+    if (u->quit_loaded) gv_dialog_close(&u->quit_v);
+    u->quit_loaded = 0;
+    if (u->quit_dimmed) { if (u->scr.loaded) gv_screen_dim(&u->scr, 0); u->quit_dimmed = 0; }
+}
+static void open_quit(ShopUi *u) {
+    GdContext ctx = { 1, 0, 0, 0 };      /* career */
+    GdSpec spec; gd_spec(&spec, GD_QUIT, &ctx);
+    gd_open(&u->quit, &spec);
+    u->quit_failed = 0;
 }
 static void drop_screen(ShopUi *u) {
     if (u->scr.loaded) gv_screen_free(&u->scr);
@@ -325,6 +358,7 @@ ShopUi *shop_ui_create(const char *dataroot) {
 
 void shop_ui_destroy(ShopUi *u) {
     if (!u) return;
+    drop_quit(u);
     drop_screen(u);
     drop_bar(u);
     ug_gl_destroy(u->gl);
@@ -352,12 +386,26 @@ int shop_ui_focus_item(const ShopUi *u) {
 }
 void shop_ui_close(ShopUi *u) {
     if (!u) return;
+    drop_quit(u);
+    u->quit.open = 0;
     drop_screen(u);
     drop_bar(u);
     u->want = SU_CLOSED;
     if (u->menu) u->menu->open = 0;
     u->menu = NULL;
 }
+/* Pointer, in top-left virtual units (640 x 480): a click on the bar's buttons, or on the quit
+   confirmation's buttons while it is up. */
+void shop_ui_pointer(ShopUi *u, float x, float y, int click) {
+    if (!shop_ui_is_open(u)) return;
+    if (u->quit.open) { if (click) gd_pointer_click(&u->quit, x - 320.0f, y - 240.0f); return; }
+    int b = bar_button_at(u, x, y);
+    if (u->bar.loaded) bar_glow(u, b);
+    if (!click || b < 0) return;
+    if (b == 0) open_quit(u);
+    else shop_ui_key(u, b == 1 ? SHOP_UI_ACCEPT : SHOP_UI_BACK);
+}
+int shop_ui_take_quit(ShopUi *u) { int q = u && u->quit_chosen; if (u) u->quit_chosen = 0; return q; }
 void shop_ui_notice(ShopUi *u, const char *text) { if (u) snprintf(u->notice, sizeof u->notice, "%s", text ? text : ""); }
 const char *shop_ui_status(const ShopUi *u) { return u ? u->status : "shop screens unavailable"; }
 
@@ -372,6 +420,11 @@ static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u)) && u->s
 
 void shop_ui_key(ShopUi *u, int key) {
     if (!shop_ui_is_open(u)) return;
+    if (u->quit.open) {   /* the quit confirmation owns the keys while it is up */
+        static const GdInput map[6] = { GD_IN_LEFT, GD_IN_RIGHT, GD_IN_UP, GD_IN_DOWN, GD_IN_ACCEPT, GD_IN_BACK };
+        if (key >= 0 && key < 6) gd_input(&u->quit, map[key]);
+        return;
+    }
     if (u->want == SU_ENGAGE) {
         if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT;
         else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && u->engage_focus)) shop_ui_close(u);
@@ -445,6 +498,18 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         gv_screen_update(&u->bar, ms);
         gv_set_text(&u->bar, HB_CASH, u->cash[0] == '$' ? u->cash + 1 : u->cash);   /* the bar shows the bare amount */
     }
+    /* Quit Game: the confirmation runs over the shop, which it dims; OK ends the game */
+    gd_update(&u->quit, seconds);
+    if (u->quit.open) {
+        if (!u->quit_loaded && !u->quit_failed) {
+            if (u->assets_open && u->compatible && gv_dialog_open(&u->quit_v, &u->assets, &u->quit)) u->quit_loaded = 1;
+            else { u->quit_failed = 1; fprintf(stderr, "shop: quit dialog unavailable: %s\n", u->quit_v.scr.status); }
+        }
+        if (u->quit_loaded) gv_dialog_sync(&u->quit_v, &u->quit, ms);
+        if (!u->quit_dimmed && u->scr.loaded) { gv_screen_dim(&u->scr, 1); u->quit_dimmed = 1; }
+    } else if (u->quit_loaded || u->quit_dimmed) drop_quit(u);
+    GdResult qr = gd_poll(&u->quit);
+    if (qr == GD_RES_FIRST) u->quit_chosen = 1;
     if (u->shown == SU_ENGAGE) {
         int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
         int want = u->engage_focus ? r : l;
@@ -608,7 +673,12 @@ void shop_ui_draw(ShopUi *u, int width, int height) {
         drop_bar(u);
         ug_cv_clear(&u->canvas);
     }
-    if (!gv_screen_draw(&u->scr, &u->ui, &u->canvas)) {
+    int drew = gv_screen_draw(&u->scr, &u->ui, &u->canvas);
+    if (drew && u->quit_loaded && u->quit.open && !gv_screen_draw(&u->quit_v.scr, &u->ui, &u->canvas)) {
+        fprintf(stderr, "shop: quit dialog: %s\n", u->quit_v.scr.status);
+        drop_quit(u); u->quit_failed = 1;
+    }
+    if (!drew) {
         snprintf(u->status, sizeof u->status, "%s", u->scr.status);
         fprintf(stderr, "shop: %s\n", u->status);
         u->visual = 0;
