@@ -60,7 +60,9 @@ struct ShopUi {
     GvCarousel cv;
     GuiCarousel car;
     int off, total;               /* window of up to GC_MAX entries over `total` */
-    int lot;                      /* car lot: the car shown */
+    int lot;                      /* car lot: the car shown; paint: the swatch */
+    int lot_hl;                   /* swatch running Highlight */
+    char swatch_name_text[48];
     int lot_stats;                /* the stat bar group, or -1 */
     float lot_base[3][3];         /* each bar's left edge and height in world units, once sampled */
     unsigned move_serial; int move_dir;
@@ -81,15 +83,33 @@ static int generic_browser(const ShopUi *u) {
 #define N_LOT_BADGE   0x3E01AD1Du    /* 128x64 box beside it */
 #define N_LOT_TEXT    0xEE61D7D3u    /* "DEFAULT STRING" line */
 #define G_LOT_STATS   0x000E1D21u    /* stat bars group: no stats are modelled */
+#define N_PAINT_PANEL 0xDB285767u    /* UI_Paint: swatch panel group (FadeIn) */
+#define N_PAINT_TOTAL 0x9FF84A88u    /* its Total Cost box (FadeIn) */
+#define N_PAINT_HL    0x9BA6D658u    /* U2_Paint_HighLight frame */
+#define N_PAINT_NAME  0xEF653AFFu    /* "Capa Del Polvo": the colour's name */
+#define N_PAINT_CASH  0x0013C45Eu    /* CASH: the colour's price */
+#define S_HIGHLIGHT   0x249DB7B7u
+#define S_UNHIGHLIGHT 0x7AB5521Au
 #define N_POOL_SLOT   0x87257585u    /* UI_GenericParts_Browser carousel slots (41, same name) */
 #define N_POOL_MASTER 0xEF8BB088u
 #define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
 
 static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
+/* Colour lists (paint, rim paint, neon colours) use the paint shop's swatch grid. */
+static int swatches(const ShopUi *u) {
+    if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat || !u->menu->cat[u->cat].count) return 0;
+    int a = u->menu->item[u->menu->cat[u->cat].first].action;
+    return (a == SHOP_DO_PAINT || a == SHOP_DO_RIMPAINT) && u->menu->cat[u->cat].count <= 60;
+}
+static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
+    char b[24]; snprintf(b, sizeof b, "PAINT_SWATCH_%d", k);
+    uint32_t h = 0xFFFFFFFFu; for (const char *s = b; *s; s++) h = h * 33u + (unsigned char)*s; return h;
+}
 
 static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ENGAGE) return "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
+    if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
     if (s == SU_ITEMS) return generic_browser(u) ? "UI_GenericParts_Browser.fng" : "UI_Rims_Browser.fng";
     switch (u->menu ? u->menu->kind : SHOP_BODY) {
     case SHOP_GRAPHICS: return "UI_ChoosePaintCategory.fng";
@@ -125,7 +145,31 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
     if (!u->assets_open || !u->compatible) return;
     const char *name = package_for(u, s);
     int ok = gv_screen_load(&u->scr, &u->assets, name);
-    if (ok && s == SU_ITEMS && car_lot(u)) {             /* one car at a time between the two arrows */
+    if (ok && s == SU_ITEMS && swatches(u)) {             /* the swatch grid: one colour per PAINT_SWATCH_k */
+        gc_init(&u->car, GC_RAIL_PAUSE);
+        ok = gv_carousel_bind(&u->cv, &u->scr, &u->car);
+        if (ok) {
+            u->total = 1; gc_set_entries(&u->car, 1, NULL); gc_snap_to(&u->car, 0); u->off = 0;
+            const ShopCategory *c = &u->menu->cat[u->cat];
+            u->lot = 0; u->lot_hl = -1;
+            for (int k = 1; k <= 60; k++) {
+                int n = ug_scene_find_name(&u->scr.scene, swatch_name(k));
+                if (n < 0) continue;
+                if (k > c->count) { u->scr.scene.nodes[n].app_hidden = 1; continue; }
+                const ShopItem *it = &u->menu->item[c->first + k - 1];
+                float rgb[4] = { 255*it->rgb[0], 255*it->rgb[1], 255*it->rgb[2], 255 };
+                if (!it->a) rgb[0] = rgb[1] = rgb[2] = 128;   /* stock: the car's own colour */
+                ug_scene_app_write(&u->scr.scene, n, UG_P_COLOR, 4, rgb);
+            }
+            int panel = ug_scene_find_name(&u->scr.scene, N_PAINT_PANEL), total = ug_scene_find_name(&u->scr.scene, N_PAINT_TOTAL);
+            int hl = ug_scene_find_name(&u->scr.scene, N_PAINT_HL);
+            if (panel >= 0) ug_scene_start_script(&u->scr.scene, panel, S_FADE_IN);
+            if (total >= 0) ug_scene_start_script(&u->scr.scene, total, S_FADE_IN);
+            if (hl >= 0) ug_scene_start_script(&u->scr.scene, hl, S_FADE_IN);
+            gv_set_text(&u->scr, N_PAINT_NAME, u->notice);
+            gv_set_text(&u->scr, N_PAINT_CASH, u->price);
+        }
+    } else if (ok && s == SU_ITEMS && car_lot(u)) {             /* one car at a time between the two arrows */
         u->total = entry_count(u, s);
         u->lot = focus < u->total ? focus : 0;
         int stats = ug_scene_find_guid(&u->scr.scene, G_LOT_STATS);
@@ -239,7 +283,7 @@ static SuScreen first_screen(const ShopUi *u) {
     return SU_CATEGORY;
 }
 
-static int focused(const ShopUi *u) { return car_lot(u) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
+static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u)) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
 
 void shop_ui_key(ShopUi *u, int key) {
     if (!shop_ui_is_open(u)) return;
@@ -256,12 +300,22 @@ void shop_ui_key(ShopUi *u, int key) {
             if (u->lot + dir >= 0 && u->lot + dir < u->total) u->lot += dir;
             return;
         }
+        if (swatches(u) && u->shown == SU_ITEMS) {
+            int n = u->menu->cat[u->cat].count;
+            if (u->lot + dir >= 0 && u->lot + dir < n) u->lot += dir;
+            return;
+        }
         if (!gc_step(&u->car, dir)) {                       /* at the window edge: slide the window */
             int f = focused(u) + dir;
             if (f >= 0 && f < u->total) set_window(u, f);
             else return;
         }
         u->move_serial++; u->move_dir = dir;
+        return;
+    }
+    if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && swatches(u) && u->shown == SU_ITEMS) {
+        int n = u->menu->cat[u->cat].count, to = u->lot + (key == SHOP_UI_DOWN ? 20 : -20);
+        if (to >= 0 && to < n) { u->lot = to; u->notice[0] = 0; }
         return;
     }
     if (key == SHOP_UI_BACK) {
@@ -309,6 +363,27 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (ll >= 0) ug_scene_app_set_alpha(&u->scr.scene, ll, u->engage_focus ? 110.0f : 255.0f);
         if (lr >= 0) ug_scene_app_set_alpha(&u->scr.scene, lr, u->engage_focus ? 255.0f : 110.0f);
         ug_scene_relayout(&u->scr.scene);
+        return pick;
+    }
+    if (u->shown == SU_ITEMS && swatches(u)) {
+        const ShopCategory *c = &u->menu->cat[u->cat];
+        const ShopItem *it = &u->menu->item[c->first + u->lot];
+        if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
+        else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
+        else snprintf(u->price, sizeof u->price, "$%d", it->price);
+        snprintf(u->swatch_name_text, sizeof u->swatch_name_text, "%s", u->notice[0] ? u->notice : it->label);
+        gv_set_text(&u->scr, N_PAINT_NAME, u->swatch_name_text);
+        snprintf(u->total_text, sizeof u->total_text, "%d", it->price);
+        int sw = ug_scene_find_name(&u->scr.scene, swatch_name(u->lot + 1));
+        if (sw >= 0 && u->lot_hl != u->lot) {               /* the swatches' own Highlight / UnHighlight */
+            if (u->lot_hl >= 0) { int old = ug_scene_find_name(&u->scr.scene, swatch_name(u->lot_hl + 1)); if (old >= 0) ug_scene_start_script(&u->scr.scene, old, S_UNHIGHLIGHT); }
+            ug_scene_start_script(&u->scr.scene, sw, S_HIGHLIGHT);
+            u->lot_hl = u->lot;
+        }
+        int hl = ug_scene_find_name(&u->scr.scene, N_PAINT_HL);
+        if (hl >= 0 && sw >= 0) ug_scene_app_set_world_pos(&u->scr.scene, hl, u->scr.scene.nodes[sw].we, u->scr.scene.nodes[sw].wf);
+        GvEntry e[1] = { { item_texture(u, NULL, c), c->title } };
+        gv_carousel_apply(&u->cv, &u->car, e, 1, gv_text(&u->assets, k_shop_name[u->menu->kind], shop_kinds[u->menu->kind].label), u->move_serial, u->move_dir);
         return pick;
     }
     if (u->shown == SU_ITEMS && car_lot(u)) {

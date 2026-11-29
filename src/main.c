@@ -150,15 +150,6 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         for (int i = 0; i < (int)(sizeof paint / sizeof *paint); i++)
             shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2],
                              shop_price(SHOP_DO_PAINT, 0));
-        shop_menu_category(m, "Vinyls");
-        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
-        if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
-            shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
-            for (int i = 0; i < g_dbg.vinyl_count; i++) {
-                snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
-                shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_price(SHOP_DO_VINYL, 0));
-            }
-        } else shop_menu_item(m, "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
         shop_menu_category(m, "Paint Rims");
         shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_RIMS");
         shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
@@ -168,6 +159,15 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         for (int i = 0; i < (int)(sizeof rim / sizeof *rim); i++)
             shop_colour_item(m, rim[i].n, "RIMPAINT/%s", SHOP_DO_RIMPAINT, i + 1, rim[i].c[0], rim[i].c[1], rim[i].c[2],
                              shop_price(SHOP_DO_RIMPAINT, 0));
+        shop_menu_category(m, "Vinyls");
+        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
+        if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
+            shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
+            for (int i = 0; i < g_dbg.vinyl_count; i++) {
+                snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
+                shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_price(SHOP_DO_VINYL, 0));
+            }
+        } else shop_menu_item(m, "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
     } else if (kind == SHOP_PERFORMANCE) {
         static const char *const level[4] = { "Stock", "Street", "Pro", "Extreme" };
         if (g_dbg.perf_source_available) {

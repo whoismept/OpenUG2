@@ -194,7 +194,7 @@ static int shop_price(int action, int level) {
 
 #define SHOP_MAX_CATS 16
 static void shop_set_icon(char dst[24], const char *name) { snprintf(dst, 24, "%s", name ? name : ""); }
-#define SHOP_MAX_ITEMS 768
+#define SHOP_MAX_ITEMS 2048   /* a car's vinyl catalogue alone can list several hundred */
 typedef struct {
     char label[40];
     char key[48];     /* career ownership key; empty = free and not recorded */
