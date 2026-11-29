@@ -61,6 +61,8 @@ struct ShopUi {
     GuiCarousel car;
     int off, total;               /* window of up to GC_MAX entries over `total` */
     int lot;                      /* car lot: the car shown */
+    int lot_stats;                /* the stat bar group, or -1 */
+    float lot_base[3][3];         /* each bar's left edge and height in world units, once sampled */
     unsigned move_serial; int move_dir;
     int pick;                     /* chosen item, delivered by update */
     char cash[32], price[48], total_text[32], notice[64], header[48];
@@ -127,7 +129,9 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         u->total = entry_count(u, s);
         u->lot = focus < u->total ? focus : 0;
         int stats = ug_scene_find_guid(&u->scr.scene, G_LOT_STATS);
-        if (stats >= 0) u->scr.scene.nodes[stats].app_hidden = 1;
+        if (stats >= 0) { u->scr.scene.nodes[stats].app_hidden = 0; ug_scene_start_script(&u->scr.scene, stats, S_FADE_IN); }
+        u->lot_stats = stats;
+        memset(u->lot_base, 0, sizeof u->lot_base);
         gv_set_hidden(&u->scr, N_LOT_BADGE, 1);
         gv_set_hidden(&u->scr, 0x687FDA31u, 1);              /* empty icon backing and its highlight */
         gv_set_hidden(&u->scr, 0xDF422345u, 1);
@@ -314,6 +318,21 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (u->notice[0]) snprintf(u->price, sizeof u->price, "%s", u->notice);
         else if (state) snprintf(u->price, sizeof u->price, "%s - %s", it->label, state);
         else snprintf(u->price, sizeof u->price, "%s - $%d", it->label, it->price);
+        /* ACCELERATION, TOP SPEED, HANDLING: fill and tab of each bar from the car's drivetrain record */
+        static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tab[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };
+        if (u->lot_stats >= 0) u->scr.scene.nodes[u->lot_stats].app_hidden = !it->has_stat;
+        for (int k = 0; it->has_stat && k < 3; k++) {
+            int f = ug_scene_find_name(&u->scr.scene, fill[k]), tb = ug_scene_find_name(&u->scr.scene, tab[k]);
+            if (f < 0) continue;
+            UgNode *fn = &u->scr.scene.nodes[f];
+            float left = fn->obj->pos[0] - fn->obj->size[0] * .5f;            /* the bar's authored left edge */
+            float ox = fn->we - fn->obj->pos[0], oy = fn->wf - fn->obj->pos[1]; /* parent offset, world units */
+            if (!u->lot_base[k][2]) { u->lot_base[k][0] = left + ox; u->lot_base[k][1] = fn->obj->pos[1] + oy; u->lot_base[k][2] = 1; }
+            float w = fmaxf(4.0f, 180.0f * it->stat[k]);
+            ug_scene_app_set_size(&u->scr.scene, f, w, fn->obj->size[1]);
+            ug_scene_app_set_world_pos(&u->scr.scene, f, u->lot_base[k][0] + w * .5f, u->lot_base[k][1]);
+            if (tb >= 0) ug_scene_app_set_world_pos(&u->scr.scene, tb, u->lot_base[k][0] + w, u->scr.scene.nodes[tb].wf);
+        }
         int logo = ug_scene_find_name(&u->scr.scene, N_LOT_LOGO);
         if (logo >= 0) u->scr.scene.nodes[logo].tex_override = item_texture(u, it, c);
         int la = ug_scene_find_name(&u->scr.scene, 0x42AA46BCu), ra = ug_scene_find_name(&u->scr.scene, 0x42AA46BDu);

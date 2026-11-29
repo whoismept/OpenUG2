@@ -91,7 +91,10 @@ switched in on the turntable (the engine's in-process car switch, position
 kept); leaving without buying or selecting it brings back the car you came in
 with, and a switched car starts with its own look rather than the previous
 car's paint and neon. The platform files hold only the room and the three
-turntables; the two rear turntables stay empty.
+turntables; the two rear turntables stay empty. The car lot's ACCELERATION,
+TOP SPEED and HANDLING bars come from each car's own drivetrain record: first-gear
+peak wheel torque over mass, rev limit through the top gear, and the axles' peak
+grip, scaled across the cars listed.
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
 `PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
 markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases

@@ -202,6 +202,8 @@ typedef struct {
     int price;
     float rgb[3];
     char icon[24];    /* stored texture name of its carousel icon; empty = the category's */
+    float stat[3];    /* cars: acceleration, top speed, handling, 0..1 across the lot */
+    int has_stat;
 } ShopItem;
 typedef struct { char title[40]; int first, count; char icon[24]; } ShopCategory;
 
