@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "shop.h"
 #include "career.h"
+#include "garage.h"
 
 static int checks, failed;
 #define CHECK(cond, what) do { checks++; if (!(cond)) { failed++; printf("FAIL: %s\n", what); } } while (0)
@@ -119,6 +120,29 @@ int main(int argc, char **argv) {
     if (f) { fprintf(f, "%s\nmoney 1\nown A*B\n", CAREER_FILE_MAGIC); fclose(f); }
     CHECK(career_load(&back, path) == -1, "an invalid key marks the file damaged");
     remove(path);
+
+    {   /* garage: installed setup per car */
+        static Garage gg, back2; garage_new(&gg);
+        GarageFit *mf = garage_fit(&gg, "MIATA");
+        CHECK(mf && mf->kit == -1 && mf->parts[0] == -1 && mf->vinyl == -1, "a new record changes nothing");
+        mf->parts[0] = 5; mf->parts[7] = 3;
+        garage_set_kit(mf, 2);
+        CHECK(mf->kit == 2 && mf->parts[0] == 0 && mf->parts[7] == 3, "a kit resets its slots, audio kept");
+        mf->paint_on = 1; mf->paint[0] = .7f; mf->paint[1] = .05f; mf->paint[2] = .05f; mf->engine = 2;
+        CHECK(garage_fit(&gg, "MIATA") == mf && !garage_fit(&gg, "BAD NAME"), "one record per car; names have no spaces");
+        snprintf(gg.current, sizeof gg.current, "MIATA");
+        char gp[512]; snprintf(gp, sizeof gp, "%s/garage_test.sav", dir);
+        CHECK(garage_save(&gg, gp) && garage_load(&back2, gp) == 1, "garage round-trip");
+        const GarageFit *bf = garage_find(&back2, "MIATA");
+        CHECK(bf && bf->kit == 2 && bf->parts[0] == 0 && bf->parts[7] == 3 && bf->engine == 2 &&
+              fabsf(bf->paint[0] - .7f) < 1e-3f && bf->paint_on == 1 && bf->neon_on == -1 && !strcmp(back2.current, "MIATA"),
+              "every field comes back");
+        FILE *gf = fopen(gp, "w");
+        if (gf) { fprintf(gf, "%s\ncar MIATA kit 2 parts 1 2 3\n", GARAGE_FILE_MAGIC); fclose(gf); }
+        CHECK(garage_load(&back2, gp) == -1 && back2.n == 0, "a short record marks the file damaged");
+        CHECK(garage_load(&back2, "/nonexistent/garage.sav") == 0, "no file: empty garage");
+        remove(gp);
+    }
 
     printf("shop_test: %d checks, %d failed -> %s\n", checks, failed, failed ? "FAIL" : "PASS");
     return failed != 0;

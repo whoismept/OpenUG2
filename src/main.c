@@ -50,11 +50,17 @@
 #include "career.h"
 #include "shop.h"
 #include "shop_ui.h"
+#include "garage.h"
 #include "camera.h"
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
+/* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
+static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
+static int g_fit_pending; static GarageFit g_fit_restore;
+/* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
+static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
 static void shop_key_text(char *out, size_t cap, const char *s) {   /* career key characters only */
     size_t n = 0;
     for (; s && *s && n + 1 < cap; s++)
@@ -214,7 +220,26 @@ static int shop_item_fitted(const ShopItem *it) {
 static int shop_owned(const ShopItem *it) {
     return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
 }
+static void shop_remember(const ShopItem *it) {
+    GarageFit *f = g_garage_on ? garage_fit(&g_garage, g_dbg.car_name) : NULL;
+    if (!f) return;
+    switch (it->action) {
+    case SHOP_DO_KIT:      garage_set_kit(f, it->a); break;
+    case SHOP_DO_PART:     if (it->a >= 0 && it->a < GARAGE_PARTS) f->parts[it->a] = it->b; break;
+    case SHOP_DO_RIM:      f->wheel_brand = it->a; f->wheel_style = it->b; break;
+    case SHOP_DO_NEON:     f->neon_on = it->a != 0; memcpy(f->neon, it->rgb, sizeof f->neon); break;
+    case SHOP_DO_PAINT:    f->paint_on = it->a != 0; memcpy(f->paint, it->rgb, sizeof f->paint); break;
+    case SHOP_DO_VINYL:    f->vinyl = it->a; break;
+    case SHOP_DO_RIMPAINT: f->rim_on = it->a != 0; memcpy(f->rim, it->rgb, sizeof f->rim); break;
+    case SHOP_DO_ENGINE:   f->engine = it->a; break;
+    case SHOP_DO_GEARBOX:  f->gearbox = it->a; break;
+    default: return;
+    }
+    cam_mkdir_parents(g_garage_file);
+    if (!garage_save(&g_garage, g_garage_file)) fprintf(stderr, "Garage: could not write %s\n", g_garage_file);
+}
 static void shop_apply(const ShopItem *it) {
+    if (!g_shop_txn) shop_remember(it);
     switch (it->action) {
     case SHOP_DO_KIT:      g_dbg.body_kit_request = it->a; break;
     case SHOP_DO_PART:     g_dbg.mod_request_slot = it->a; g_dbg.mod_request_value = it->b; break;
@@ -236,13 +261,20 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     if (it->action == SHOP_DO_NONE) return;
     if (shop_item_fitted(it)) { snprintf(m->message, sizeof m->message, "Already installed"); return; }
     int result = CAREER_BUY_OWNED;
-    if (career_on && it->key[0] && it->price > 0) result = career_buy(career, it->key, it->price);
+    int needs_buy = career_on && it->key[0] && it->price > 0 && !career_owns(career, it->key);
+    if (it->action == SHOP_DO_KIT || it->action == SHOP_DO_PART) {
+        /* Body work loads on the next frame and can fail: hold the money until it is installed. */
+        if (needs_buy && it->price > career->money) { snprintf(m->message, sizeof m->message, "Not enough cash: $%d", it->price); return; }
+        g_shop_txn = 1; g_shop_txn_item = *it; g_shop_txn_buy = needs_buy; g_shop_txn_result = 0;
+        snprintf(m->message, sizeof m->message, "Installing...");
+    } else if (needs_buy) result = career_buy(career, it->key, it->price);
     if (result == CAREER_BUY_FUNDS) {
         snprintf(m->message, sizeof m->message, "Not enough cash: $%d", it->price);
         return;
     }
     if (result == CAREER_BUY_FAIL) { snprintf(m->message, sizeof m->message, "This part cannot be bought"); return; }
     shop_apply(it);
+    if (g_shop_txn) return;   /* a kit or part: charged when the engine has installed it */
     if (result == CAREER_BUY_DONE) {
         snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
         if (writable) { cam_mkdir_parents(file); if (!career_save(career, file))
@@ -2688,6 +2720,7 @@ int main(int argc, char **argv) {
     int world2_spawn_set = 0, world2_heading_set = 0;
     float world2_spawn_xy[2] = {0, 0}, world2_heading_deg = 0.0f;
     const char *carname = "HUMMER", *trackname = "STREAML4RA";
+    int car_opt_set = 0;   /* --car given: the garage's last driven car does not override it */
     const char *drive_trace_path = NULL;
     const char *circuit = "ROUTESL4RF/Paths4602.bin"; int explicit_circuit = 0;
     int want_event_id = 0;   /* --event <id>: boot straight into a race event */
@@ -2728,7 +2761,7 @@ int main(int argc, char **argv) {
             }
             i++;
         }
-        else if (!strcmp(argv[i], "--car")     && i+1 < argc) carname   = argv[++i];
+        else if (!strcmp(argv[i], "--car")     && i+1 < argc) { carname = argv[++i]; car_opt_set = 1; }
         else if (!strcmp(argv[i], "--event")   && i+1 < argc) want_event_id = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frames")  && i+1 < argc) { shotframes = atoi(argv[++i]); shotframes_set = 1; }
         else if (!strcmp(argv[i], "--laps")    && i+1 < argc) want_laps = atoi(argv[++i]);
@@ -6613,6 +6646,16 @@ int main(int argc, char **argv) {
         if (loaded < 0) fprintf(stderr, "Career: %s is unreadable; playing without saving over it.\n", career_file);
         else printf("Career: $%lld, %d events won (%s)\n", (long long)career.money, career_wins(&career),
                     loaded ? career_file : "new");
+        /* garage.sav beside career.sav */
+        snprintf(g_garage_file, sizeof g_garage_file, "%s", career_file);
+        char *slash = strrchr(g_garage_file, '/');
+        if (slash && (size_t)(slash + 1 - g_garage_file) + 11 < sizeof g_garage_file) {
+            strcpy(slash + 1, "garage.sav");
+            int gl = garage_load(&g_garage, g_garage_file);
+            g_garage_on = gl >= 0;
+            if (gl < 0) fprintf(stderr, "Garage: %s is unreadable; installed parts are not saved over it.\n", g_garage_file);
+            else printf("Garage: %d car(s) with installed parts%s%s\n", g_garage.n, g_garage.current[0] ? ", last driven " : "", g_garage.current);
+        }
     }
     apply_detail_policy(detail_policy(&saved_gfx), vehicle_quality_explicit, road_reflections_explicit);
     /* Last frame's HUD state. The minimap pick must invert the SAME transform
@@ -7564,13 +7607,26 @@ int main(int argc, char **argv) {
             int choice=g_dbg.vinyl_request;g_dbg.vinyl_request=-1;
             select_car_vinyl(choice);
         }
-        if(g_dbg.body_kit_request>=0 || g_dbg.mod_request_slot>=0) {
+        if(g_fit_pending>1)g_fit_pending--;
+        if(g_dbg.body_kit_request>=0 || g_dbg.mod_request_slot>=0 || g_fit_pending==1) {
             int requested=g_dbg.body_kit_request, cursor=kit_cursor;
             int part=g_dbg.mod_request_slot,value=g_dbg.mod_request_value;
-            g_dbg.body_kit_request=-1;g_dbg.mod_request_slot=-1;
+            int restoring=g_fit_pending==1 && requested<0 && part<0;
+            if(restoring)g_fit_pending=0;
+            else{g_dbg.body_kit_request=-1;g_dbg.mod_request_slot=-1;}
             const char *error=NULL;
             BodyKitCandidate kit={0};N2CarConfig next=carcfg;
-            if(part>=0) {
+            if(restoring) {                       /* a stored setup, in one transaction */
+                if(g_fit_restore.kit>=0) {
+                    for(int i=0;i<nkit_ids;i++)if(kit_ids[i]==g_fit_restore.kit)cursor=i;
+                    next.body_kit=g_fit_restore.kit;
+                }
+                for(int p=0;p<N2_PART_COUNT && p<GARAGE_PARTS;p++) {
+                    int v=g_fit_restore.parts[p],found=v==0;
+                    for(int i=0;v>0 && i<modification[p].count;i++)if(modification[p].options[i].value==v)found=1;
+                    if(v>=0 && found)next.parts[p]=v;
+                }
+            } else if(part>=0) {
                 int found=0;
                 if(part<N2_PART_COUNT)for(int i=0;i<modification[part].count;i++)
                     if(modification[part].options[i].value==value)found=1;
@@ -7624,6 +7680,7 @@ int main(int argc, char **argv) {
             else if(part>=0)snprintf(g_dbg.body_kit_status,sizeof g_dbg.body_kit_status,"%s installed.",n2_part_labels[part]);
             else snprintf(g_dbg.body_kit_status,sizeof g_dbg.body_kit_status,"KIT%02d preset installed.",carcfg.body_kit);
             printf("body kit: %s\n",g_dbg.body_kit_status);
+            if(g_shop_txn && !restoring)g_shop_txn_result=error?-1:1;
         }
 
         if (resident_route_audit &&
@@ -8150,6 +8207,36 @@ int main(int argc, char **argv) {
                 printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
         }
+        /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
+           whenever it loads. */
+        if (g_garage_on && g_dbg.car_name[0]) {
+            static int start_done; static char loaded_car[32];
+            if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
+                start_done = 1;
+                for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
+                    if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
+            }
+            if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
+                snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
+                if (strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
+                    snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
+                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
+                }
+                const GarageFit *f = garage_find(&g_garage, g_dbg.car_name);
+                if (f) {
+                    g_fit_restore = *f; g_fit_pending = 12;   /* frames: let the car's archives settle first */
+                    if (f->wheel_brand >= 0 && f->wheel_brand < g_dbg.wheel_brand_n && f->wheel_style > 0) {
+                        g_dbg.wheel_brand = f->wheel_brand; g_dbg.wheel_style = f->wheel_style; g_dbg.wheel_reload = 1; }
+                    if (f->paint_on >= 0) { g_dbg.paint_override = f->paint_on; memcpy(g_dbg.paint, f->paint, sizeof g_dbg.paint); }
+                    if (f->neon_on >= 0) { g_dbg.neon_on = f->neon_on; memcpy(g_dbg.neon_col, f->neon, sizeof g_dbg.neon_col); }
+                    if (f->rim_on >= 0) { g_dbg.rim_paint = f->rim_on; memcpy(g_dbg.rim_color, f->rim, sizeof g_dbg.rim_color); }
+                    if (f->vinyl >= 0) { g_dbg.vinyl_catalog_request = !g_dbg.vinyl_catalog_ready; g_dbg.vinyl_request = f->vinyl; }
+                    if (f->engine >= 0) g_dbg.perf_power_level = f->engine;
+                    if (f->gearbox >= 0) g_dbg.perf_transmission_level = f->gearbox;
+                    printf("Garage: restoring %s\n", f->car);
+                }
+            }
+        }
         if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
@@ -8188,7 +8275,23 @@ int main(int argc, char **argv) {
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;
             int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, shop_owned, shop_item_fitted);
-            if (pick >= 0) {
+            if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
+                const ShopItem *it = &g_shop_txn_item;
+                if (g_shop_txn_result > 0) {
+                    int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
+                    if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    shop_remember(it);
+                    if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
+                    else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
+                    printf("SHOP: %s %s (%s)\n", shop_kinds[shop_menu.kind].label, it->label, bought ? "bought" : "fitted");
+                } else {
+                    snprintf(shop_menu.message, sizeof shop_menu.message, "%.63s", g_dbg.body_kit_status);
+                    printf("SHOP: %s %s refused: %s\n", shop_kinds[shop_menu.kind].label, it->label, g_dbg.body_kit_status);
+                }
+                shop_ui_notice(shop_ui, shop_menu.message);
+                g_shop_txn = g_shop_txn_result = 0;
+            }
+            if (pick >= 0 && !g_shop_txn) {
                 shop_choose(&shop_menu, pick, &career, career_on, career_writable, career_file);
                 shop_ui_notice(shop_ui, shop_menu.message);
                 if (!shop_menu.open) shop_ui_close(shop_ui);

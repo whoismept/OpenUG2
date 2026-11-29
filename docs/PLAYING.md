@@ -68,8 +68,9 @@ region with `--track`. For a closed-loop path directly, use
   the shop's icon over a ring wave in coloured smoke. Stop in the ring and press the
   Enter Race key, then Enter Shop. Left and Right move along the carousel, Enter
   buys or installs, Escape goes back. Each item is paid for once; owned items
-  install for free. Engine and transmission upgrades only change the car with
-  `--no-drivetrain`.
+  install for free. What you install stays on the car in `garage.sav`, and the
+  game starts with the car you drove last unless `--car` names one. Engine and
+  transmission upgrades only change the car with `--no-drivetrain`.
 - The headlights use the original game's projected pool on the road.
   `--lighting modern` switches to the per-pixel beams with shadows.
 - `--help` shows the command syntax. Select a single region for driving.
