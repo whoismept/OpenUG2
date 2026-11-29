@@ -241,7 +241,20 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
     snprintf(path, sizeof path, "%s/FRONTEND/PLATFORMS/%s.BIN", dataroot, shop_platform_file[kind]);
     unsigned char *d = n2_read_file(path, &len);
     if (!d) { fprintf(stderr, "shop: %s missing\n", path); return 0; }
-    if (n2_load_scene(d, len, &p->scene, NULL, 0) <= 0) { free(d); return 0; }
+    /* every texture key the scene's own packs hold, so each material slice of an
+       object resolves its own texture (BACKDROP alone has 13) */
+    static uint32_t keys[4096]; int nkeys = 0;
+    for (long o = 0; o + 8 <= len;) {
+        uint32_t tag, size; memcpy(&tag, d + o, 4); memcpy(&size, d + o + 4, 4);
+        if (o + 8 + (long)size > len) break;
+        if (tag == 0xB3300000u) {
+            N2Tpk tpk = n2_tpk_open(d + o, (long)size + 8);
+            nkeys += n2_tpk_keys(d + o, tpk, keys + nkeys, 4096 - nkeys);
+            free(tpk.blk);
+        }
+        o += 8 + (long)size;
+    }
+    if (n2_load_scene(d, len, &p->scene, keys, nkeys) <= 0) { free(d); return 0; }
     p->gpu = upload_scene(&p->scene);
     p->tex = (RhiTexture *)calloc((size_t)p->scene.count, sizeof *p->tex);
     p->mode = (unsigned char *)calloc((size_t)p->scene.count, 1);   /* the texture's authored usage: 0 opaque, 1 cutout, 2 blended */
@@ -9622,12 +9635,14 @@ int main(int argc, char **argv) {
         /* camera: menu = slow orbit around the parked car; else chase cam */
         float want[3];
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
-        if (showroom) {                     /* slow orbit inside the shop */
+        if (showroom) {   /* inside the shop: between the two rear turntables, facing the car and the room */
             shop_room_spin += 0.004f*frame_scale;
-            float a = render_player.head + 2.3f + 0.6f*sinf(shop_room_spin);
-            want[0] = render_player.pos[0] + cosf(a)*6.2f;
-            want[1] = render_player.pos[1] + sinf(a)*6.2f;
-            want[2] = render_player.pos[2] + 1.7f;
+            float fx = -cosf(render_player.head), fy = -sinf(render_player.head); /* platform +y: the car faces the camera */
+            float rx = fy, ry = -fx;                                              /* platform +x */
+            float side = 2.4f + 1.2f*sinf(shop_room_spin), back = 7.6f;           /* a three-quarter front view */
+            want[0] = render_player.pos[0] - fx*back + rx*side;
+            want[1] = render_player.pos[1] - fy*back + ry*side;
+            want[2] = render_player.pos[2] + 1.6f;
         } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
@@ -10327,7 +10342,7 @@ int main(int argc, char **argv) {
         }
 
         if (showroom) {   /* the shop interior, the car on its front turntable (DISC01, centre 0,5.4) */
-            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);
+            float c = cosf(render_player.head + 1.5707963f), sn = sinf(render_player.head + 1.5707963f);   /* platform +y = car rear */
             float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
             M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
             M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);

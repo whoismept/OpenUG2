@@ -82,8 +82,10 @@ paint, performance; its carousel is a pool of same-named slots), `UI_Rims_Browse
 dialog the street is replaced by the shop's own interior, the retail platform
 scene `FRONTEND/PLATFORMS/<name>.BIN` (PartsShop01 for the Body Shop,
 AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
-texture packs are loaded on entry, the car stands on the front turntable
-(DISC01) and the camera circles it; traffic, the HUD and the street are not
+texture packs are loaded on entry, and every key those packs hold is passed to
+the scene loader so each material slice resolves its own texture (a backdrop
+alone lists 13). The car stands on the front turntable (DISC01) facing the
+camera, which sits between the two rear turntables looking along the room; traffic, the HUD and the street are not
 drawn. The car lot still shows the player's car on the turntable, not the car
 being browsed.
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
