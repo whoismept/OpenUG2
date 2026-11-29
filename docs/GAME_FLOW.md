@@ -483,14 +483,14 @@ are not normal dealer rewards.
 ## Vehicle presentation and world-placement follow-up
 
 The car models put the tyre's hub at the body origin, which leaves 14-23 cm
-between the tyre top and the fender lip (MIATA 19 cm, RX8 23 cm, 240SX 14 cm), so
-every car rode tall on oversized-looking wheels. Each car is now lowered by its own
-fit: the lowest body vertex over either axle, outboard of 0.55 m, minus the tyre
-radius and a 3.5 cm gap (MIATA 11.2 cm, RX8 18.5 cm, 240SX 10.3 cm, SKYLINE 10.2 cm;
-at most 25 cm, and never below 2 cm of body clearance). It is recomputed for every
-car switch, opponent and body kit, and `Vehicle Diagnostics -> body lowering` adds
-to it. This is a fit to the model, not a decoded suspension value (PROVENANCE
-VEH-01); wheels keep their contact height and collision keeps the full AABB. Clear
+between the tyre top and the fender lip, so the player's car rode tall on
+oversized-looking wheels. The source car table already gives each hub's height
+above the body origin (MIATA 12.2 cm, RX8 18.8 cm, 240SX 8.0 cm, SKYLINE 14.6 cm);
+opponents used it, the player's car did not. It now lowers the player's body too,
+for every car switch and body kit. A car without a table record falls back to a
+fit from its own model (the lowest fender vertex over either axle less the tyre
+radius and 3.5 cm, PROVENANCE VEH-01). `Vehicle Diagnostics -> body lowering`
+adds to either; wheels keep their contact height and collision keeps the full AABB. Clear
 coat is slightly stronger by default; Graphics owns its preview controls.
 
 Reported misplaced water/river and greenhouse-like scenery remain a separate

@@ -167,7 +167,7 @@ best value for effort is PHY-13 (bounded static work) and PHY-01.
 
 | ID | Item | Status | Code | Ref |
 |---|---|---|---|---|
-| VEH-01 | Body lowered per car until 3.5 cm remains between tyre top and the lowest fender vertex over either axle (outboard of 0.55 m), capped at 25 cm | inferred | `src/main.c` | GAME_FLOW vehicle presentation |
+| VEH-01 | Only for a car without a source table record: body lowered until 3.5 cm remains between tyre top and the lowest fender vertex over either axle (outboard of 0.55 m), capped at 25 cm. Cars with a record use the table's hub height | inferred | `src/main.c` | GAME_FLOW vehicle presentation |
 
 ## Career
 
