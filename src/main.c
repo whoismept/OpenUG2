@@ -9730,10 +9730,10 @@ int main(int argc, char **argv) {
             shop_room_spin += 0.004f*frame_scale;
             float fx = -cosf(render_player.head), fy = -sinf(render_player.head); /* platform +y: the car faces the camera */
             float rx = fy, ry = -fx;                                              /* platform +x */
-            float side = 2.4f + 1.2f*sinf(shop_room_spin), back = 7.6f;           /* a three-quarter front view */
+            float side = 2.0f + 0.9f*sinf(shop_room_spin), back = 6.0f;           /* a close three-quarter front view */
             want[0] = render_player.pos[0] - fx*back + rx*side;
             want[1] = render_player.pos[1] - fy*back + ry*side;
-            want[2] = render_player.pos[2] + 1.6f;
+            want[2] = render_player.pos[2] + 1.35f;
         } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
