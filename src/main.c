@@ -355,9 +355,11 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
         o += 8 + (long)size;
         if (tag == 0x80134000u) o = o - (long)size;   /* walk into the solid list */
     }
-    /* prelight alpha is on the 128 = opaque scale (the disc tops peak at 115, the floor at 184) */
+    /* prelight alpha is on the 128 = opaque scale (the disc tops peak at 115). The floor keeps its own
+       (110..184): it is a glaze over the room's reflection, drawn mirrored beneath it (SHOP-07). */
     for (int i = 0; i < p->scene.count; i++) {
         N2Mesh *m = &p->scene.meshes[i];
+        if (!strncmp(m->sname, "BACKDROP_FLOOR", 14)) continue;
         for (int v = 0; m->vcol && v < m->nverts; v++) { int a = m->vcol[v*4+3] * 2; m->vcol[v*4+3] = (unsigned char)(a > 255 ? 255 : a); }
     }
     p->gpu = upload_scene(&p->scene);
@@ -10539,7 +10541,6 @@ int main(int argc, char **argv) {
             Mr[12] += sn * SHOP_PLATFORM_ADVANCE; Mr[13] -= c * SHOP_PLATFORM_ADVANCE;
             float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
             UG2Params saved = *rp.p;
-            rhi_cmd_bind_pipeline(cpipe.opaque[SHOP_FRAMING->one_sided ? RHI_CULL_BACK : RHI_CULL_NONE]);
             rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
             rp.p->uAmbient = 2.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
             /* blended layers back to front from the floor up: floor, then the turntable tops */
@@ -10550,15 +10551,23 @@ int main(int argc, char **argv) {
                 int xf = !strncmp(x->sname, "BACKDROP_FLOOR", 14), yf = !strncmp(y->sname, "BACKDROP_FLOOR", 14);
                 if (yf && !xf) { int s = order[b]; order[b] = order[b-1]; order[b-1] = s; } else break;
             }
+            /* the reflection: the room mirrored in the floor plane, drawn first; the floor's glaze then
+               goes over it with its authored alpha */
+            float floor_z = M[14], Mm[16], Mrm[16], MVm[16], MVrm[16];
+            const float R[16] = { 1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,2*floor_z,1 };
+            mat_mul(R, M, Mm); mat_mul(R, Mr, Mrm); mat_mul(MVP, Mm, MVm); mat_mul(MVP, Mrm, MVrm);
+            for (int mirror = 1; mirror >= 0; mirror--)
             for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
                 if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
+                else rhi_cmd_bind_pipeline(cpipe.opaque[SHOP_FRAMING->one_sided && !mirror ? RHI_CULL_BACK : RHI_CULL_NONE]);
                 for (int q = 0; q < no; q++) {
                     int i = order[q];
                     if ((shop_room.mode[i] == 2) != pass) continue;
                     const char *nm = shop_room.scene.meshes[i].sname;
+                    if (mirror && !strncmp(nm, "BACKDROP_FLOOR", 14)) continue;
                     int platform = !strncmp(nm, "DISC", 4) || !strncmp(nm, "PLATFORMBASE", 12);
-                    ug2_copy(rp.p->uMVP, platform ? MV : MVr, 16);
-                    render_model(&rp, platform ? M : Mr);
+                    if (mirror) { ug2_copy(rp.p->uMVP, platform ? MVm : MVrm, 16); render_model(&rp, platform ? Mm : Mrm); }
+                    else { ug2_copy(rp.p->uMVP, platform ? MV : MVr, 16); render_model(&rp, platform ? M : Mr); }
                     rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
                     rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
                     rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
@@ -10617,10 +10626,12 @@ int main(int argc, char **argv) {
                 ug2_vec3(rp.p->uColor, g_dbg.neon_col[0], g_dbg.neon_col[1], g_dbg.neon_col[2]);
                 float gp[3]={render_player.pos[0],render_player.pos[1],render_player.pos[2]},up[3],M[16];
                 world_ground_pose(&scene,gp[0],gp[1],gp[2],&gp[2],up);
-                mat_car_footprint(gp,render_player.head,up,carbb,1.45f,1.9f,.02f,M);
+                /* on a shop turntable the glow spreads over most of the disc, as the retail Car
+                   Specialties frame shows it (SHOP-07); on the street it stays under the chassis */
+                mat_car_footprint(gp,render_player.head,up,carbb,showroom?2.6f:1.45f,showroom?2.4f:1.9f,showroom?.05f:.02f,M);
                 float MV[16]; mat_mul(MVP,M,MV);
                 ug2_copy(rp.p->uMVP, MV, 16);
-                rp.p->uAlpha = g_dbg.neon_str;
+                rp.p->uAlpha = showroom ? fminf(1.0f, g_dbg.neon_str * 2.0f) : g_dbg.neon_str;
                 render_draw_gpumesh(&quad); g_dbg.drawn++;
                 rp.p->uAlpha = 1.0f; rp.p->uSoft = 0.0f;
                 ug2_copy(rp.p->uMVP, MVP, 16);
@@ -10805,7 +10816,8 @@ int main(int argc, char **argv) {
                 mat_mul(WheelModel,brakeT[k],brakeWorld[k]);
             }
             WGroundHit shadow_ground;
-            if(!player_hidden && world_ground_hit(&scene,render_player.pos[0],render_player.pos[1],render_player.pos[2],&shadow_ground)!=WSURF_NONE) {
+            int neon_lit_turntable = showroom && g_dbg.neon_on && g_dbg.neon_str > 0.001f;   /* the neon fills the shadow (SHOP-07) */
+            if(!player_hidden && !neon_lit_turntable && world_ground_hit(&scene,render_player.pos[0],render_player.pos[1],render_player.pos[2],&shadow_ground)!=WSURF_NONE) {
                 float gp[3]={render_player.pos[0],render_player.pos[1],shadow_ground.z};
                 const N2Scene *rims=nwheelgm>0 && (wheel_brand!=0 || wheel_style!=1)?&wheellib:NULL;
                 int casts=render_car_shadow(&rp,&player_shadow,&car,cgm,stock_wheel,rims,wheelgm,

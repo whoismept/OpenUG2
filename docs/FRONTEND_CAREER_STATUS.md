@@ -92,7 +92,12 @@ turntable), and Car Specialties is fitted to a retail frame; its room keeps its
 authored width (the backdrop's object scale, 0.46 across, is not applied: its
 floor and turntables only fit the unscaled room), the room's prelight is drawn at twice the street gain,
 and the turntable tops' half-scale alpha is read at full scale so they are
-solid (PROVENANCE SHOP-07). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
+solid (PROVENANCE SHOP-07). The PC button bar (`UI_PC_Help_Bar`: cash, Back,
+Continue, Quit Game) sits under the shop screens except where a screen keeps the
+bottom strip; the floors reflect the room (the room mirrored under the floor's
+own glaze), and a fitted neon lights the turntable (SHOP-08). The bar's buttons
+are drawn only: Back and Continue are the Escape and Enter keys, Quit Game is
+not wired. Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
 switched in on the turntable (the engine's in-process car switch, position
 kept); leaving without buying or selecting it brings back the car you came in
 with, and a switched car starts with its own look rather than the previous

@@ -37,6 +37,18 @@
 #define K_ASK_SHOP    0x15D6B438u    /* "Would you like to enter the Shop?" */
 #define K_ASK_LOT     0x201E4AA2u    /* "Would you like to enter the Car Lot?" */
 #define K_PURCHASED   0x1E6178FEu    /* "Purchased" */
+#define K_BACK        0x001335F0u    /* "Back" */
+#define K_CONTINUE    0x9F1B2C7Au    /* "Continue" */
+#define K_QUIT_GAME   0x1C101778u    /* "Quit Game" */
+/* UI_PC_Help_Bar.fng, the PC button bar under every shop screen: the cash box on the left and a 3 x 2
+   grid of buttons (ICON_n + its text). The shops use three: Back (top middle), Continue (top right),
+   Quit Game (bottom right). */
+#define HB_PACKAGE    "UI_PC_Help_Bar.fng"
+#define HB_CASH       0xEB3A688Au
+#define HB_PLAYER     0xEB406FECu
+static const uint32_t hb_icon[6] = { 0x62376D18u, 0x62376D19u, 0x62376D1Au, 0x62376D1Bu, 0x62376D1Cu, 0x62376D1Du };  /* ICON_1..6 */
+static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8A7C6CFu, 0xB8A7C6D0u, 0xB8A7C6D1u };  /* their labels */
+static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };  /* mouse-over glows */
 static const uint32_t k_shop_name[SHOP_KINDS] = {
     0x0B9253E9u, 0x1CBFA047u, 0x373DAD1Au, 0x35B4E6B3u, 0x4DC0A646u, 0
 };
@@ -56,6 +68,7 @@ struct ShopUi {
     int cat;                      /* category whose items are browsed */
     int engage_focus;             /* 0 Enter Shop, 1 Resume */
     GvScreen scr;
+    GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
     int visual;
     GvCarousel cv;
     GuiCarousel car;
@@ -143,6 +156,34 @@ static int entry_count(const ShopUi *u, SuScreen s) {
     return s == SU_CATEGORY ? u->menu->ncat : s == SU_ITEMS ? u->menu->cat[u->cat].count : 0;
 }
 
+/* Screens that keep the bottom strip for themselves: the car lot's stat bars and price line, and any
+   screen showing its Total Cost box there. */
+static int uses_bottom_strip(const ShopUi *u) {
+    if (u->shown == SU_ITEMS && car_lot(u)) return 1;
+    static const uint32_t own[2] = { N_TOTAL, N_PAINT_TOTAL };
+    for (int k = 0; k < 2; k++) {
+        int n = ug_scene_find_name(&u->scr.scene, own[k]);
+        if (n >= 0 && u->scr.scene.nodes[n].visible && u->scr.scene.nodes[n].wcolor.a >= 8) return 1;
+    }
+    return 0;
+}
+static void drop_bar(ShopUi *u) { if (u->bar.loaded) gv_screen_free(&u->bar); }
+static void load_bar(ShopUi *u) {
+    if (u->bar.loaded || !u->assets_open || !u->compatible) return;
+    if (!gv_screen_load(&u->bar, &u->assets, HB_PACKAGE)) { drop_bar(u); return; }
+    static const uint32_t keys[3] = { K_QUIT_GAME, K_CONTINUE, K_BACK };
+    static const char *const fallback[3] = { "Quit Game", "Continue", "Back" };
+    for (int i = 0; i < 6; i++) {
+        if (i < 3) gv_set_text(&u->bar, hb_text[i], gv_text(&u->assets, keys[i], fallback[i]));
+        else { gv_set_hidden(&u->bar, hb_icon[i], 1); gv_set_hidden(&u->bar, hb_text[i], 1); }
+        gv_set_hidden(&u->bar, hb_glow[i], 1);
+    }
+    gv_set_hidden(&u->bar, HB_PLAYER, 1);
+    /* these are the PC button labels, not console hints: the bottom-strip text rule must not hide them */
+    u->bar.scene.hide_hint_text = 0;
+    int cash = ug_scene_find_name(&u->bar.scene, HB_CASH);
+    if (cash >= 0) ug_scene_start_script(&u->bar.scene, cash, 0xBCC00F05u);   /* Fade_In */
+}
 static void drop_screen(ShopUi *u) {
     if (u->scr.loaded) gv_screen_free(&u->scr);
     u->visual = 0;
@@ -285,6 +326,7 @@ ShopUi *shop_ui_create(const char *dataroot) {
 void shop_ui_destroy(ShopUi *u) {
     if (!u) return;
     drop_screen(u);
+    drop_bar(u);
     ug_gl_destroy(u->gl);
     ug_cv_free(&u->canvas);
     ug_assets_close(&u->assets);
@@ -311,6 +353,7 @@ int shop_ui_focus_item(const ShopUi *u) {
 void shop_ui_close(ShopUi *u) {
     if (!u) return;
     drop_screen(u);
+    drop_bar(u);
     u->want = SU_CLOSED;
     if (u->menu) u->menu->open = 0;
     u->menu = NULL;
@@ -397,6 +440,11 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     int pick = u->pick; u->pick = -1;
     if (!u->visual || !u->scr.loaded) return pick;
     gv_screen_update(&u->scr, ms);
+    if (u->want != SU_ENGAGE && u->want != SU_CLOSED) load_bar(u);
+    if (u->bar.loaded) {
+        gv_screen_update(&u->bar, ms);
+        gv_set_text(&u->bar, HB_CASH, u->cash[0] == '$' ? u->cash + 1 : u->cash);   /* the bar shows the bare amount */
+    }
     if (u->shown == SU_ENGAGE) {
         int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
         int want = u->engage_focus ? r : l;
@@ -551,6 +599,15 @@ void shop_ui_draw(ShopUi *u, int width, int height) {
     ug_text_set_face(ug_assets_main_face(&u->assets));
     ug_kit_set_skin(&u->skin);
     ug_cv_clear(&u->canvas);
+    /* the bar first, under the screen; a bar that cannot draw is dropped, the screen stays */
+    /* ... except over a screen that fills the bottom strip itself (the car lot's price line and stat
+       bars, the paint category's Total Cost) */
+    int strip = u->scr.loaded && uses_bottom_strip(u);
+    if (u->bar.loaded && shop_ui_inside(u) && !strip && !gv_screen_draw(&u->bar, &u->ui, &u->canvas)) {
+        fprintf(stderr, "shop: help bar: %s\n", u->bar.status);
+        drop_bar(u);
+        ug_cv_clear(&u->canvas);
+    }
     if (!gv_screen_draw(&u->scr, &u->ui, &u->canvas)) {
         snprintf(u->status, sizeof u->status, "%s", u->scr.status);
         fprintf(stderr, "shop: %s\n", u->status);
