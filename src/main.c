@@ -9748,14 +9748,16 @@ int main(int argc, char **argv) {
         /* camera: menu = slow orbit around the parked car; else chase cam */
         float want[3];
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
-        if (showroom) {   /* inside the shop: between the two rear turntables, facing the car and the room */
+        if (showroom) {   /* inside the shop: straight behind the car, which faces down the room to the
+                             displays at its far end (platform +y), as the original frames its shop screens */
             shop_room_spin += 0.004f*frame_scale;
-            float fx = -cosf(render_player.head), fy = -sinf(render_player.head); /* platform +y: the car faces the camera */
-            float rx = fy, ry = -fx;                                              /* platform +x */
-            float side = 2.0f + 0.9f*sinf(shop_room_spin), back = 6.0f;           /* a close three-quarter front view */
-            want[0] = render_player.pos[0] - fx*back + rx*side;
-            want[1] = render_player.pos[1] - fy*back + ry*side;
-            want[2] = render_player.pos[2] + 1.35f;
+            float fx = cosf(render_player.head), fy = sinf(render_player.head);   /* car forward = platform +y */
+            /* PROVENANCE SHOP-07: distance, height and lens measured from a retail Car Specialties
+               frame against this room's own geometry (disc 6.2 m, map monitor 8.5 m past the car) */
+            float back = 14.5f;
+            want[0] = render_player.pos[0] - fx*back;
+            want[1] = render_player.pos[1] - fy*back;
+            want[2] = render_player.pos[2] + 1.9f;
         } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
@@ -9796,7 +9798,7 @@ int main(int argc, char **argv) {
         k=1-powf(1-k,frame_scale);
         if (orbit_active || shotyaw < 1e8f || showroom) k = 1.0f;   /* capture pose must be exact, not eased */
         static float camtgt[3]; static int camtgt_init = 0;
-        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+1.5f };  /* car centre, slightly up */
+        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+(showroom?1.15f:1.5f) };  /* car centre, slightly up */
         if (!camtgt_init) { camtgt[0]=idealtgt[0]; camtgt[1]=idealtgt[1]; camtgt[2]=idealtgt[2]; camtgt_init=1; }
         int camera_mode=free_active?3:orbit_active?2:race_state==3?1:0;
         if(pose_snap || camera_history_mode!=camera_mode) {
@@ -9918,7 +9920,7 @@ int main(int argc, char **argv) {
                    ? 1.2f * sqrtf(-logf(0.01f)) / g_dbg.fog_density : 2000.0f;
         if (zfar < 500.0f) zfar = 500.0f;
         if(gcam_on)cam_projection(arg_cam_projection,gcam_pose.fov_bau,W,H,GAMECAM_MAIN_VIEW_SCALING,znear,zfar,P);
-        else mat_persp(0.9f, (float)W/H, znear, zfar, P);
+        else mat_persp(showroom ? 0.30f : 0.9f, (float)W/H, znear, zfar, P);   /* shops: the long lens, 17 deg tall */
         float view_cam[3]={cam[0],cam[1],cam[2]};
         if(!gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion) {
             view_cam[2]+=render_landing;
@@ -10454,8 +10456,8 @@ int main(int argc, char **argv) {
             ug2_copy(rp.p->uMVP, MVP, 16);
         }
 
-        if (showroom) {   /* the shop interior, the car on its front turntable (DISC01, centre 0,5.4) */
-            float c = cosf(render_player.head + 1.5707963f), sn = sinf(render_player.head + 1.5707963f);   /* platform +y = car rear */
+        if (showroom) {   /* the shop interior, the car on its turntable (DISC01, centre 0,5.4) */
+            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);   /* platform +y = car front: the display end */
             float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
             M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
             M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
@@ -10465,7 +10467,7 @@ int main(int argc, char **argv) {
             render_model(&rp, M);
             rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
             rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
-            rp.p->uAmbient = 1.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;
+            rp.p->uAmbient = 2.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
             for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
                 if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
                 for (int i = 0; i < shop_room.scene.count; i++) {
@@ -10473,7 +10475,7 @@ int main(int argc, char **argv) {
                     rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
                     rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
                     rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
-                    ug2_vec3(rp.p->uColor, .6f, .6f, .62f);
+                    ug2_vec3(rp.p->uColor, 1.0f, 1.0f, 1.0f);
                     rhi_cmd_bind_texture(0, shop_room.tex[i]);
                     render_draw_gpumesh(&shop_room.gpu[i]); g_dbg.drawn++;
                 }

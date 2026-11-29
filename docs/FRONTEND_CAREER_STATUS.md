@@ -84,9 +84,12 @@ scene `FRONTEND/PLATFORMS/<name>.BIN` (PartsShop01 for the Body Shop,
 AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
 texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
-alone lists 13). The car stands on the front turntable (DISC01) facing the
-camera, which sits between the two rear turntables looking along the room; traffic, the HUD and the street are not
-drawn. In the car lot and the safe house the car under the cursor is
+alone lists 13). The car stands on the front turntable (DISC01) facing down
+the room to the displays at its far end, and the camera looks at its rear from
+14.5 m back, 1.9 m up, through a long lens (17 degrees tall), with the room's
+prelight at twice the street gain: the framing and tone of a retail Car
+Specialties frame, measured against the room's own geometry (PROVENANCE
+SHOP-07). Traffic, the HUD and the street are not drawn. In the car lot and the safe house the car under the cursor is
 switched in on the turntable (the engine's in-process car switch, position
 kept); leaving without buying or selecting it brings back the car you came in
 with, and a switched car starts with its own look rather than the previous
