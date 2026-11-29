@@ -14,6 +14,7 @@
 #include <strings.h>
 
 /* Authored object names (case-insensitive name hashes) of the shop packages. */
+#define H_HEADER_NAME 0x42ADB44Cu    /* Header_text */
 #define N_PART_NAME   0xD28B9316u    /* PART_NAME, UI_Rims_Browser */
 #define N_PRICE       0x0380B632u    /* PRICE */
 #define N_CASH        0xEB3A688Au    /* "$999999999" in the cash box */
@@ -59,15 +60,35 @@ struct ShopUi {
     GvCarousel cv;
     GuiCarousel car;
     int off, total;               /* window of up to GC_MAX entries over `total` */
+    int lot;                      /* car lot: the car shown */
     unsigned move_serial; int move_dir;
     int pick;                     /* chosen item, delivered by update */
     char cash[32], price[48], total_text[32], notice[64], header[48];
     char status[256];
 };
 
+/* Item browsers: rims and the car lot keep UI_Rims_Browser, body work and every other part list
+   UI_GenericParts_Browser (its slots are a pool, see gv_carousel_bind_pool). */
+static int generic_browser(const ShopUi *u) {
+    if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat) return 0;
+    const ShopCategory *c = &u->menu->cat[u->cat];
+    const ShopItem *first = c->count ? &u->menu->item[c->first] : NULL;
+    return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR;
+}
+#define N_LOT_LOGO    0xB05DD708u    /* UI_CareerCarLot: 256x64 car logo box */
+#define N_LOT_BADGE   0x3E01AD1Du    /* 128x64 box beside it */
+#define N_LOT_TEXT    0xEE61D7D3u    /* "DEFAULT STRING" line */
+#define G_LOT_STATS   0x000E1D21u    /* stat bars group: no stats are modelled */
+#define N_POOL_SLOT   0x87257585u    /* UI_GenericParts_Browser carousel slots (41, same name) */
+#define N_POOL_MASTER 0xEF8BB088u
+#define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
+
+static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
+
 static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ENGAGE) return "UI_EngageShopDialog.fng";
-    if (s == SU_ITEMS) return "UI_Rims_Browser.fng";
+    if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
+    if (s == SU_ITEMS) return generic_browser(u) ? "UI_GenericParts_Browser.fng" : "UI_Rims_Browser.fng";
     switch (u->menu ? u->menu->kind : SHOP_BODY) {
     case SHOP_GRAPHICS: return "UI_ChoosePaintCategory.fng";
     case SHOP_PERFORMANCE: return "UI_ChoosePerformanceCategory.fng";
@@ -102,10 +123,23 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
     if (!u->assets_open || !u->compatible) return;
     const char *name = package_for(u, s);
     int ok = gv_screen_load(&u->scr, &u->assets, name);
-    if (ok && s != SU_ENGAGE) {
+    if (ok && s == SU_ITEMS && car_lot(u)) {             /* one car at a time between the two arrows */
+        u->total = entry_count(u, s);
+        u->lot = focus < u->total ? focus : 0;
+        int stats = ug_scene_find_guid(&u->scr.scene, G_LOT_STATS);
+        if (stats >= 0) u->scr.scene.nodes[stats].app_hidden = 1;
+        gv_set_hidden(&u->scr, N_LOT_BADGE, 1);
+        gv_set_hidden(&u->scr, 0x687FDA31u, 1);              /* empty icon backing and its highlight */
+        gv_set_hidden(&u->scr, 0xDF422345u, 1);
+        gv_set_text(&u->scr, N_LOT_TEXT, u->price);
+        int line = ug_scene_find_name(&u->scr.scene, N_LOT_TEXT);
+        if (line >= 0) ug_scene_start_script(&u->scr.scene, line, 0x001CA7C0u);   /* its Show script */
+    } else if (ok && s != SU_ENGAGE) {
         gc_init(&u->car, GC_RAIL_PAUSE);
         gc_enable_fade(&u->car, 1);
-        ok = gv_carousel_bind(&u->cv, &u->scr, &u->car);
+        ok = s == SU_ITEMS && generic_browser(u)
+           ? gv_carousel_bind_pool(&u->cv, &u->scr, &u->car, N_POOL_MASTER, N_POOL_TITLE, N_POOL_SLOT)
+           : gv_carousel_bind(&u->cv, &u->scr, &u->car);
         if (ok) { u->total = entry_count(u, s); set_window(u, focus); }
     }
     if (ok) {
@@ -195,7 +229,7 @@ static SuScreen first_screen(const ShopUi *u) {
     return SU_CATEGORY;
 }
 
-static int focused(const ShopUi *u) { return u->off + u->car.cur; }
+static int focused(const ShopUi *u) { return car_lot(u) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
 
 void shop_ui_key(ShopUi *u, int key) {
     if (!shop_ui_is_open(u)) return;
@@ -208,6 +242,10 @@ void shop_ui_key(ShopUi *u, int key) {
     if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) {
         int dir = key == SHOP_UI_RIGHT ? 1 : -1;
         u->notice[0] = 0;
+        if (car_lot(u) && u->shown == SU_ITEMS) {
+            if (u->lot + dir >= 0 && u->lot + dir < u->total) u->lot += dir;
+            return;
+        }
         if (!gc_step(&u->car, dir)) {                       /* at the window edge: slide the window */
             int f = focused(u) + dir;
             if (f >= 0 && f < u->total) set_window(u, f);
@@ -261,6 +299,24 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (ll >= 0) ug_scene_app_set_alpha(&u->scr.scene, ll, u->engage_focus ? 110.0f : 255.0f);
         if (lr >= 0) ug_scene_app_set_alpha(&u->scr.scene, lr, u->engage_focus ? 255.0f : 110.0f);
         ug_scene_relayout(&u->scr.scene);
+        return pick;
+    }
+    if (u->shown == SU_ITEMS && car_lot(u)) {
+        const ShopCategory *c = &u->menu->cat[u->cat];
+        const ShopItem *it = &u->menu->item[c->first + u->lot];
+        const char *state = fitted && fitted(it) ? "Current car" : owned && owned(it) ? gv_text(&u->assets, K_PURCHASED, "Purchased") : NULL;
+        if (u->notice[0]) snprintf(u->price, sizeof u->price, "%s", u->notice);
+        else if (state) snprintf(u->price, sizeof u->price, "%s - %s", it->label, state);
+        else snprintf(u->price, sizeof u->price, "%s - $%d", it->label, it->price);
+        int logo = ug_scene_find_name(&u->scr.scene, N_LOT_LOGO);
+        if (logo >= 0) u->scr.scene.nodes[logo].tex_override = item_texture(u, it, c);
+        int la = ug_scene_find_name(&u->scr.scene, 0x42AA46BCu), ra = ug_scene_find_name(&u->scr.scene, 0x42AA46BDu);
+        if (la >= 0) u->scr.scene.nodes[la].app_hidden = u->lot == 0;
+        if (ra >= 0) u->scr.scene.nodes[ra].app_hidden = u->lot >= u->total - 1;
+        gv_set_text(&u->scr, H_HEADER_NAME, c->title);
+        ug_scene_relayout(&u->scr.scene);
+        int line = ug_scene_find_name(&u->scr.scene, N_LOT_TEXT);   /* its Show script stops at a faint alpha */
+        if (line >= 0) { float white[4] = { 255, 255, 255, 255 }; ug_scene_app_write(&u->scr.scene, line, UG_P_COLOR, 4, white); }
         return pick;
     }
     gc_update(&u->car, seconds);

@@ -267,6 +267,39 @@ int gv_texture_named(const UgAssets *a, const char *stored_name) {
     return 0;
 }
 
+int gv_carousel_bind_pool(GvCarousel *v, GvScreen *s, GuiCarousel *car,
+                          uint32_t master_name, uint32_t title_name, uint32_t slot_name) {
+    memset(v, 0, sizeof *v);
+    v->scr = s;
+    if (!s->loaded) return 0;
+    int bad = 0;
+    v->master = find(s, master_name, &bad);
+    v->title = find(s, title_name, &bad);
+    v->header = find(s, H_HEADER, &bad);
+    v->rail = find(s, hn("ScrollBar_Backing"), &bad);
+    v->tab = find(s, hn("ScrollBar_Handle"), &bad);
+    v->arrow_l = find(s, hn("ScrollBar_Arrow_1"), &bad);
+    v->arrow_r = find(s, hn("ScrollBar_Arrow_2"), &bad);
+    v->back_button = v->select_button = -1;
+    for (int i = 0; i < s->scene.n && v->nslots < GC_MAX; i++)       /* a pool of same-named slots, in package order */
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == slot_name) v->slot[v->nslots++] = i;
+    const char *missing = bad ? "an ambiguous object name" : v->master < 0 ? "carousel master" : v->title < 0 ? "carousel title" :
+                          v->rail < 0 ? "ScrollBar_Backing" : v->tab < 0 ? "ScrollBar_Handle" :
+                          v->arrow_l < 0 ? "ScrollBar_Arrow_1" : v->arrow_r < 0 ? "ScrollBar_Arrow_2" :
+                          v->nslots < 1 ? "carousel slots" : NULL;
+    if (missing) {
+        snprintf(s->status, sizeof s->status, "%s: authored carousel binding unavailable (%s)", s->name, missing);
+        return 0;
+    }
+    GvAnchor a;
+    sample_anchor(&s->scene, master_name, &a);
+    gc_set_master(car, a.x, a.y);
+    hide(&s->scene, v->master, 1);
+    for (int i = 0; i < GC_MAX; i++) v->last_alpha[i] = -1;
+    v->bound = 1;
+    return 1;
+}
+
 static void set_color(UgScene *sc, int node, int alpha) {
     float c[4] = { 255, 255, 255, (float)alpha };
     ug_scene_app_write(sc, node, UG_P_COLOR, 4, c);          /* base colour: authored fades scale from it (1.2) */

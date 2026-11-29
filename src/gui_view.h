@@ -111,6 +111,10 @@ typedef struct GvCarousel {
  * was created (AMEND1 A6), never the object's current, script-evaluated position; it is copied into `car`. Returns 0 (and
  * leaves the screen's status) when a required object is missing or ambiguous. */
 int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car);
+/* The same for a package whose slots are a pool of identically named objects (UI_GenericParts_Browser):
+ * the first GC_MAX objects named `slot_name`, anchored on `master_name`, captioned by `title_name`. */
+int gv_carousel_bind_pool(GvCarousel *v, GvScreen *s, GuiCarousel *car,
+                          uint32_t master_name, uint32_t title_name, uint32_t slot_name);
 /* Writes the carousel state into the objects: slot icon, position, size, visibility, edge-fade alpha,
  * caption, header, rail/tab/arrows, focus and the arrow blink for `move_serial`. */
 void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *entries, int n,

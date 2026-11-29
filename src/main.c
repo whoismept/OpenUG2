@@ -259,7 +259,10 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     if (index < 0 || index >= m->nitem) return;
     const ShopItem *it = &m->item[index];
     if (it->action == SHOP_DO_NONE) return;
-    if (shop_item_fitted(it)) { snprintf(m->message, sizeof m->message, "Already installed"); return; }
+    if (shop_item_fitted(it)) {
+        snprintf(m->message, sizeof m->message, "%s", it->action == SHOP_DO_CAR ? "This is your current car" : "Already installed");
+        return;
+    }
     int result = CAREER_BUY_OWNED;
     int needs_buy = career_on && it->key[0] && it->price > 0 && !career_owns(career, it->key);
     if (it->action == SHOP_DO_KIT || it->action == SHOP_DO_PART) {

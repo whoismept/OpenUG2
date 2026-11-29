@@ -76,7 +76,9 @@ Shops follow the retail flow with the authored packages, through the same
 `gui_view` code as the pause menu (`src/shop_ui.c`): `UI_EngageShopDialog.fng`
 asks to enter, a category carousel follows (`UI_ChooseCustomizeCategory`,
 `UI_ChoosePaintCategory`, `UI_ChoosePerformanceCategory`, `UI_CareerCrib`) and
-`UI_Rims_Browser.fng` browses the items with its PART_NAME and PRICE fields.
+the items are browsed in `UI_GenericParts_Browser.fng` (body work, specialties,
+paint, performance; its carousel is a pool of same-named slots), `UI_Rims_Browser.fng`
+(rims) and `UI_CareerCarLot.fng` (one car at a time with its logo).
 Icons are the shipped `VISUAL_PART_*`, `VISUAL_RIMS_BRAND_*`, `NEON_COLORn`,
 `PERFORMANCE_*` and `SECONDARY_LOGO_*` textures. Shop positions and their world
 markers come from the authored `XEE_Event_<KIND>` effect placements. Purchases

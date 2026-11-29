@@ -185,7 +185,7 @@ the definitions in region chunk `0x35021`) and the authored shop packages drawn 
 | SHOP-01 | Entry within 14 m of the marker's ground ring, below 3 km/h | choice | `src/shop.h` | — |
 | SHOP-02 | Prices (kit 1500, part 600, rims 800, neon 300, paint 200, vinyl 500, rim paint 150, engine/gearbox 1000/800 per level, car 6000) | guessed | `src/shop.h` | GAME_FLOW "prices" |
 | SHOP-03 | Every item for sale from the start; no stage gates or unlocks | choice | — | GAME_FLOW open items |
-| SHOP-04 | Which authored package shows each level (category carousels; `UI_Rims_Browser` as the item browser for every category), paint/neon/rim-paint colour lists, Safe House as free switching between owned cars | choice | `src/shop_ui.c` | — |
+| SHOP-04 | Which authored package shows each level (category carousels; `UI_GenericParts_Browser` for body work, specialties, paint and performance items; the car lot's stat bars hidden and its line drawn white), paint/neon/rim-paint colour lists, Safe House as free switching between owned cars | choice | `src/shop_ui.c` | — |
 | SHOP-05 | Marker animation: ring waves 3 to 10 m every 1.5 s, 28 smoke puffs over 3 s, icon 4.5 m wide; the definitions' particle fields are not decoded | guessed | `src/main.c` | — |
 
 ## Not covered
