@@ -356,8 +356,8 @@ typedef struct { float advance, yaw, back, up, aim, hfov; int one_sided; } ShopF
 static const ShopFraming shop_framing[SHOP_KINDS] = {
     { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
     {  4.0f,  0.0f, 10.0f, 1.45f, 0.95f, 0.68f, 0 },
-    { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
-    {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    { 18.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },   /* graphics: up to the paint shop's back wall */
+    {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },   /* performance: further and the NOS carts cut the disc */
     {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
     {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
 };
