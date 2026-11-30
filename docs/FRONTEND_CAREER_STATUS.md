@@ -91,8 +91,8 @@ toward its displays (none in the car lot, whose rope posts stand round the
 turntable), and Car Specialties is fitted to a retail frame; its room keeps its
 authored width (the backdrop's object scale, 0.46 across, is not applied: its
 floor and turntables only fit the unscaled room), the room's prelight is drawn at twice the street gain,
-and the turntable tops' half-scale alpha is read at full scale so they are
-solid (PROVENANCE SHOP-07). The PC button bar (`UI_PC_Help_Bar`: cash, Back,
+and the turntable tops are drawn solid at their stored colour so the floor
+and its reflection do not show through them (PROVENANCE SHOP-07). The PC button bar (`UI_PC_Help_Bar`: cash, Back,
 Continue, Quit Game) sits under the shop screens except where a screen keeps the
 bottom strip; the floors reflect the room (the room mirrored under the floor's
 own glaze), and a fitted neon lights the turntable (SHOP-08). The bar's buttons

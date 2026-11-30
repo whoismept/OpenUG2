@@ -470,10 +470,15 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
                     for (long q = 0; t.rgb && !t.dxt && q < px * 3; q++) if (t.rgb[q] > cmax) cmax = t.rgb[q];
                     if (t.alpha && t.rgb && !t.dxt && amax > 0 && amax <= 140 && cmax > 0) {   /* a pure black layer is a shade: its alpha is its darkness */
                         for (long q = 0; q < px; q++) t.alpha[q] = (unsigned char)(t.alpha[q] > 127 ? 255 : t.alpha[q] * 2);
-                        if (cmax <= 130) for (long q = 0; q < px * 3; q++) t.rgb[q] = (unsigned char)(t.rgb[q] > 127 ? 255 : t.rgb[q] * 2);
+                        int disc_top = !strncmp(p->scene.meshes[i].sname, "DISC", 4) && t.usage == 2;
+                        if (cmax <= 130 && !disc_top) for (long q = 0; q < px * 3; q++) t.rgb[q] = (unsigned char)(t.rgb[q] > 127 ? 255 : t.rgb[q] * 2);
                     }
                     p->tex[i] = upload_tex(&t); found++;
                     p->mode[i] = (unsigned char)(t.usage > 2 ? 2 : t.usage);
+                    /* A turntable's top (its *_SUBDISK texture) is the platform's own floor: drawn solid,
+                       so neither the room's floor nor its reflection shows through it. The pure black shade
+                       layer over it stays blended (SHOP-07). */
+                    if (!strncmp(p->scene.meshes[i].sname, "DISC", 4) && p->mode[i] == 2 && cmax > 0) p->mode[i] = 3;   /* 3: solid top at the street gain */
                 }
                 free(t.rgb); free(t.alpha); free(t.dxt);
             }
@@ -10704,6 +10709,7 @@ int main(int argc, char **argv) {
                     if (mirror) { ug2_copy(rp.p->uMVP, platform ? MVm : MVrm, 16); render_model(&rp, platform ? Mm : Mrm); }
                     else { ug2_copy(rp.p->uMVP, platform ? MV : MVr, 16); render_model(&rp, platform ? M : Mr); }
                     rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
+                    rp.p->uAmbient = shop_room.mode[i] == 3 ? 1.0f/1.35f : 2.0f/1.35f;
                     rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
                     rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
                     ug2_vec3(rp.p->uColor, 1.0f, 1.0f, 1.0f);
