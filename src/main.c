@@ -628,7 +628,7 @@ DbgState g_dbg = {
     /* f(700m cull range) ~= 0.07 — far batches dissolve into the sky */
     .fog_density = 0.0023f, .fog_r = 0.06f, .fog_g = 0.07f, .fog_b = 0.11f,
     .tex_detail = 16.0f,   /* clamped to the GL maximum once the context exists */
-    .vehicle_quality = 1, .paint_shine = 1, .weather_quality = 1, .road_reflections = 0,
+    .vehicle_quality = 1, .paint_shine = 1, .weather_quality = 1, .road_reflections = 0, .room_reflections = 1,
     .car_reflection_rate = 2, .car_reflection_detail = 0, .car_shadow_quality = 1,
     .paint_override = 0, .paint = { 0.68f, 0.09f, 0.08f },
     .show_body = 1, .show_glass = 1, .show_lights = 1, .show_tires = 1,
@@ -2820,6 +2820,7 @@ static void apply_detail_policy(DetailPolicy p, int vehicle_explicit, int road_e
     }
     if (!road_explicit) g_dbg.road_reflections = p.road_reflections;
     g_dbg.road_reflection_quality = p.road_reflection_quality;
+    g_dbg.room_reflections = p.room_reflections;
 }
 
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
@@ -10696,14 +10697,17 @@ int main(int argc, char **argv) {
             float floor_z = M[14], Mm[16], Mrm[16], MVm[16], MVrm[16];
             const float R[16] = { 1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,2*floor_z,1 };
             mat_mul(R, M, Mm); mat_mul(R, Mr, Mrm); mat_mul(MVP, Mm, MVm); mat_mul(MVP, Mrm, MVrm);
-            for (int mirror = 1; mirror >= 0; mirror--)
+            /* with Road Reflection Detail off the floor is drawn solid, without the mirrored room */
+            int room_mirror = g_dbg.room_reflections;
+            for (int mirror = room_mirror; mirror >= 0; mirror--)
             for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
                 if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
                 else rhi_cmd_bind_pipeline(cpipe.opaque[SHOP_FRAMING->one_sided && !mirror ? RHI_CULL_BACK : RHI_CULL_NONE]);
                 for (int q = 0; q < no; q++) {
                     int i = order[q];
-                    if ((shop_room.mode[i] == 2) != pass) continue;
                     const char *nm = shop_room.scene.meshes[i].sname;
+                    int blended = shop_room.mode[i] == 2 && (room_mirror || strncmp(nm, "BACKDROP_FLOOR", 14));
+                    if (blended != pass) continue;
                     if (mirror && !strncmp(nm, "BACKDROP_FLOOR", 14)) continue;
                     int platform = !strncmp(nm, "DISC", 4) || !strncmp(nm, "PLATFORMBASE", 12);
                     if (mirror) { ug2_copy(rp.p->uMVP, platform ? MVm : MVrm, 16); render_model(&rp, platform ? Mm : Mrm); }

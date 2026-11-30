@@ -95,7 +95,8 @@ and the turntable tops are drawn solid at their stored colour so the floor
 and its reflection do not show through them (PROVENANCE SHOP-07). The PC button bar (`UI_PC_Help_Bar`: cash, Back,
 Continue, Quit Game) sits under the shop screens except where a screen keeps the
 bottom strip; the floors reflect the room (the room mirrored under the floor's
-own glaze), and a fitted neon lights the turntable (SHOP-08). The bar's buttons
+own glaze) unless Road Reflection Detail is off, and the room brightness is
+fixed (no setting drives it; Over Bright is not implemented), and a fitted neon lights the turntable (SHOP-08). The bar's buttons
 take the mouse: Back and Continue act as Escape and Enter, Quit Game asks the
 in-game quit confirmation and OK ends the game (SHOP-10). Car Specialties also sells Headlights, Hydraulics, Doors, Nitrous
 Purge and Window Tint (the retail names and icons); tint colours come from the

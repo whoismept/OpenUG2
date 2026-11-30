@@ -896,11 +896,15 @@ static void test_detail_policy(void) {
     CHECK(!p.apply && p.car_reflection_rate == 2 && p.car_shadow && !p.road_reflections,
           "no saved level keeps the built-in vehicle and road detail");
     CHECK(!detail_policy(NULL).apply, "missing settings change nothing");
+    CHECK(p.room_reflections, "no saved level keeps the shop floor reflection");
     st_gfx_caps_full(&caps, 5);
     st_gfx_set_level(&g, &caps, 1, 1.0);
     p = detail_policy(&g);
     CHECK(p.apply && !p.car_reflection_rate && !p.car_shadow && !p.road_reflections,
           "level 1: no capture, square shadow, surface highlights");
+    CHECK(!p.room_reflections, "level 1 (Road Reflection Detail 0): solid shop floors");
+    g.v[ST_GFX_ROAD_REFLECTION] = 1;
+    CHECK(detail_policy(&g).room_reflections && !detail_policy(&g).road_reflections, "detail 1 mirrors the shop floor only");
     st_gfx_set_level(&g, &caps, 2, 1.0);
     p = detail_policy(&g);
     CHECK(!p.car_reflection_rate && p.car_shadow && !p.road_reflections, "level 2: projected shadows only");
