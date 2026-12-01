@@ -145,8 +145,9 @@ event of its track, a stage is passed with its last event (stage 1 with five
 ordinary wins), and entering a shop finds it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). The career's
 open races wait in free roam on their start lines under the retail race marker
 look (the mode icon over a ring wave) and on the map; Enter beside one opens
-`UI_EngageEventDialog` with the track's retail name, and Accept starts it
-(SHOP-11). `--shop-open -2` beside a race marker captures its dialog, `-1`
+`UI_EngageEventDialog` with the track's retail name, and Accept starts it;
+drag, drift, Street X and speedway races load their own region's scene and
+come back to the city after the result (SHOP-11). `--shop-open -2` beside a race marker captures its dialog, `-1`
 accepts it. `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
