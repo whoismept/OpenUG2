@@ -39,6 +39,7 @@
 #define K_ASK_LOT     0x201E4AA2u    /* "Would you like to enter the Car Lot?" */
 #define K_PURCHASED   0x1E6178FEu    /* "Purchased" */
 #define K_BACK        0x001335F0u    /* "Back" */
+#define K_LOCKED      0xC9F7F7E5u    /* "LOCKED" */
 #define K_CONTINUE    0x9F1B2C7Au    /* "Continue" */
 #define K_QUIT_GAME   0x1C101778u    /* "Quit Game" */
 /* UI_PC_Help_Bar.fng, the PC button bar under every shop screen: the cash box on the left and a 3 x 2
@@ -526,6 +527,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         const ShopItem *it = &u->menu->item[c->first + u->lot];
         if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
         else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
+        else if (it->locked) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_LOCKED, "LOCKED"));
         else snprintf(u->price, sizeof u->price, "$%d", it->price);
         snprintf(u->swatch_name_text, sizeof u->swatch_name_text, "%s", u->notice[0] ? u->notice : it->label);
         gv_set_text(&u->scr, N_PAINT_NAME, u->swatch_name_text);
@@ -594,7 +596,8 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
             e[i].tex = item_texture(u, it, c);
             e[i].label = it->label;
             if (specialty_screen(u)) {   /* UI_CustomNeonMain / UI_ICEMAIN have no PRICE object */
-                const char *state = fitted && fitted(it) ? "Installed" : owned && owned(it) ? gv_text(&u->assets, K_PURCHASED, "Purchased") : NULL;
+                const char *state = fitted && fitted(it) ? "Installed" : owned && owned(it) ? gv_text(&u->assets, K_PURCHASED, "Purchased")
+                                  : it->locked ? gv_text(&u->assets, K_LOCKED, "LOCKED") : NULL;
                 if (u->notice[0] && u->off + i == focused(u)) snprintf(u->caption[i], sizeof u->caption[i], "%s", u->notice);
                 else if (state) snprintf(u->caption[i], sizeof u->caption[i], "%s - %s", it->label, state);
                 else snprintf(u->caption[i], sizeof u->caption[i], "%s - $%d", it->label, it->price);
@@ -606,6 +609,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         const ShopItem *it = &u->menu->item[c->first + focused(u)];
         if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
         else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
+        else if (it->locked) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_LOCKED, "LOCKED"));
         else snprintf(u->price, sizeof u->price, "$%d", it->price);
         snprintf(u->total_text, sizeof u->total_text, "%d", it->price);
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);

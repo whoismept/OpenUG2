@@ -153,6 +153,45 @@ int main(int argc, char **argv) {
         w = 2; memcpy(blk + 4, &w, 4); w = 9; memcpy(blk + 8, &w, 4);   /* a count past four: the block is refused */
         CHECK(shop_price_book(d, (long)sizeof d, &b) == 1 && !b.have_perf, "a malformed performance table is ignored");
     }
+    /* career progress and unlocks */
+    {
+        static unsigned char d[8 + 8 + 32 + 8 + 136 * 3 + 8 + 160];
+        uint32_t w; long o = 0;
+        w = 0x80034A10u; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4); o = 8;
+        w = 0x34A1Du; memcpy(d + o, &w, 4); w = 32; memcpy(d + o + 4, &w, 4);
+        memcpy(d + o + 8, "S2_SPON_1\0S2_URL_1\0S2_CIRC_1\0", 30); o += 8 + 32;
+        w = 0x34A11u; memcpy(d + o, &w, 4); w = 136 * 3; memcpy(d + o + 4, &w, 4);
+        static const int name_at[3] = { 0, 10, 19 }, track[3] = { 4001, 4002, 4003 };
+        for (int k = 0; k < 3; k++) {
+            unsigned char *r = d + o + 8 + 136 * k;
+            r[0] = (unsigned char)name_at[k]; w = 0x1000u + (uint32_t)k; memcpy(r + 8, &w, 4);
+            r[24] = (unsigned char)(track[k] & 0xFF); r[25] = (unsigned char)(track[k] >> 8); r[55] = 2;
+        }
+        o += 8 + 136 * 3;
+        w = 0x34A12u; memcpy(d + o, &w, 4); w = 160; memcpy(d + o + 4, &w, 4);
+        memcpy(d + o + 8, "UC_BODYSHOP", 12); d[o + 8 + 80] = 2; d[o + 8 + 157] = 2;
+        static ShopCareer c;
+        CHECK(shop_career_read(d, (long)sizeof d, &c) && c.nev == 3 && c.nshop == 1, "career events and shops read");
+        CHECK(c.ev[0].kind == SHOP_RACE_SPONSOR && c.ev[1].kind == SHOP_RACE_URL && c.ev[2].kind == SHOP_RACE_REGULAR &&
+              c.ev[2].stage == 2 && c.ev[2].track[0] == 4003 && c.shop[0].hash == shop_hash("UC_BODYSHOP") && c.shop[0].type == 2,
+              "kind from the name, stage, tracks, shop hash and type");
+        ShopProgress g; memset(&g, 0, sizeof g); for (int k = 0; k < 8; k++) g.found[k] = -1;
+        shop_progress(&c, NULL, NULL, &g);
+        CHECK(g.stage == 1, "nothing won: stage 1");
+        CHECK(shop_career_event_for(&c, 4003, 1, NULL, NULL) == -1 && shop_career_event_for(&c, 4003, 2, NULL, NULL) == 2,
+              "a win counts only for an event of the player's stage or earlier");
+        ShopUnlockLevel u = { 100, 300, 2, 2, (2u << 16) | 1u }; char why[48];
+        g.stage = 2;
+        CHECK(!shop_unlocked(&u, &c, &g, why, sizeof why) && strstr(why, "stage 2"), "one ordinary win in stage 2 needed");
+        g.wins[2][SHOP_RACE_REGULAR] = 1;
+        CHECK(shop_unlocked(&u, &c, &g, why, sizeof why), "and then unlocked");
+        ShopUnlockLevel f = { 100, 300, 1, 1, shop_hash("UC_BODYSHOP") };
+        CHECK(!shop_unlocked(&f, &c, &g, why, sizeof why), "a shop not yet found locks");
+        g.found[2] = 2;
+        CHECK(shop_unlocked(&f, &c, &g, why, sizeof why), "found at its stage unlocks");
+        ShopUnlockLevel z = { 100, 300, 6, 1, 0 };
+        CHECK(shop_unlocked(&z, &c, &g, why, sizeof why), "kind 6 is open from the start");
+    }
     /* garage: the specialties survive a save and load; a line without them still reads */
     {
         Garage g; garage_new(&g);

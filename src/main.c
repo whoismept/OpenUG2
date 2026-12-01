@@ -81,11 +81,14 @@ static ShopItem *shop_colour_item(ShopMenu *m, const char *label, const char *ke
 static unsigned char *load_global_car_data(const char *root, long *len);
 /* The career price tables and part catalogue of GLOBALB (PROVENANCE SHOP-02), read once. */
 static ShopPriceBook g_prices; static unsigned char *g_gdata; static long g_glen; static int g_prices_tried;
+static ShopCareer g_career_data; static int g_career_data_ok; static int g_unlock_all;
 static void shop_prices_load(const char *dataroot) {
     if (g_prices_tried) return;
     g_prices_tried = 1;
     g_gdata = load_global_car_data(dataroot, &g_glen);
     int n = g_gdata ? shop_price_book(g_gdata, g_glen, &g_prices) : 0;
+    g_career_data_ok = g_gdata && shop_career_read(g_gdata, g_glen, &g_career_data);
+    printf("shop: career data %s (%d events, %d shops)\n", g_career_data_ok ? "read" : "unavailable", g_career_data.nev, g_career_data.nshop);
     printf("shop: retail prices %s (performance %s, groups %s)\n", n ? "read" : "unavailable, using OpenUG2's",
            g_prices.have_perf ? "yes" : "no", g_prices.have_groups ? "yes" : "no");
 }
@@ -98,6 +101,31 @@ static int shop_car_cost(const char *car) {
     if (at < 0 || at + 0x880 > g_glen) return -1;
     int c; memcpy(&c, g_gdata + at + 0x87C, 4);
     return c > 0 && c < 10000000 ? c : -1;
+}
+/* Career progress (SHOP-03): won career events and found shops are kept as owned keys. */
+static int shop_event_won(uint32_t hash, void *ctx) {
+    char key[24]; snprintf(key, sizeof key, "CEV/%08x", hash);
+    return career_owns((const Career *)ctx, key);
+}
+static ShopProgress shop_progress_of(const Career *career) {
+    ShopProgress g; memset(&g, 0, sizeof g);
+    for (int t = 0; t < 8; t++) g.found[t] = -1;
+    for (int i = 0; career && i < career->nowned; i++) {
+        int type, stage;
+        if (sscanf(career->owned[i], "FOUND/%d/%d", &type, &stage) == 2 && type >= 0 && type < 8 && stage > g.found[type]) g.found[type] = stage;
+    }
+    shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
+    return g;
+}
+/* the retail shop type of each of our shop kinds */
+static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
+/* Lock an item whose retail group level the career has not opened. */
+static void shop_lock(ShopItem *it, int group, int level) {
+    if (!it || g_unlock_all || !g_shop_career || !g_career_data_ok || !it->key[0] || !it->price) return;
+    if (group < 0 || group >= SHOP_PRICE_GROUPS || level < 1 || level > 3 || !g_prices.have_group[group]) return;
+    if (career_owns(g_shop_career, it->key)) return;   /* bought before: stays yours */
+    ShopProgress g = shop_progress_of(g_shop_career);
+    if (!shop_unlocked(&g_prices.group[group][level - 1], &g_career_data, &g, it->why, sizeof it->why)) it->locked = 1;
 }
 static void shop_part_category(ShopMenu *m, int p, const char *car) {
     if (!g_dbg.mod_parts || g_dbg.mod_parts[p].count < 2) return;
@@ -114,8 +142,9 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
         int stock = !v || !strncasecmp(menu->options[i].label, "stock", 5);
         if (!stock) snprintf(key, sizeof key, "%s/PART/%d/%d", car, p, v);
         static const int group[N2_PART_COUNT] = { 18, 17, 16, 11, 15, 14, -1, 30, 12, 21, 20 };   /* retail price groups */
-        shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v,
+        ShopItem *it = shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v,
                        stock ? 0 : group[p] >= 0 ? shop_group_l1(group[p], shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
+        shop_lock(it, group[p], 1);
     }
 }
 static unsigned char *load_global_car_data(const char *root, long *len);
@@ -185,6 +214,7 @@ static void spec_category(ShopMenu *m, const char *title, const char *icon, int 
         int lv = level(i);   /* the retail level; 0 = comes with the car */
         int price = !i || !lv ? 0 : shop_retail(shop_group_price(&g_prices, spec_group[slot], lv), shop_price(SHOP_DO_SPECIAL, lv));
         ShopItem *it = shop_menu_item(m, name(i), i && lv ? key : "", SHOP_DO_SPECIAL, slot, i, price);
+        shop_lock(it, spec_group[slot], lv);
         if (it) shop_set_icon(it->icon, icon);
     }
 }
@@ -221,7 +251,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 snprintf(key, sizeof key, "%s/KIT/%d", car, id);
                 int kit = shop_group_price(&g_prices, 18, 1), rear = shop_group_price(&g_prices, 17, 1), skirt = shop_group_price(&g_prices, 16, 1);
                 int kitprice = kit >= 0 && rear >= 0 && skirt >= 0 ? kit + rear + skirt : shop_price(SHOP_DO_KIT, 0);   /* bumpers and skirts */
-                shop_menu_item(m, label, id ? key : "", SHOP_DO_KIT, id, 0, id ? kitprice : 0);
+                shop_lock(shop_menu_item(m, label, id ? key : "", SHOP_DO_KIT, id, 0, id ? kitprice : 0), 18, 1);
             }
         }
         for (int p = 0; p < N2_PART_COUNT; p++)
@@ -235,6 +265,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                     snprintf(label, sizeof label, "%s %d", g_dbg.wheel_brands[b], st);
                     snprintf(key, sizeof key, "RIM/%s/%d", brand, st);
                     ShopItem *it = shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, shop_group_l1(13, shop_price(SHOP_DO_RIM, 0)));
+                    shop_lock(it, 13, 1);
                     char up[24]; size_t k = 0;
                     for (; brand[k] && k < 5; k++) up[k] = (char)toupper((unsigned char)brand[k]);
                     up[k] = 0;
@@ -253,6 +284,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             int lv = shop_catalog_level(g_gdata, g_glen, 54, neon[i].n);   /* NEON: BLUE GREEN RED level 1, the rest 2 */
             ShopItem *it = shop_colour_item(m, neon[i].n, "NEON/%s", SHOP_DO_NEON, i + 1, neon[i].c[0], neon[i].c[1], neon[i].c[2],
                                             shop_retail(shop_group_price(&g_prices, 25, lv >= 1 && lv <= 3 ? lv : 2), shop_price(SHOP_DO_NEON, 0)));
+            shop_lock(it, 25, lv >= 1 && lv <= 3 ? lv : 2);
             if (it) snprintf(it->icon, sizeof it->icon, "NEON_COLOR%d", i + 1);
         }
         spec_category(m, "Headlights", "VISUAL_PART_HEAD_LIGHT_", SPEC_HEADLIGHT, 9, spec_headlight_name, spec_level_one);
@@ -270,8 +302,8 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             {"White",{.85f,.86f,.88f}}, {"Yellow",{.85f,.65f,.05f}}, {"Orange",{.85f,.30f,.03f}}, {"Green",{.05f,.40f,.12f}},
             {"Purple",{.30f,.06f,.45f}}, {"Gunmetal",{.18f,.19f,.22f}} };
         for (int i = 0; i < (int)(sizeof paint / sizeof *paint); i++)
-            shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2],
-                             shop_group_l1(37, shop_price(SHOP_DO_PAINT, 0)));   /* gloss */
+            shop_lock(shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2],
+                             shop_group_l1(37, shop_price(SHOP_DO_PAINT, 0))), 37, 1);   /* gloss */
         shop_menu_category(m, "Paint Rims");
         shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_RIMS");
         shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
@@ -279,15 +311,15 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             {"Chrome",{.85f,.88f,.92f}}, {"Gunmetal",{.30f,.32f,.36f}}, {"Black",{.05f,.05f,.06f}},
             {"White",{.92f,.92f,.94f}}, {"Gold",{.80f,.62f,.20f}}, {"Red",{.70f,.06f,.06f}} };
         for (int i = 0; i < (int)(sizeof rim / sizeof *rim); i++)
-            shop_colour_item(m, rim[i].n, "RIMPAINT/%s", SHOP_DO_RIMPAINT, i + 1, rim[i].c[0], rim[i].c[1], rim[i].c[2],
-                             shop_group_l1(77, shop_price(SHOP_DO_RIMPAINT, 0)));
+            shop_lock(shop_colour_item(m, rim[i].n, "RIMPAINT/%s", SHOP_DO_RIMPAINT, i + 1, rim[i].c[0], rim[i].c[1], rim[i].c[2],
+                             shop_group_l1(77, shop_price(SHOP_DO_RIMPAINT, 0))), 77, 1);
         shop_menu_category(m, "Vinyls");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
         if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
             shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
             for (int i = 0; i < g_dbg.vinyl_count; i++) {
                 snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
-                shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_group_l1(41, shop_price(SHOP_DO_VINYL, 0)));
+                shop_lock(shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_group_l1(41, shop_price(SHOP_DO_VINYL, 0))), 41, 1);
             }
         } else shop_menu_item(m, "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
     } else if (kind == SHOP_PERFORMANCE) {
@@ -299,7 +331,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 snprintf(key, sizeof key, "%s/ENGINE/%d", car, l);
                 ShopItem *it = shop_menu_item(m, level[l], l ? key : "", SHOP_DO_ENGINE, l, 0,
                                               l ? shop_retail(shop_perf_price(&g_prices, SHOP_PERF_ENGINE, l), shop_price(SHOP_DO_ENGINE, l)) : 0);
-                shop_perf_contents(it, SHOP_PERF_ENGINE, l);
+                shop_perf_contents(it, SHOP_PERF_ENGINE, l); shop_lock(it, 1, l);
             }
             shop_menu_category(m, "Transmission");
             shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_ICON_PACKAG");
@@ -307,7 +339,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 snprintf(key, sizeof key, "%s/GEARBOX/%d", car, l);
                 ShopItem *it = shop_menu_item(m, level[l], l ? key : "", SHOP_DO_GEARBOX, l, 0,
                                               l ? shop_retail(shop_perf_price(&g_prices, SHOP_PERF_TRANSMISSION, l), shop_price(SHOP_DO_GEARBOX, l)) : 0);
-                shop_perf_contents(it, SHOP_PERF_TRANSMISSION, l);
+                shop_perf_contents(it, SHOP_PERF_TRANSMISSION, l); shop_lock(it, 5, l);
             }
         }
     } else if (kind == SHOP_CARLOT || kind == SHOP_GARAGE) {
@@ -592,6 +624,7 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
         snprintf(m->message, sizeof m->message, "%s", it->action == SHOP_DO_CAR ? "This is your current car" : "Already installed");
         return;
     }
+    if (it->locked) { snprintf(m->message, sizeof m->message, "%s", it->why[0] ? it->why : "Locked"); return; }
     int result = CAREER_BUY_OWNED;
     int needs_buy = career_on && it->key[0] && it->price > 0 && !career_owns(career, it->key);
     if (it->action == SHOP_DO_KIT || it->action == SHOP_DO_PART) {
@@ -2940,6 +2973,7 @@ int main(int argc, char **argv) {
                           (-1 shows the category list); --shop-pick M then buys
                           or fits item M of that category; --shop-click X,Y[:X,Y]
                           then clicks at those 640x480 points (the button bar)
+         --unlock-all     every shop item for sale regardless of career progress
          --hud-mph        enable the player HUD with imperial speed units
          --hud-fitted L   which parts the HUD treats as fitted: nos,turbo | none
          --hud-fit P      widescreen HUD fitment, a project policy (not original
@@ -3323,6 +3357,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shop-pick") && i+1 < argc) shop_pick_opt = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--unlock-all")) g_unlock_all = 1;
         else if (!strcmp(argv[i], "--shop-click") && i+1 < argc) sscanf(argv[++i], "%f,%f:%f,%f", &shop_click_opt[0], &shop_click_opt[1], &shop_click_opt[2], &shop_click_opt[3]);
         else if (!strcmp(argv[i], "--drivetrain-trace")) {
             if(i+1>=argc || !argv[i+1][0] || argv[i+1][0]=='-') {
@@ -7386,6 +7421,12 @@ int main(int argc, char **argv) {
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
+                g_shop_career = career_on ? &career : NULL;
+                if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    ShopProgress g = shop_progress_of(&career); char fk[24];
+                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
+                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
@@ -8662,6 +8703,12 @@ int main(int argc, char **argv) {
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near >= 0 && !shop_ui_is_open(shop_ui) && g_dbg.wheel_brands) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
+                g_shop_career = career_on ? &career : NULL;
+                if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    ShopProgress g = shop_progress_of(&career); char fk[24];
+                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
+                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
@@ -9869,6 +9916,18 @@ int main(int argc, char **argv) {
             if (career_on && world.city.race.active) {
                 int pay = career_race_result(&career, world.city.ev[world.city.race.ev].id,
                     world.city.race.kind, finish_place, world.city.race.failed);
+                if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
+                    shop_prices_load(dataroot);
+                    ShopProgress g = shop_progress_of(&career);
+                    int ev = shop_career_event_for(&g_career_data, world.city.ev[world.city.race.ev].id, g.stage, shop_event_won, &career);
+                    if (ev >= 0) {
+                        char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
+                        career_grant(&career, key);
+                        ShopProgress after = shop_progress_of(&career);
+                        printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
+                        if (pay < 0) pay = 0;
+                    }
+                }
                 if (pay > 0) career_pay = pay;
                 if (pay >= 0 && career_writable) cam_mkdir_parents(career_file);
                 if (pay >= 0 && career_writable && !career_save(&career, career_file))
