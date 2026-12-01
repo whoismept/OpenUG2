@@ -467,7 +467,13 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
  * The first 0x80034A10 container (the main career; the second is shorter and has no shops):
  * 0x34A11 events, 136 bytes: u16 name offset into the 0x34A1D pool at +0, u32 name hash at +8,
  *         up to four u16 track ids (the Paths<id> numbers) at +24/+28/+32/+36, u8 stage at +55;
- *         the kind is in the name (_URL_, _SPON_; the rest are ordinary races).
+ *         the kind is in the name (_URL_, _SPON_; the rest are ordinary races); its opening condition
+ *         kind at +12 and parameter bytes at +16..+19: 0 a named earlier event won (u32 hash, 0 none),
+ *         1 its stage reached, 2 a sponsor choice (not decoded: taken as 1), 3 a number of ordinary
+ *         wins (+16 stage, +18 u16 count), 4 ordinary + sponsor + URL wins (+16 stage, +17/+18/+19).
+ * 0x34A18 stages, 80 bytes: u8 stage at +0, the hash of its last event at +40 (0 none).
+ * 0x34A17 messages, 20 bytes: name offset at +0, condition kind at +2 (12 ordinary wins, 10 URL wins),
+ *         u16 count at +8, u16 stage at +10; SMS_LOC_TEXT_* open the city's regions.
  * 0x34A12 shops, 160 bytes: name at +0 (its hash is what unlocks name), u8 type at +80
  *         (0 safe house, 1 graphics, 2 body, 3 performance, 4 car lot, 5 specialties, 6 uniques),
  *         u8 stage at +157.
@@ -477,12 +483,14 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
-typedef struct { uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; } ShopCareerEvent;
+typedef struct { uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4]; } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
     int nev, nshop;
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
+    uint32_t last[8];                 /* each stage's last event (0 none) */
+    int region_kind[8], region_count[8];   /* a stage with no last event ends on its region message: wins of a kind */
 } ShopCareer;
 /* What the player has done: per stage and race kind the events won, the stage reached, and for
    each shop type the highest stage at which one was entered (-1 never). */
@@ -495,13 +503,15 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
         if (tag == 0x80034A10u) {
-            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL; long npool = 0, nev = 0, nsh = 0;
+            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL, *st = NULL, *sms = NULL; long npool = 0, nev = 0, nsh = 0, nst = 0, nsms = 0;
             for (long q = s; q + 8 <= e;) {
                 uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
                 if (q + 8 + (long)z2 > e) break;
                 if (t2 == 0x34A1Du) { pool = d + q + 8; npool = z2; }
                 if (t2 == 0x34A11u) { ev = d + q + 8; nev = z2; }
                 if (t2 == 0x34A12u) { sh = d + q + 8; nsh = z2; }
+                if (t2 == 0x34A18u) { st = d + q + 8; nst = z2; }
+                if (t2 == 0x34A17u) { sms = d + q + 8; nsms = z2; }
                 q += 8 + (long)z2;
             }
             if (!pool || !ev || !sh || nev % 136 || nsh % 160) { p = e; continue; }   /* not the main career */
@@ -511,7 +521,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
-                x->hash = shop_rd_u32(b + 8); x->stage = b[55];
+                x->hash = shop_rd_u32(b + 8); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
                 for (int t = 0; t < 4; t++) { int id = b[24 + 4*t] | b[25 + 4*t] << 8; if (id) x->track[x->ntrack++] = id; }
                 if (x->stage <= 7 && x->ntrack) c->nev++;
@@ -521,6 +531,13 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 if (!memchr(b, 0, 80)) continue;
                 c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157] };
             }
+            for (long r = 0; st && r + 80 <= nst; r += 80) if (st[r] < 8) c->last[st[r]] = shop_rd_u32(st + r + 40);
+            for (long r = 0; sms && r + 20 <= nsms; r += 20) {
+                const unsigned char *b = sms + r; long o = b[0] | b[1] << 8;
+                if (o + 13 > npool || memcmp(pool + o, "SMS_LOC_TEXT_", 13) || (b[2] != 12 && b[2] != 10)) continue;
+                int stage = b[10] | b[11] << 8;
+                if (stage >= 0 && stage < 8) { c->region_kind[stage] = b[2] == 10 ? SHOP_RACE_URL : SHOP_RACE_REGULAR; c->region_count[stage] = b[8] | b[9] << 8; }
+            }
             return c->nev > 0;
         }
         p = e;
@@ -528,34 +545,53 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
     return 0;
 }
 
-/* The career event a won race on `track` counts for: one of the player's stage, else the highest
-   earlier one; `won(hash)` says whether an event is already won. -1 when none fits. */
-static int shop_career_event_for(const ShopCareer *c, int track, int stage, int (*won)(uint32_t, void *), void *ctx) {
+/* Has an event opened? Stage 0 (the opening GPS errands, not in OpenUG2) counts as done. */
+static int shop_event_open(const ShopCareer *c, const ShopCareerEvent *x, const ShopProgress *g, int (*won)(uint32_t, void *), void *ctx) {
+    if (x->stage > g->stage) return 0;
+    const unsigned char *p = x->param;
+    switch (x->cond) {
+    case 0: {
+        uint32_t prev = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+        if (!prev) return 1;
+        for (int i = 0; i < c->nev; i++) if (c->ev[i].hash == prev && c->ev[i].stage == 0) return 1;
+        return won && won(prev, ctx);
+    }
+    case 3: return p[0] < 8 && g->wins[p[0]][SHOP_RACE_REGULAR] >= (p[2] | p[3] << 8);
+    case 4: return p[0] < 8 && g->wins[p[0]][SHOP_RACE_REGULAR] >= p[1] && g->wins[p[0]][SHOP_RACE_SPONSOR] >= p[2] &&
+                   g->wins[p[0]][SHOP_RACE_URL] >= p[3];
+    default: return 1;   /* 1 the stage reached (checked above), 2 a sponsor choice not decoded */
+    }
+}
+
+/* The career event a won race on `track` counts for: an open, not yet won one of the player's stage,
+   else the highest earlier one. -1 when none fits. */
+static int shop_career_event_for(const ShopCareer *c, const ShopProgress *g, int track, int (*won)(uint32_t, void *), void *ctx) {
     int best = -1;
-    for (int i = 0; c && i < c->nev; i++) {
+    for (int i = 0; c && g && i < c->nev; i++) {
         const ShopCareerEvent *x = &c->ev[i];
-        if (x->stage > stage || (won && won(x->hash, ctx))) continue;
+        if (!x->stage || (won && won(x->hash, ctx)) || !shop_event_open(c, x, g, won, ctx)) continue;
         int uses = 0; for (int t = 0; t < x->ntrack; t++) uses |= x->track[t] == track;
         if (uses && (best < 0 || x->stage > c->ev[best].stage)) best = i;
     }
     return best;
 }
 
-/* Progress from the won events. A stage is passed once all its sponsor races are won (all its races
-   where it has no sponsor races); the player stands in the first stage not passed, from 1. */
+/* Progress from the won events. The player starts in stage 1 and passes a stage by winning its last
+   event, or, for a stage without one, by its region message's count of wins (stage 1: five ordinary
+   wins). */
 static void shop_progress(const ShopCareer *c, int (*won)(uint32_t, void *), void *ctx, ShopProgress *g) {
     int found[8]; memcpy(found, g->found, sizeof found);
     memset(g, 0, sizeof *g); memcpy(g->found, found, sizeof found);
-    int total[8] = {0}, done[8] = {0}, spon[8] = {0}, spon_done[8] = {0};
-    for (int i = 0; c && i < c->nev; i++) {
-        const ShopCareerEvent *x = &c->ev[i];
-        int w = won && won(x->hash, ctx), s = x->stage & 7;
-        total[s]++; done[s] += w;
-        if (x->kind == SHOP_RACE_SPONSOR) { spon[s]++; spon_done[s] += w; }
-        if (w) g->wins[s][x->kind]++;
-    }
+    for (int i = 0; c && i < c->nev; i++)
+        if (won && won(c->ev[i].hash, ctx)) g->wins[c->ev[i].stage & 7][c->ev[i].kind]++;
     g->stage = 1;
-    while (g->stage < 7 && (spon[g->stage] ? spon_done[g->stage] == spon[g->stage] : total[g->stage] && done[g->stage] == total[g->stage])) g->stage++;
+    while (c && g->stage < 5) {
+        int s = g->stage, pass;
+        if (c->last[s]) pass = won && won(c->last[s], ctx);
+        else pass = c->region_count[s] > 0 && g->wins[s][c->region_kind[s]] >= c->region_count[s];
+        if (!pass) break;
+        g->stage++;
+    }
 }
 
 /* Is a level unlocked? 1 yes, 0 no (and `why` says what is missing). */

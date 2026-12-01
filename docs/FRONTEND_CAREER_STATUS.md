@@ -140,9 +140,9 @@ the chosen slot (its Show / Hide scripts), show LOCKED in their price, and
 cannot be bought; a category none of whose items for sale is open carries the
 same lock where its package has one (the Graphics and Performance category
 screens; `UI_ChooseCustomizeCategory`, used by the Body Shop and Car
-Specialties, has no lock object in the PC data): wins count per stage and
-race kind, a stage is passed with its sponsor races, and entering a shop finds
-it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). `make shop-test` needs
+Specialties, has no lock object in the PC data): a win counts for the open career
+event of its track, a stage is passed with its last event (stage 1 with five
+ordinary wins), and entering a shop finds it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
 The PC language files have a 16-byte string-table header; the reader accepted only

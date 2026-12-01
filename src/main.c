@@ -89,6 +89,12 @@ static void shop_prices_load(const char *dataroot) {
     int n = g_gdata ? shop_price_book(g_gdata, g_glen, &g_prices) : 0;
     g_career_data_ok = g_gdata && shop_career_read(g_gdata, g_glen, &g_career_data);
     printf("shop: career data %s (%d events, %d shops)\n", g_career_data_ok ? "read" : "unavailable", g_career_data.nev, g_career_data.nshop);
+    for (int s = 1; g_career_data_ok && s <= 5; s++) {
+        const char *last = NULL;
+        for (int i = 0; i < g_career_data.nev; i++) if (g_career_data.ev[i].hash == g_career_data.last[s]) last = g_career_data.ev[i].name;
+        if (last) printf("  stage %d ends with %s\n", s, last);
+        else printf("  stage %d ends with %d %s wins\n", s, g_career_data.region_count[s], g_career_data.region_kind[s] == SHOP_RACE_URL ? "URL" : "ordinary");
+    }
     printf("shop: retail prices %s (performance %s, groups %s)\n", n ? "read" : "unavailable, using OpenUG2's",
            g_prices.have_perf ? "yes" : "no", g_prices.have_groups ? "yes" : "no");
 }
@@ -9921,7 +9927,7 @@ int main(int argc, char **argv) {
                 if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
                     shop_prices_load(dataroot);
                     ShopProgress g = shop_progress_of(&career);
-                    int ev = shop_career_event_for(&g_career_data, world.city.ev[world.city.race.ev].id, g.stage, shop_event_won, &career);
+                    int ev = shop_career_event_for(&g_career_data, &g, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
                     if (ev >= 0) {
                         char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
                         career_grant(&career, key);

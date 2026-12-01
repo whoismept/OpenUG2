@@ -7,6 +7,9 @@
 static int checks, failed;
 #define CHECK(cond, what) do { checks++; if (!(cond)) { failed++; printf("FAIL: %s\n", what); } } while (0)
 
+static uint32_t won_set[8]; static int nwon;
+static int test_won(uint32_t h, void *x) { (void)x; for (int i = 0; i < nwon; i++) if (won_set[i] == h) return 1; return 0; }
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "build";
     CHECK(shop_kind_of("XO_SHOPBEAM_BODY_1A_RR_00") == SHOP_BODY, "body beam");
@@ -178,8 +181,32 @@ int main(int argc, char **argv) {
         ShopProgress g; memset(&g, 0, sizeof g); for (int k = 0; k < 8; k++) g.found[k] = -1;
         shop_progress(&c, NULL, NULL, &g);
         CHECK(g.stage == 1, "nothing won: stage 1");
-        CHECK(shop_career_event_for(&c, 4003, 1, NULL, NULL) == -1 && shop_career_event_for(&c, 4003, 2, NULL, NULL) == 2,
-              "a win counts only for an event of the player's stage or earlier");
+        g.stage = 1; int ev1 = shop_career_event_for(&c, &g, 4003, NULL, NULL);
+        g.stage = 2; int ev2 = shop_career_event_for(&c, &g, 4003, NULL, NULL);
+        CHECK(ev1 == -1 && ev2 == 2, "a win counts only for an event of the player's stage or earlier");
+        c.ev[2].cond = 3; c.ev[2].param[0] = 2; c.ev[2].param[2] = 2;   /* two ordinary wins in stage 2 first */
+        CHECK(shop_career_event_for(&c, &g, 4003, NULL, NULL) == -1, "an event not yet opened takes no win");
+        g.wins[2][SHOP_RACE_REGULAR] = 2;
+        CHECK(shop_career_event_for(&c, &g, 4003, NULL, NULL) == 2, "and takes it once opened");
+        c.ev[2].cond = 0; memset(c.ev[2].param, 0, 4); g.wins[2][SHOP_RACE_REGULAR] = 0;
+        /* stages: 1 ends on its region message (two ordinary wins here), 2 on its last event */
+        c.region_kind[1] = SHOP_RACE_REGULAR; c.region_count[1] = 2; c.last[2] = 0x1001u;
+        c.ev[2].stage = 1;
+        shop_progress(&c, test_won, NULL, &g);
+        CHECK(g.stage == 1, "no wins: stage 1");
+        won_set[nwon++] = 0x1002u;   /* the stage-1 ordinary race */
+        shop_progress(&c, test_won, NULL, &g);
+        CHECK(g.stage == 1 && g.wins[1][SHOP_RACE_REGULAR] == 1, "one of two region wins: still stage 1");
+        c.region_count[1] = 1;
+        shop_progress(&c, test_won, NULL, &g);
+        CHECK(g.stage == 2, "the region message's count passes stage 1");
+        won_set[nwon++] = 0x1000u;   /* a stage-2 race that is not the last */
+        shop_progress(&c, test_won, NULL, &g);
+        CHECK(g.stage == 2, "stage 2 waits for its last event");
+        won_set[nwon++] = 0x1001u;
+        shop_progress(&c, test_won, NULL, &g);
+        CHECK(g.stage == 3, "its last event passes stage 2");
+        g.stage = 2;
         ShopUnlockLevel u = { 100, 300, 2, 2, (2u << 16) | 1u }; char why[48];
         g.stage = 2;
         CHECK(!shop_unlocked(&u, &c, &g, why, sizeof why) && strstr(why, "stage 2"), "one ordinary win in stage 2 needed");
