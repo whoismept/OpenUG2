@@ -128,6 +128,31 @@ int main(int argc, char **argv) {
         CHECK(shop_fx_defs_from_bundle(d, (long)sizeof d, def) == 0, "a record count past the chunk is refused");
     }
 
+    /* career price tables: one performance block and one unlock group, inside a container */
+    {
+        static unsigned char d[8 + 8 + 380 + 8 + 40];
+        uint32_t w; int32_t s; int16_t h;
+        w = 0x80034A10u; memcpy(d, &w, 4); w = 8 + 380 + 8 + 40; memcpy(d + 4, &w, 4);
+        w = 0x34A15u; memcpy(d + 8, &w, 4); w = 380; memcpy(d + 12, &w, 4);
+        unsigned char *blk = d + 16;
+        w = SHOP_PERF_ENGINE; memcpy(blk, &w, 4); w = 2; memcpy(blk + 4, &w, 4); w = 3; memcpy(blk + 8, &w, 4);
+        for (int k = 0; k < 3; k++) { w = 19 + k; memcpy(blk + 12 + 92 * k, &w, 4); w = 0xABC0 + k; memcpy(blk + 16 + 92 * k, &w, 4);
+                                      s = k ? 500 : 1000; memcpy(blk + 20 + 92 * k, &s, 4); }
+        unsigned char *g = d + 16 + 380;
+        w = 0x34A1Cu; memcpy(g, &w, 4); w = 40; memcpy(g + 4, &w, 4);
+        w = 36; memcpy(g + 8, &w, 4);
+        for (int k = 0; k < 3; k++) { h = (int16_t)(100 * (k + 1)); memcpy(g + 12 + 12 * k, &h, 2);
+                                      h = (int16_t)(k == 0 ? 750 : k == 1 ? 1100 : -1); memcpy(g + 14 + 12 * k, &h, 2); g[16 + 12 * k] = 1; g[17 + 12 * k] = (unsigned char)(k + 1); }
+        static ShopPriceBook b;
+        CHECK(shop_price_book(d, (long)sizeof d, &b) == 2, "both price tables found inside the container");
+        CHECK(shop_perf_price(&b, SHOP_PERF_ENGINE, 2) == 2000 && b.nperf[SHOP_PERF_ENGINE][2] == 3 && b.perf[SHOP_PERF_ENGINE][2][0].name == 0xABC0,
+              "a performance level costs the sum of its parts");
+        CHECK(shop_perf_price(&b, SHOP_PERF_ENGINE, 1) == -1 && shop_perf_price(&b, SHOP_PERF_TURBO, 2) == -1, "absent levels have no price");
+        CHECK(shop_group_price(&b, 36, 1) == 750 && shop_group_price(&b, 36, 2) == 1100 && shop_group_price(&b, 36, 3) == -1 &&
+              shop_group_price(&b, 35, 1) == -1, "group prices by level; -1 where none is set");
+        w = 2; memcpy(blk + 4, &w, 4); w = 9; memcpy(blk + 8, &w, 4);   /* a count past four: the block is refused */
+        CHECK(shop_price_book(d, (long)sizeof d, &b) == 1 && !b.have_perf, "a malformed performance table is ignored");
+    }
     /* garage: the specialties survive a save and load; a line without them still reads */
     {
         Garage g; garage_new(&g);

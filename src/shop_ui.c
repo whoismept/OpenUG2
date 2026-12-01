@@ -86,6 +86,7 @@ struct ShopUi {
     int pick;                     /* chosen item, delivered by update */
     char cash[32], price[48], total_text[32], notice[64], header[48];
     char caption[GC_MAX][72];     /* screens without a price field: label and price in the caption */
+    char pc_name[4][64], pc_price[4][16];   /* a performance package's contents */
     char status[256];
 };
 
@@ -614,6 +615,23 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         const ShopCategory *c = &u->menu->cat[u->cat];
         const ShopItem *it = &u->menu->item[c->first + focused(u)];
         snprintf(u->swatch_name_text, sizeof u->swatch_name_text, "%s %s", c->title, it->label);
+        /* Package Contents: the retail parts of this level, each with its price, and the total */
+        static const uint32_t line[4] = { 0xFB717AA7u, 0xFB717AA8u, 0xFB717AA9u, 0xFB717AAAu };
+        static const uint32_t cost[4] = { 0x2AF31879u, 0x2AF3187Au, 0x2AF3187Bu, 0x2AF3187Cu };
+        if (it->nparts > 0) {
+            for (int k = 0; k < 4; k++) {
+                int on = k < it->nparts;
+                gv_set_hidden(&u->scr, line[k], !on); gv_set_hidden(&u->scr, cost[k], !on);
+                if (!on) continue;
+                snprintf(u->pc_name[k], sizeof u->pc_name[k], "%s", gv_text(&u->assets, it->part_name[k], "Performance Part"));
+                snprintf(u->pc_price[k], sizeof u->pc_price[k], "$%d", it->part_price[k]);
+                gv_set_text(&u->scr, line[k], u->pc_name[k]); gv_set_text(&u->scr, cost[k], u->pc_price[k]);
+            }
+        } else {   /* stock: no parts */
+            for (int k = 1; k < 4; k++) { gv_set_hidden(&u->scr, line[k], 1); gv_set_hidden(&u->scr, cost[k], 1); }
+            gv_set_hidden(&u->scr, line[0], 0); gv_set_hidden(&u->scr, cost[0], 0);
+            gv_set_text(&u->scr, line[0], u->swatch_name_text); gv_set_text(&u->scr, cost[0], u->price);
+        }   /* the discount line (0x06E0C9A8, 0xBE8693E1) stays hidden: no package discount is applied */
         static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tabs[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };
         for (int k = 0; it->has_stat && k < 3; k++) {
             int f = ug_scene_find_name(&u->scr.scene, fill[k]), tb = ug_scene_find_name(&u->scr.scene, tabs[k]);

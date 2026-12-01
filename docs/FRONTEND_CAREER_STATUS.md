@@ -130,8 +130,12 @@ carousel, one Package Contents line naming the package (the retail contents are
 not decoded, so the other lines stay hidden), its price, and the car's own stat
 bars; the upgrade-gain bars stay hidden because the gains are not known. The
 browsers' vertical column lists the items as its pool of dots around the chosen
-one in the U2_mini_icon_backing, with the arrows hidden at either end. In Car Specialties the neon colours open in `UI_CustomNeonMain` and trunk audio in `UI_ICEMAIN`; neither package has a price field, so the caption carries the name with its price or state. Prices are
-guesses (`PROVENANCE.md` SHOP-01..06). `make shop-test` needs
+one in the U2_mini_icon_backing, with the arrows hidden at either end. In Car Specialties the neon colours open in `UI_CustomNeonMain` and trunk audio in `UI_ICEMAIN`; neither package has a price field, so the caption carries the name with its price or state. Prices come
+from GLOBALB's career tables: performance packages list their retail parts and
+cost their sum, Car Specialties options cost their catalogue level's price,
+cars their stored Cost, and body pieces, rims, paint and vinyls their group's
+level-1 price until our styles are tied to retail levels; unlock conditions
+are read but not enforced (`PROVENANCE.md` SHOP-02, SHOP-03). `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
 The PC language files have a 16-byte string-table header; the reader accepted only

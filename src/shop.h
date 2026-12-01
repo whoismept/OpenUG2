@@ -11,6 +11,7 @@
 #ifndef OPENUG2_SHOP_H
 #define OPENUG2_SHOP_H
 
+#include <ctype.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -285,6 +286,9 @@ typedef struct {
     char icon[24];    /* stored texture name of its carousel icon; empty = the category's */
     float stat[3];    /* cars: acceleration, top speed, handling, 0..1 across the lot */
     int has_stat;
+    int nparts;                        /* performance packages: the retail parts it installs */
+    uint32_t part_name[4];             /* their language keys */
+    int part_price[4];
 } ShopItem;
 typedef struct { char title[40]; int first, count; char icon[24]; } ShopCategory;
 
@@ -344,6 +348,115 @@ static int shop_menu_input(ShopMenu *m, int in) {
             if (m->ncat && m->cat[m->cat_sel].count) { m->depth = 1; m->item_sel = 0; m->message[0] = 0; }
         } else if (count) return m->cat[m->cat_sel].first + m->item_sel;
         break;
+    }
+    return -1;
+}
+
+/* ---- the career price tables (PROVENANCE SHOP-02) ------------------------------------------- *
+ * GLOBALB holds them twice (two career containers, identical); the first of each is read.
+ * 0x34A15: 380-byte blocks, one per performance category and level: u32 category, u32 level (1..3),
+ *          u32 part count (0..4), then four 92-byte part slots: u32 id, u32 language key, i32 price.
+ * 0x34A1C: 40-byte groups: u32 group id, then three 12-byte levels: i16 rating, i16 price,
+ *          u8 unlock kind, u8 level, 2 pad, u32 unlock parameter. A price of -1 means none is set.
+ * The part catalogue (0x80034602): 14-byte records in 0x34604 (u8 part type at +4, level in the top
+ *          three bits of +5, car at +7, u16 name index at +8) naming entries of the 0x34606 pool
+ *          (index x 4). */
+enum { SHOP_PERF_WEIGHT, SHOP_PERF_TRANSMISSION, SHOP_PERF_NITROUS, SHOP_PERF_ENGINE, SHOP_PERF_TURBO,
+       SHOP_PERF_SUSPENSION, SHOP_PERF_BRAKES, SHOP_PERF_ECU, SHOP_PERF_TIRES, SHOP_PERF_AERO, SHOP_PERF_CATS };
+#define SHOP_PRICE_GROUPS 128
+typedef struct { int id; uint32_t name; int price; } ShopPerfPart;
+typedef struct { int rating, price, kind, level; uint32_t param; } ShopUnlockLevel;
+typedef struct {
+    int have_perf, have_groups;
+    int nperf[SHOP_PERF_CATS][4];                 /* [category][level 1..3] */
+    ShopPerfPart perf[SHOP_PERF_CATS][4][4];
+    int have_group[SHOP_PRICE_GROUPS];
+    ShopUnlockLevel group[SHOP_PRICE_GROUPS][3];  /* [group id][level 1..3 - 1] */
+} ShopPriceBook;
+
+static int shop_rd_i32(const unsigned char *p) { return (int)shop_rd_u32(p); }
+static int shop_rd_i16(const unsigned char *p) { return (int16_t)(uint16_t)(p[0] | p[1] << 8); }
+
+static void shop_price_book_walk(const unsigned char *d, long len, ShopPriceBook *b) {
+    long p = 0;
+    while (d && p + 8 <= len) {
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long s = p + 8, e = s + (long)size;
+        if (e > len || e < s) break;
+        if (tag & 0x80000000u) shop_price_book_walk(d + s, (long)size, b);
+        else if (tag == 0x34A15u && !b->have_perf && size && size % 380 == 0) {
+            int ok = 1; ShopPriceBook t; memset(&t, 0, sizeof t);
+            for (long o = s; o < e && ok; o += 380) {
+                uint32_t cat = shop_rd_u32(d + o), lv = shop_rd_u32(d + o + 4), n = shop_rd_u32(d + o + 8);
+                if (cat >= SHOP_PERF_CATS || lv < 1 || lv > 3 || n > 4) { ok = 0; break; }
+                t.nperf[cat][lv] = (int)n;
+                for (uint32_t k = 0; k < n; k++) {
+                    const unsigned char *r = d + o + 12 + 92 * k;
+                    t.perf[cat][lv][k] = (ShopPerfPart){ (int)shop_rd_u32(r), shop_rd_u32(r + 4), shop_rd_i32(r + 8) };
+                    if (t.perf[cat][lv][k].price < -1 || t.perf[cat][lv][k].price > 1000000) ok = 0;
+                }
+            }
+            if (ok) { memcpy(b->nperf, t.nperf, sizeof t.nperf); memcpy(b->perf, t.perf, sizeof t.perf); b->have_perf = 1; }
+        } else if (tag == 0x34A1Cu && !b->have_groups && size && size % 40 == 0) {
+            for (long o = s; o < e; o += 40) {
+                uint32_t id = shop_rd_u32(d + o);
+                if (id >= SHOP_PRICE_GROUPS) continue;
+                for (int k = 0; k < 3; k++) {
+                    const unsigned char *r = d + o + 4 + 12 * k;
+                    b->group[id][k] = (ShopUnlockLevel){ shop_rd_i16(r), shop_rd_i16(r + 2), r[4], r[5], shop_rd_u32(r + 8) };
+                }
+                b->have_group[id] = 1;
+            }
+            b->have_groups = 1;
+        }
+        p = e;
+    }
+}
+static int shop_price_book(const unsigned char *d, long len, ShopPriceBook *b) {
+    memset(b, 0, sizeof *b);
+    shop_price_book_walk(d, len, b);
+    return b->have_perf + b->have_groups;
+}
+/* A group's price at level 1..3, or -1 when the table has none. */
+static int shop_group_price(const ShopPriceBook *b, int group, int level) {
+    if (!b || group < 0 || group >= SHOP_PRICE_GROUPS || !b->have_group[group] || level < 1 || level > 3) return -1;
+    return b->group[group][level - 1].price;
+}
+/* Sum of a performance category's parts at one level, or -1. */
+static int shop_perf_price(const ShopPriceBook *b, int cat, int level) {
+    if (!b || !b->have_perf || cat < 0 || cat >= SHOP_PERF_CATS || level < 1 || level > 3 || !b->nperf[cat][level]) return -1;
+    int sum = 0;
+    for (int k = 0; k < b->nperf[cat][level]; k++) sum += b->perf[cat][level][k].price > 0 ? b->perf[cat][level][k].price : 0;
+    return sum;
+}
+
+/* Level (0..7) of the first catalogue part of `type` named `name` (case-insensitive), or -1. */
+static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
+    const unsigned char *pool = NULL, *rec = NULL; long npool = 0, nrec = 0;
+    for (long p = 0; d && p + 8 <= len;) {   /* the catalogue container's two leaves */
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long s = p + 8, e = s + (long)size;
+        if (e > len || e < s) break;
+        if (tag == 0x80034602u) {
+            for (long q = s; q + 8 <= e;) {
+                uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
+                if (q + 8 + (long)z2 > e) break;
+                if (t2 == 0x34606u) { pool = d + q + 8; npool = z2; }
+                if (t2 == 0x34604u) { rec = d + q + 8; nrec = z2; }
+                q += 8 + (long)z2;
+            }
+            break;
+        }
+        p = e;
+    }
+    if (!pool || !rec || !name) return -1;
+    for (long r = 0; r + 14 <= nrec; r += 14) {
+        if (rec[r + 4] != type) continue;
+        long o = (long)(rec[r + 8] | rec[r + 9] << 8) * 4;
+        if (o >= npool) continue;
+        const char *s = (const char *)pool + o; size_t k = 0;
+        while (o + (long)k < npool && s[k] && name[k] && toupper((unsigned char)s[k]) == toupper((unsigned char)name[k])) k++;
+        if (o + (long)k < npool && !s[k] && !name[k]) return rec[r + 5] >> 5;
     }
     return -1;
 }
