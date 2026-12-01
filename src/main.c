@@ -2970,7 +2970,8 @@ int main(int argc, char **argv) {
                           game; default) or modern (per-pixel beams with shadows)
          --no-career      do not keep a bank balance or write career.sav
          --shop-open N    capture with the nearest shop's menu open on category N
-                          (-1 shows the category list); --shop-pick M then buys
+                          (-1 shows the category list, where --shop-pick M moves M
+                          along it); --shop-pick M then buys
                           or fits item M of that category; --shop-click X,Y[:X,Y]
                           then clicks at those 640x480 points (the button bar)
          --unlock-all     every shop item for sale regardless of career progress
@@ -8713,6 +8714,7 @@ int main(int argc, char **argv) {
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                if (shop_open_opt == -1) for (int k = 0; k < shop_pick_opt; k++) shop_ui_key(shop_ui, SHOP_UI_RIGHT);   /* along the category list */
                 if (shop_open_opt >= 0) {
                     int multi = shop_menu.kind != SHOP_CARLOT && shop_menu.ncat > 1;
                     if (multi) { for (int k = 0; k < shop_open_opt; k++) shop_ui_key(shop_ui, SHOP_UI_RIGHT); shop_ui_key(shop_ui, SHOP_UI_ACCEPT); }

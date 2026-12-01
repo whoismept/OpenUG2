@@ -618,9 +618,25 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
     }
     gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
-    if (u->shown == SU_ITEMS && u->cat >= 0 && u->cat < u->menu->ncat) {   /* the lock over a locked choice's own icon */
-        int f = focused(u); const ShopCategory *lc = &u->menu->cat[u->cat];
-        int locked = f >= 0 && f < lc->count && u->menu->item[lc->first + f].locked && !(owned && owned(&u->menu->item[lc->first + f]));
+    if ((u->shown == SU_ITEMS && u->cat >= 0 && u->cat < u->menu->ncat) || u->shown == SU_CATEGORY) {
+        /* the lock over a locked choice's own icon; on a category screen, over a category none of whose
+           items for sale is open yet (only packages that carry the lock object show it) */
+        int locked = 0;
+        if (u->shown == SU_ITEMS) {
+            int f = focused(u); const ShopCategory *lc = &u->menu->cat[u->cat];
+            locked = f >= 0 && f < lc->count && u->menu->item[lc->first + f].locked && !(owned && owned(&u->menu->item[lc->first + f]));
+        } else {
+            int f = u->off + u->car.cur;
+            if (f >= 0 && f < u->menu->ncat) {
+                const ShopCategory *lc = &u->menu->cat[f]; int sale = 0, shut = 0;
+                for (int k = 0; k < lc->count; k++) {
+                    const ShopItem *x = &u->menu->item[lc->first + k];
+                    if (!x->key[0] || x->price <= 0 || (owned && owned(x))) continue;
+                    sale++; shut += x->locked;
+                }
+                locked = sale > 0 && shut == sale;
+            }
+        }
         if (locked != u->lock_shown) {   /* the object's own Show / Hide scripts */
             for (int i = 0; i < u->scr.scene.n; i++)
                 if (u->scr.scene.nodes[i].obj->name_hash == N_LOCK_ICON) ug_scene_start_script(&u->scr.scene, i, locked ? 0x001CA7C0u : 0x0016A259u);
