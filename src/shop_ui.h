@@ -40,6 +40,11 @@ void shop_ui_notice(ShopUi *u, const char *text);
 /* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it (Back,
  * Continue, or Quit Game, which asks the in-game quit confirmation). */
 void shop_ui_pointer(ShopUi *u, float x, float y, int click);
+/* The race offer: UI_EngageEventDialog with this subject and, as its message, the language text of
+ * `name_key` (`name` where the table lacks it) followed by `suffix`; Accept / Decline. */
+void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix);
+/* 1 once the player accepted the offered race (the dialog has closed). */
+int  shop_ui_take_race(ShopUi *u);
 /* 1 once the player confirmed Quit Game. */
 int  shop_ui_take_quit(ShopUi *u);
 const char *shop_ui_status(const ShopUi *u);

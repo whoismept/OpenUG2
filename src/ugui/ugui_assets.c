@@ -219,6 +219,9 @@ static int assets_open(UgAssets *a, const char *dir, const char *language, char 
     if (ingame) {
         static const char *COMMON[] = {"GLOBAL/InGameCommon.lzc", "GLOBAL/InGameCommon.bun"};
         if (load_first(a, COMMON, 2, "GLOBAL/InGameCommon", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        /* free roam's own bundle: the engage dialogs' phone and carrier icons (Engage_Phone_Icon, Engage_Cingular_Icon) */
+        static const char *FREEROAM[] = {"GLOBAL/InGameFreeRoam.lzc", "GLOBAL/InGameFreeRoam.bun"};
+        if (load_first(a, FREEROAM, 2, "GLOBAL/InGameFreeRoam", &b, used, sizeof used)) walk_file(a, &b, used, 0);
     }
 
     ug_texlib_index(&a->tex);

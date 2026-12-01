@@ -123,6 +123,45 @@ static ShopProgress shop_progress_of(const Career *career) {
     shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
     return g;
 }
+/* Career races offered in free roam (SHOP-11): open, not won, forward first stage, by the stage's caps. */
+#define CAREER_OFFERS 64
+static int g_offer_n, g_offer_ev[CAREER_OFFERS], g_offer_world[CAREER_OFFERS], g_offer_dirty = 1;
+static float g_offer_pos[CAREER_OFFERS][3];
+static int g_career_race_ev = -1;   /* the career event being raced, or -1 */
+static unsigned char *g_marker_data[8]; static long g_marker_len[8]; static int g_markers_loaded;
+static void career_offers_update(const char *dataroot, const Career *career, const World *world) {
+    if (!g_offer_dirty) return;
+    g_offer_dirty = 0; g_offer_n = 0;
+    if (!g_career_data_ok || !career) return;
+    if (!g_markers_loaded) {
+        g_markers_loaded = 1;
+        static const char *const reg[8] = { "L4RA", "L4RB", "L4RC", "L4RD", "L4RF", "L4RG", "L4RH", "L4RR" };
+        for (int r = 0; r < 8; r++) { char path[1024]; snprintf(path, sizeof path, "%s/TRACKS/ROUTES%s/TrackPosMarkersAll.bin", dataroot, reg[r]);
+            g_marker_data[r] = n2_read_file(path, &g_marker_len[r]); }
+    }
+    ShopProgress g = shop_progress_of(career);
+    int ev[CAREER_OFFERS], n = shop_career_offers(&g_career_data, &g, shop_event_won, (void *)career, 1, ev, CAREER_OFFERS);
+    for (int i = 0; i < n; i++) {
+        const ShopCareerEvent *x = &g_career_data.ev[ev[i]];
+        int wi = -1;
+        for (int k = 0; k < world->city.nev; k++) if (world->city.ev[k].id == x->track[0]) { wi = k; break; }
+        float pos[3]; int ok = 0;
+        for (int r = 0; r < 8 && !ok; r++) ok = g_marker_data[r] && shop_start_line(g_marker_data[r], g_marker_len[r], x->track[0], 0, pos);
+        if (wi < 0 || !ok) continue;   /* a track not loaded here, or without a start line */
+        g_offer_ev[g_offer_n] = ev[i]; g_offer_world[g_offer_n] = wi; memcpy(g_offer_pos[g_offer_n], pos, sizeof pos); g_offer_n++;
+    }
+    printf("Career: stage %d, %d races offered\n", g.stage, g_offer_n);
+}
+static const char *career_mode_icon(const ShopCareerEvent *x) {
+    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
+    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
+    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
+}
+static const char *career_mode_name(const ShopCareerEvent *x) {
+    static const char *const name[6] = { "Circuit", "Sprint", "Street X", "GPS", "Drag", "Drift" };
+    if (x->kind == SHOP_RACE_URL) return "Underground Racing League";
+    return x->mode >= 0 && x->mode < 6 ? name[x->mode] : "Race";
+}
 /* the retail shop type of each of our shop kinds */
 static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
 /* Lock an item whose retail group level the career has not opened. */
@@ -4728,6 +4767,9 @@ int main(int argc, char **argv) {
     HeadlightShadows headlight_shadows = {0};
     RhiTexture headlight_pool_tex = {0};   /* 2PLAYERHEADLIGHT1, original-style lights */
     RhiTexture shop_icon_tex[SHOP_KINDS]; memset(shop_icon_tex, 0, sizeof shop_icon_tex);   /* SHOP_ICON_* */
+    static const char *const race_icon_name[7] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", "MODE_ICON_DRAG",
+                                                   "MODE_ICON_DRIFT", "MODE_ICON_U_RACING_LEAGUE", "MODE_ICON_SUV" };
+    RhiTexture race_icon_tex[7]; memset(race_icon_tex, 0, sizeof race_icon_tex);   /* the race markers' MODE_ICON_* */
     RhiTexture shop_fx_tex[2] = {{0},{0}};   /* XE_RINGWAVEA, SFX_SMOKE_A_CS */
     RhiBuffer rain_vbo = {0};
     RhiBuffer wall_debug_vbo = {0};
@@ -5519,6 +5561,13 @@ int main(int argc, char **argv) {
                 }
             }
             printf("shop icons: %d of %d resolved\n",icons,SHOP_KINDS);
+            for(int k=0;k<7;k++) {
+                N2Tex icon;
+                if(!race_icon_tex[k].id && n2_tpk_decode(globdata,globlen,globaltpk,shop_hash(race_icon_name[k]),&icon)) {
+                    race_icon_tex[k]=upload_tex(&icon);render_texture_clamp_edges(race_icon_tex[k]);
+                    free(icon.rgb);free(icon.alpha);free(icon.dxt);
+                }
+            }
             if(!shop_fx_tex[0].id) {   /* the marker effects' ring wave and smoke (InGameCommon) */
                 char path[1024];snprintf(path,sizeof path,"%s/GLOBAL/InGameCommon.bun",dataroot);
                 long length=0;unsigned char *common=n2_read_file(path,&length);
@@ -7047,7 +7096,7 @@ int main(int argc, char **argv) {
     Career career; char career_file[512] = "";
     int career_on = career_opt && (!shot || shop_open_opt != -3), career_writable = 0, career_recorded = 0, career_pay = 0;
     career_new(&career);
-    ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1;
+    ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1, race_near = -1;
     static ShopFxDef shop_fx_def[SHOP_KINDS][SHOP_FX_PARTS];   /* the region's marker particle definitions */
     char shop_track[64] = "";
     static ShopMenu shop_menu;
@@ -7438,6 +7487,18 @@ int main(int argc, char **argv) {
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
+                continue;
+            }
+            if (race_near >= 0 && race_near < g_offer_n && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
+                ((e.type == SDL_KEYDOWN && !e.key.repeat &&
+                  cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
+                 (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* a career race: the retail engage dialog */
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
+                char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                g_career_race_ev = g_offer_ev[race_near];
+                printf("Career: offered %s\n", x->name);
                 continue;
             }
             int pause_allowed = 1;
@@ -8702,6 +8763,12 @@ int main(int argc, char **argv) {
             int roam = race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3);
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
+            race_near = -1;   /* a career race's start line within reach (SHOP-11) */
+            if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world); }
+            for (int i = 0; roam && career_on && shop_near < 0 && i < g_offer_n; i++) {
+                float dx = g_offer_pos[i][0] - ground_pos[0], dy = g_offer_pos[i][1] - ground_pos[1];
+                if (dx*dx + dy*dy < 15.0f*15.0f && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
+            }
             if (!roam && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (shop_near >= 0 && shop_sites[shop_near].kind == SHOP_GRAPHICS && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;
@@ -8730,11 +8797,25 @@ int main(int argc, char **argv) {
                 shop_click_pending = shop_click_opt[0] >= 0 ? 20 : 0;   /* frames: let the bar load first */
                 shop_open_opt = -1000;   /* once */
             }
+            if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near < 0 && race_near >= 0 && !shop_ui_is_open(shop_ui)) {
+                /* beside a career race marker: -2 shows its engage dialog, -1 and up accept it */
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
+                char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                g_career_race_ev = g_offer_ev[race_near];
+                if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                shop_open_opt = -1000;   /* once */
+            }
             static char notice[64];
             shop_notice = NULL;
             if (shop_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP TO ENTER %s",
                          shop_kinds[shop_sites[shop_near].kind].label);
+                shop_notice = notice;
+            } else if (race_near >= 0 && race_near < g_offer_n && !shop_ui_is_open(shop_ui)) {
+                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %.40s" : "STOP TO ENTER %.40s",
+                         world.city.ev[g_offer_world[race_near]].info.name);
                 shop_notice = notice;
             }
         }
@@ -8742,7 +8823,7 @@ int main(int argc, char **argv) {
            without buying or selecting it brings back the car you came in with. */
         {
             static int entry_car = -1, was_open;
-            int open = shop_ui_is_open(shop_ui) && (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE);
+            int open = shop_ui_is_open(shop_ui) && shop_menu.open && (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE);
             if (open && !was_open) { entry_car = g_dbg.sel_car; g_shop_car_chosen = 0; }
             if (open) {
                 int f = shop_ui_focus_item(shop_ui);
@@ -8792,6 +8873,19 @@ int main(int argc, char **argv) {
                 if (!shop_menu.open) shop_ui_close(shop_ui);
             }
         }
+        if (shop_ui && shop_ui_take_race(shop_ui) && g_career_race_ev >= 0) {   /* Accept: the career race starts */
+            int wi = -1; const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
+            for (int i = 0; i < g_offer_n; i++) if (g_offer_ev[i] == g_career_race_ev) wi = g_offer_world[i];
+            int laps = x->laps[0] > 0 ? x->laps[0] : 2;
+            if (wi >= 0 && world_race_start(&world, troot, wi, laps) > 0) {
+                race_place_on_grid(&world, &scene, carpos, &heading);
+                race_prepare_pending = 1; ai_race = 1; nai = 0;
+                race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
+                stage1_drive_reset(&g_stage1, vel, heading);
+                printf("Career: %s started on track %d, %d laps\n", x->name, x->track[0], laps);
+            } else { printf("Career: %s could not start\n", x->name); g_career_race_ev = -1; }
+        } else if (!shop_ui_is_open(shop_ui) && !world.city.race.active && race_state == 1 && g_career_race_ev >= 0 && !ai_race)
+            g_career_race_ev = -1;   /* declined */
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
@@ -9927,15 +10021,18 @@ int main(int argc, char **argv) {
                 if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
                     shop_prices_load(dataroot);
                     ShopProgress g = shop_progress_of(&career);
-                    int ev = shop_career_event_for(&g_career_data, &g, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
+                    int ev = g_career_race_ev >= 0 && g_career_race_ev < g_career_data.nev ? g_career_race_ev
+                           : shop_career_event_for(&g_career_data, &g, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
                     if (ev >= 0) {
                         char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
                         career_grant(&career, key);
                         ShopProgress after = shop_progress_of(&career);
                         printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
                         if (pay < 0) pay = 0;
+                        g_offer_dirty = 1;
                     }
                 }
+                g_career_race_ev = -1;
                 if (pay > 0) career_pay = pay;
                 if (pay >= 0 && career_writable) cam_mkdir_parents(career_file);
                 if (pay >= 0 && career_writable && !career_save(&career, career_file))
@@ -12050,6 +12147,48 @@ int main(int argc, char **argv) {
             for (int k = 0; k < SHOP_KINDS; k++)
                 if (nicon[k] && shop_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, shop_icon_tex[k], icon + first[k], nicon[k], MVP, 1);
         }
+        /* Career race markers (SHOP-11): the XEE_Event_<mode> look, a MODE_ICON over a ring wave on the
+           start line, as the global effect definitions name them; placed by OpenUG2 (no placements ship). */
+        if (career_on && g_offer_n && g_dbg.show_track && !ai_race && !world.city.race.active && (passmode==0 || passmode==2)) {
+            static RenderSprite rring[CAREER_OFFERS*3], ricon[CAREER_OFFERS];
+            int nr = 0;
+            float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
+            float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz}, rt[3]={ld[1],-ld[0],0};
+            float rl=sqrtf(rt[0]*rt[0]+rt[1]*rt[1]); if(rl<1e-4f)rl=1; rt[0]/=rl; rt[1]/=rl;
+            float up[3]={rt[1]*ld[2], -rt[0]*ld[2], rt[0]*ld[1]-rt[1]*ld[0]};
+            static const float cell[4][4] = { {0,0,.5f,.5f}, {.5f,0,1,.5f}, {0,.5f,.5f,1}, {.5f,.5f,1,1} };
+            for (int k = 0; k < 7; k++) {
+                int ni = 0;
+                for (int i = 0; i < g_offer_n; i++) {
+                    const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[i]];
+                    const char *nm = career_mode_icon(x);
+                    if (!nm || strcmp(nm, race_icon_name[k])) continue;
+                    const float *p = g_offer_pos[i];
+                    float d = hypotf(p[0]-cam[0], p[1]-cam[1]);
+                    if (d > 300.0f) continue;
+                    float fade = d > 240.0f ? (300.0f - d) / 60.0f : 1.0f;
+                    RenderSprite *ic = &ricon[ni++];
+                    for (int a = 0; a < 3; a++) { ic->c[a] = p[a] + (a == 2 ? 2.6f : 0); ic->ax[a] = rt[a]*2.25f; ic->ay[a] = up[a]*1.125f; }
+                    ic->uv[0]=0; ic->uv[1]=0; ic->uv[2]=1; ic->uv[3]=1;
+                    ic->rgba[0]=ic->rgba[1]=ic->rgba[2]=255; ic->rgba[3]=(unsigned char)(230*fade);
+                }
+                if (ni && race_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, race_icon_tex[k], ricon, ni, MVP, 1);
+            }
+            float tt = weather_time;
+            for (int i = 0; i < g_offer_n && nr + 3 <= CAREER_OFFERS*3; i++) {
+                const float *p = g_offer_pos[i];
+                float d = hypotf(p[0]-cam[0], p[1]-cam[1]);
+                if (d > 300.0f) continue;
+                for (int w = 0; w < 3; w++) {
+                    float u = fmodf(tt / 1.5f + w / 3.0f, 1.0f), r = 1.0f + 9.0f * u;
+                    RenderSprite *g = &rring[nr++];
+                    for (int a = 0; a < 3; a++) { g->c[a] = p[a] + (a == 2 ? 0.08f : 0); g->ax[a] = a == 0 ? r : 0; g->ay[a] = a == 1 ? r : 0; }
+                    memcpy(g->uv, cell[(int)(u * 4) & 3], sizeof g->uv);
+                    g->rgba[0] = 255; g->rgba[1] = 200; g->rgba[2] = 60; g->rgba[3] = (unsigned char)(160 * (1.0f - u));
+                }
+            }
+            if (nr && shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], rring, nr, MVP, 1);
+        }
 
         g_dbg.road_reflection_draws=0;
         if(g_dbg.show_track && passmode==0 && !g_debug_mode && !g_dbg.show_uv_checker && g_dbg.road_reflections) {
@@ -12538,13 +12677,23 @@ int main(int argc, char **argv) {
             }
             hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
                       !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":shop_notice;
-            static HudMapIcon shop_icons[SHOP_MAX_SITES];
+            static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
                 HudMapIcon *ic = &shop_icons[shop_icon_n++];
                 ic->xy[0] = shop_sites[i].pos[0]; ic->xy[1] = shop_sites[i].pos[1];
                 ic->texture = shop_icon_tex[shop_sites[i].kind];
                 memcpy(ic->rgb, shop_kinds[shop_sites[i].kind].rgb, sizeof ic->rgb);
+            }
+            for (int i = 0; career_on && i < g_offer_n && shop_icon_n < SHOP_MAX_SITES + CAREER_OFFERS; i++) {   /* career races not hidden (SHOP-11) */
+                const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[i]];
+                const char *nm = career_mode_icon(x);
+                if (x->hidden || !nm) continue;
+                int k = 0; while (k < 7 && strcmp(nm, race_icon_name[k])) k++;
+                if (k == 7 || !race_icon_tex[k].id) continue;
+                HudMapIcon *ic = &shop_icons[shop_icon_n++];
+                ic->xy[0] = g_offer_pos[i][0]; ic->xy[1] = g_offer_pos[i][1];
+                ic->texture = race_icon_tex[k]; ic->rgb[0] = 1; ic->rgb[1] = .8f; ic->rgb[2] = .25f;
             }
             hs.map_icons = hs.racing ? NULL : shop_icons; hs.map_icon_n = hs.racing ? 0 : shop_icon_n;
 

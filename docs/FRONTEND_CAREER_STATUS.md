@@ -142,7 +142,12 @@ same lock where its package has one (the Graphics and Performance category
 screens; `UI_ChooseCustomizeCategory`, used by the Body Shop and Car
 Specialties, has no lock object in the PC data): a win counts for the open career
 event of its track, a stage is passed with its last event (stage 1 with five
-ordinary wins), and entering a shop finds it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). `make shop-test` needs
+ordinary wins), and entering a shop finds it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). The career's
+open races wait in free roam on their start lines under the retail race marker
+look (the mode icon over a ring wave) and on the map; Enter beside one opens
+`UI_EngageEventDialog` with the track's retail name, and Accept starts it
+(SHOP-11). `--shop-open -2` beside a race marker captures its dialog, `-1`
+accepts it. `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
 
 The PC language files have a 16-byte string-table header; the reader accepted only

@@ -32,6 +32,13 @@
 #define N_ENG_LBL_L   0xD72F002Au    /* "Enter Shop" */
 #define N_ENG_LBL_R   0x63857DE0u    /* "Resume Race" */
 #define N_ENG_YES     0xB8A7C6CEu    /* "Yes" (button3), unused */
+/* UI_EngageEventDialog: the race offer, same buttons */
+#define N_EV_HEADER   0x42ADB44Cu    /* "Incoming Mobile Message" */
+#define N_EV_FROM     0xFECED617u    /* "From: Simon" */
+#define N_EV_SUBJECT  0x2C167533u    /* "Subject: Event type" */
+#define N_EV_MSG      0xDE075B62u    /* "Message content goes here." */
+#define K_ACCEPT      0x4F876B6Fu    /* "Accept" */
+#define K_DECLINE     0x2C119933u    /* "Decline" */
 
 /* Language keys. */
 #define K_ENTER_SHOP  0x054B17DCu    /* "Enter Shop" */
@@ -73,6 +80,9 @@ struct ShopUi {
     GvScreen scr;
     GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
     int bar_hover;                /* button under the pointer (0..2) or -1 */
+    int race;                     /* the engage dialog offers a race, not a shop */
+    int race_accepted;
+    char race_subject[64], race_msg[128];
     int lock_shown;               /* the lock over the chosen slot: 1 shown, 0 hidden, -1 unknown */
     GuiDialog quit;               /* Quit Game: the in-game quit confirmation (GD_QUIT) */
     GvDialog quit_v; int quit_loaded, quit_failed, quit_dimmed, quit_chosen;
@@ -145,7 +155,7 @@ static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
 }
 
 static const char *package_for(const ShopUi *u, SuScreen s) {
-    if (s == SU_ENGAGE) return "UI_EngageShopDialog.fng";
+    if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
     if (s == SU_ITEMS && perf_packages(u)) return "UI_ChoosePerformancePackage.fng";
@@ -323,7 +333,15 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         int panel = ug_scene_find_name(&u->scr.scene, N_PART_PANEL);
         if (panel >= 0) ug_scene_start_script(&u->scr.scene, panel, S_FADE_IN);
     }
-    if (ok && s == SU_ENGAGE) {
+    if (ok && s == SU_ENGAGE && u->race) {
+        gv_set_hidden(&u->scr, N_EV_FROM, 1);
+        gv_set_text(&u->scr, N_EV_SUBJECT, u->race_subject);
+        gv_set_text(&u->scr, N_EV_MSG, u->race_msg);
+        gv_set_text(&u->scr, N_ENG_LBL_L, gv_text(&u->assets, K_ACCEPT, "Accept"));
+        gv_set_text(&u->scr, N_ENG_LBL_R, gv_text(&u->assets, K_DECLINE, "Decline"));
+        gv_set_hidden(&u->scr, N_ENG_YES, 1);
+        u->engage_focus = 0;
+    } else if (ok && s == SU_ENGAGE) {
         const ShopKindInfo *k = &shop_kinds[u->menu->kind];
         gv_set_text(&u->scr, N_ENG_TYPE, k_shop_name[u->menu->kind] ? gv_text(&u->assets, k_shop_name[u->menu->kind], k->label) : k->label);
         gv_set_text(&u->scr, N_ENG_MSG, u->menu->kind == SHOP_CARLOT ? gv_text(&u->assets, K_ASK_LOT, "Would you like to enter the Car Lot?")
@@ -372,8 +390,19 @@ void shop_ui_destroy(ShopUi *u) {
     free(u);
 }
 
+void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix) {
+    if (!u) return;
+    u->menu = NULL; u->race = 1; u->race_accepted = 0;
+    snprintf(u->race_subject, sizeof u->race_subject, "%s", subject ? subject : "");
+    snprintf(u->race_msg, sizeof u->race_msg, "%s%s", name_key ? gv_text(&u->assets, name_key, name ? name : "") : name ? name : "",
+             suffix ? suffix : "");
+    u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
+    load_screen(u, SU_ENGAGE, 0);
+}
+int shop_ui_take_race(ShopUi *u) { int a = u && u->race_accepted; if (u) u->race_accepted = 0; return a; }
 void shop_ui_open(ShopUi *u, ShopMenu *menu) {
     if (!u || !menu) return;
+    u->race = 0;
     u->menu = menu;
     u->want = SU_ENGAGE;
     u->cat = 0;
@@ -428,6 +457,12 @@ void shop_ui_key(ShopUi *u, int key) {
     if (u->quit.open) {   /* the quit confirmation owns the keys while it is up */
         static const GdInput map[6] = { GD_IN_LEFT, GD_IN_RIGHT, GD_IN_UP, GD_IN_DOWN, GD_IN_ACCEPT, GD_IN_BACK };
         if (key >= 0 && key < 6) gd_input(&u->quit, map[key]);
+        return;
+    }
+    if (u->want == SU_ENGAGE && u->race) {   /* Accept starts the race, Decline or Back closes */
+        if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT;
+        else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && u->engage_focus)) { shop_ui_close(u); u->race = 0; }
+        else if (key == SHOP_UI_ACCEPT) { shop_ui_close(u); u->race = 0; u->race_accepted = 1; }
         return;
     }
     if (u->want == SU_ENGAGE) {

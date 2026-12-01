@@ -483,13 +483,19 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
-typedef struct { uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4]; } ShopCareerEvent;
+typedef struct {
+    uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
+    int mode;            /* +15: 0 circuit (URL and SUV too), 1 sprint, 2 street X, 3 GPS, 4 drag, 5 drift */
+    int hidden, suv;     /* +127 not on the map; +13 an SUV race */
+    int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
+} ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
     int nev, nshop;
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
     uint32_t last[8];                 /* each stage's last event (0 none) */
+    int cap[8][5];                    /* 0x34A18 +48..+52: races shown at once per stage: circuit, drag, street X, drift, sprint */
     int region_kind[8], region_count[8];   /* a stage with no last event ends on its region message: wins of a kind */
 } ShopCareer;
 /* What the player has done: per stage and race kind the events won, the stage reached, and for
@@ -523,7 +529,13 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 x->name[k] = 0;
                 x->hash = shop_rd_u32(b + 8); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
-                for (int t = 0; t < 4; t++) { int id = b[24 + 4*t] | b[25 + 4*t] << 8; if (id) x->track[x->ntrack++] = id; }
+                int nst = b[126] >= 1 && b[126] <= 4 ? b[126] : 4;
+                for (int t = 0; t < nst; t++) {
+                    int id = b[24 + 4*t] | b[25 + 4*t] << 8;
+                    if (!id) continue;
+                    x->backward[x->ntrack] = b[26 + 4*t] & 1; x->laps[x->ntrack] = b[27 + 4*t]; x->track[x->ntrack++] = id;
+                }
+                x->mode = b[15]; x->hidden = b[127] != 0; x->suv = b[13] != 0;
                 if (x->stage <= 7 && x->ntrack) c->nev++;
             }
             for (long r = 0; r + 160 <= nsh && c->nshop < SHOP_CAREER_SHOPS; r += 160) {
@@ -531,7 +543,8 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 if (!memchr(b, 0, 80)) continue;
                 c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157] };
             }
-            for (long r = 0; st && r + 80 <= nst; r += 80) if (st[r] < 8) c->last[st[r]] = shop_rd_u32(st + r + 40);
+            for (long r = 0; st && r + 80 <= nst; r += 80)
+                if (st[r] < 8) { c->last[st[r]] = shop_rd_u32(st + r + 40); for (int k = 0; k < 5; k++) c->cap[st[r]][k] = st[r + 48 + k]; }
             for (long r = 0; sms && r + 20 <= nsms; r += 20) {
                 const unsigned char *b = sms + r; long o = b[0] | b[1] << 8;
                 if (o + 13 > npool || memcmp(pool + o, "SMS_LOC_TEXT_", 13) || (b[2] != 12 && b[2] != 10)) continue;
@@ -616,6 +629,53 @@ static int shop_unlocked(const ShopUnlockLevel *u, const ShopCareer *c, const Sh
         return 1;   /* an unknown shop locks nothing */
     }
     return 1;
+}
+
+/* ---- career races in free roam (PROVENANCE SHOP-11) --------------------------------------- */
+/* The cap column of an event mode: circuit, drag, street X, drift, sprint; -1 for GPS errands. */
+static int shop_mode_cap_column(int mode) {
+    static const int col[6] = { 0, 4, 2, -1, 1, 3 };
+    return mode >= 0 && mode < 6 ? col[mode] : -1;
+}
+/* The career races offered now: open, not yet won, not GPS errands, forward first stage when
+   `forward_only`, at most the stage's cap per mode (taken in table order, earlier stages first).
+   Writes event indices; returns how many. */
+static int shop_career_offers(const ShopCareer *c, const ShopProgress *g, int (*won)(uint32_t, void *), void *ctx,
+                              int forward_only, int *out, int cap_out) {
+    int n = 0, used[5] = {0};
+    for (int s = 1; c && g && s <= g->stage; s++)
+        for (int i = 0; i < c->nev && n < cap_out; i++) {
+            const ShopCareerEvent *x = &c->ev[i];
+            int col = shop_mode_cap_column(x->mode);
+            if (x->stage != s || col < 0 || !x->ntrack || (forward_only && x->backward[0])) continue;
+            if ((won && won(x->hash, ctx)) || !shop_event_open(c, x, g, won, ctx)) continue;
+            int limit = c->cap[g->stage][col] > 0 ? c->cap[g->stage][col] : 1;
+            if (used[col] >= limit) continue;
+            used[col]++; out[n++] = i;
+        }
+    return n;
+}
+/* Start line of a track from a TRACKS/ROUTES<region>/TrackPosMarkersAll.bin buffer: chunk 0x34146,
+   0x11 filler, 48-byte markers (name hash +8, xyz +16/+20/+24, track +36); ForwardStartLine or
+   BackwardStartLine. Returns 1 and the position. */
+static int shop_start_line(const unsigned char *d, long len, int track, int backward, float xyz[3]) {
+    const uint32_t want = shop_hash(backward ? "BackwardStartLine" : "ForwardStartLine");
+    for (long p = 0; d && p + 8 <= len;) {
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long s = p + 8, e = s + (long)size;
+        if (e > len || e < s) break;
+        if (tag == 0x34146u) {
+            long r = s;
+            while (r < e && d[r] == 0x11) r++;
+            for (; r + 48 <= e; r += 48)
+                if (shop_rd_u32(d + r + 8) == want && (int)shop_rd_u32(d + r + 36) == track) {
+                    for (int a = 0; a < 3; a++) xyz[a] = shop_rd_f32(d + r + 16 + 4 * a);
+                    return isfinite(xyz[0]) && isfinite(xyz[1]) && isfinite(xyz[2]);
+                }
+        }
+        p = e;
+    }
+    return 0;
 }
 
 #endif
