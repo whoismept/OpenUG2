@@ -40,6 +40,7 @@
 #define K_PURCHASED   0x1E6178FEu    /* "Purchased" */
 #define K_BACK        0x001335F0u    /* "Back" */
 #define K_LOCKED      0xC9F7F7E5u    /* "LOCKED" */
+#define N_LOCK_ICON   0xA2F11B13u    /* U2_OL_LockIcon over the chosen slot, in every item package */
 #define K_CONTINUE    0x9F1B2C7Au    /* "Continue" */
 #define K_QUIT_GAME   0x1C101778u    /* "Quit Game" */
 /* UI_PC_Help_Bar.fng, the PC button bar under every shop screen: the cash box on the left and a 3 x 2
@@ -72,6 +73,7 @@ struct ShopUi {
     GvScreen scr;
     GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
     int bar_hover;                /* button under the pointer (0..2) or -1 */
+    int lock_shown;               /* the lock over the chosen slot: 1 shown, 0 hidden, -1 unknown */
     GuiDialog quit;               /* Quit Game: the in-game quit confirmation (GD_QUIT) */
     GvDialog quit_v; int quit_loaded, quit_failed, quit_dimmed, quit_chosen;
     int visual;
@@ -236,6 +238,7 @@ static void set_window(ShopUi *u, int focus) {
 
 static void load_screen(ShopUi *u, SuScreen s, int focus) {
     drop_screen(u);
+    u->lock_shown = -1;
     u->shown = s;
     if (!u->assets_open || !u->compatible) return;
     const char *name = package_for(u, s);
@@ -479,8 +482,7 @@ void shop_ui_key(ShopUi *u, int key) {
 }
 
 static int item_texture(const ShopUi *u, const ShopItem *it, const ShopCategory *c) {
-    int t = it && it->locked ? gv_texture_named(&u->assets, "GENERIC_LOCK_ICON") : 0;   /* a locked choice shows the lock */
-    if (!t && it && it->icon[0]) t = gv_texture_named(&u->assets, it->icon);
+    int t = it && it->icon[0] ? gv_texture_named(&u->assets, it->icon) : 0;
     if (!t && c && c->icon[0]) t = gv_texture_named(&u->assets, c->icon);
     if (!t) t = gv_texture_named(&u->assets, "VISUAL_PART_BODY");
     return t;
@@ -616,6 +618,15 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
     }
     gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
+    if (u->shown == SU_ITEMS && u->cat >= 0 && u->cat < u->menu->ncat) {   /* the lock over a locked choice's own icon */
+        int f = focused(u); const ShopCategory *lc = &u->menu->cat[u->cat];
+        int locked = f >= 0 && f < lc->count && u->menu->item[lc->first + f].locked && !(owned && owned(&u->menu->item[lc->first + f]));
+        if (locked != u->lock_shown) {   /* the object's own Show / Hide scripts */
+            for (int i = 0; i < u->scr.scene.n; i++)
+                if (u->scr.scene.nodes[i].obj->name_hash == N_LOCK_ICON) ug_scene_start_script(&u->scr.scene, i, locked ? 0x001CA7C0u : 0x0016A259u);
+            u->lock_shown = locked;
+        }
+    }
     if (u->shown == SU_ITEMS && perf_packages(u)) {   /* contents line, total and the car's stat bars */
         const ShopCategory *c = &u->menu->cat[u->cat];
         const ShopItem *it = &u->menu->item[c->first + focused(u)];
