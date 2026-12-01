@@ -479,7 +479,8 @@ void shop_ui_key(ShopUi *u, int key) {
 }
 
 static int item_texture(const ShopUi *u, const ShopItem *it, const ShopCategory *c) {
-    int t = it && it->icon[0] ? gv_texture_named(&u->assets, it->icon) : 0;
+    int t = it && it->locked ? gv_texture_named(&u->assets, "GENERIC_LOCK_ICON") : 0;   /* a locked choice shows the lock */
+    if (!t && it && it->icon[0]) t = gv_texture_named(&u->assets, it->icon);
     if (!t && c && c->icon[0]) t = gv_texture_named(&u->assets, c->icon);
     if (!t) t = gv_texture_named(&u->assets, "VISUAL_PART_BODY");
     return t;

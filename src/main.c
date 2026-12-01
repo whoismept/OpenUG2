@@ -326,7 +326,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         static const char *const level[4] = { "Stock", "Street", "Pro", "Extreme" };
         if (g_dbg.perf_source_available) {
             shop_menu_category(m, "Engine");
-            shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_ENGINE");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_ENGINE_A");   /* the shipped engine-block picture */
             for (int l = 0; l < 4; l++) {
                 snprintf(key, sizeof key, "%s/ENGINE/%d", car, l);
                 ShopItem *it = shop_menu_item(m, level[l], l ? key : "", SHOP_DO_ENGINE, l, 0,
@@ -334,7 +334,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 shop_perf_contents(it, SHOP_PERF_ENGINE, l); shop_lock(it, 1, l);
             }
             shop_menu_category(m, "Transmission");
-            shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_ICON_PACKAG");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "PERFORMANCE_TRANSMISSIO");
             for (int l = 0; l < 4; l++) {
                 snprintf(key, sizeof key, "%s/GEARBOX/%d", car, l);
                 ShopItem *it = shop_menu_item(m, level[l], l ? key : "", SHOP_DO_GEARBOX, l, 0,

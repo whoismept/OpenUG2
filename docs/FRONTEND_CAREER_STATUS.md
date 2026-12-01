@@ -135,7 +135,8 @@ from GLOBALB's career tables: performance packages list their retail parts and
 cost their sum, Car Specialties options cost their catalogue level's price,
 cars their stored Cost, and body pieces, rims, paint and vinyls their group's
 level-1 price until our styles are tied to retail levels. Items the career
-has not unlocked show LOCKED and cannot be bought: wins count per stage and
+has not unlocked show the shipped GENERIC_LOCK_ICON in their carousel slot and
+LOCKED in their price, and cannot be bought: wins count per stage and
 race kind, a stage is passed with its sponsor races, and entering a shop finds
 it (`PROVENANCE.md` SHOP-02, SHOP-03; `--unlock-all` lifts the locks). `make shop-test` needs
 no game data; `--shop-open N --shop-pick M` captures a screen.
