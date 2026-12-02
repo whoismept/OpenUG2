@@ -292,7 +292,7 @@ typedef struct {
     uint32_t part_name[4];             /* their language keys */
     int part_price[4];
 } ShopItem;
-typedef struct { char title[40]; int first, count; char icon[24]; } ShopCategory;
+typedef struct { char title[40]; int first, count; char icon[24]; int cam; } ShopCategory;   /* cam: its preview camera row (shop_cam.h), -1 the whole car */
 
 typedef struct {
     int open, site, kind;
@@ -313,7 +313,7 @@ static int shop_menu_category(ShopMenu *m, const char *title) {
     if (m->ncat >= SHOP_MAX_CATS) return 0;
     ShopCategory *c = &m->cat[m->ncat++];
     snprintf(c->title, sizeof c->title, "%s", title ? title : "");
-    c->icon[0] = 0;
+    c->icon[0] = 0; c->cam = -1;
     c->first = m->nitem; c->count = 0;
     return 1;
 }

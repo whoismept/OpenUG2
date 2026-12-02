@@ -3,6 +3,7 @@
 #include "shop.h"
 #include "career.h"
 #include "garage.h"
+#include "shop_cam.h"
 
 static int checks, failed;
 #define CHECK(cond, what) do { checks++; if (!(cond)) { failed++; printf("FAIL: %s\n", what); } } while (0)
@@ -11,6 +12,44 @@ static uint32_t won_set[8]; static int nwon;
 static int test_won(uint32_t h, void *x) { (void)x; for (int i = 0; i < nwon; i++) if (won_set[i] == h) return 1; return 0; }
 
 int main(int argc, char **argv) {
+    {   /* shop preview cameras (SHOP-12): car at the origin facing +x */
+        const float base[3] = { 0, 0, 0 };
+        float eye[3], aim[3], view;
+        ShopCamPreset p = shop_cam_static[0];
+        p.turn = 270; p.xeye = 0; shop_cam_pose(&p, base, 0, eye, aim, &view);
+        CHECK(eye[0] > 7.9f && fabsf(eye[1]) < 1e-3f, "270: camera ahead of the car");
+        CHECK(fabsf(eye[2] - p.yrot) < 1e-4f && fabsf(aim[2] - p.yeye) < 1e-4f, "eye at YRot, aim at YEye");
+        CHECK(fabsf(hypotf(eye[0] - aim[0], eye[1] - aim[1]) - (p.xlook - p.zoom)) < 1e-3f, "distance XLook - Zoom");
+        p.turn = 90; shop_cam_pose(&p, base, 0, eye, aim, &view);
+        CHECK(eye[0] < -7.9f, "90: camera behind");
+        p.turn = 0; shop_cam_pose(&p, base, 0, eye, aim, &view);
+        CHECK(eye[1] < -7.9f, "0: camera on the right");
+        p.turn = 180; shop_cam_pose(&p, base, 0, eye, aim, &view);
+        CHECK(eye[1] > 7.9f, "180: camera on the left");
+        /* the quarter decal presets pan toward the car's rear on both sides */
+        shop_cam_pose(&shop_cam_part[0][SCAM_DECAL_LEFT_QUARTER], base, 0, eye, aim, &view);
+        CHECK(aim[0] < -0.3f, "left quarter aims behind the centre");
+        shop_cam_pose(&shop_cam_part[0][SCAM_DECAL_RIGHT_QUARTER], base, 0, eye, aim, &view);
+        CHECK(aim[0] < -0.3f, "right quarter aims behind the centre");
+        CHECK(shop_cam_part[0][SCAM_DECAL_LEFT_DOOR].turn > 90 && shop_cam_part[0][SCAM_DECAL_LEFT_DOOR].turn < 180, "left door decal turn");
+        CHECK(shop_cam_part[1][SCAM_FRONT_BUMPER].fov == 30.0f && shop_cam_part[0][SCAM_FRONT_BUMPER].fov == 24.0f, "SUV row differs");
+        CHECK(shop_cam_preset(SCAM_ENGINE, "HUMMER") == &shop_cam_hummer_engine, "hummer engine");
+        CHECK(shop_cam_preset(SCAM_ENGINE, "ESCALADE") == &shop_cam_part[1][SCAM_ENGINE], "SUV engine");
+        CHECK(shop_cam_preset(SCAM_STATIC, "navigator") == &shop_cam_static[1], "SUV whole car");
+        CHECK(shop_cam_preset(SCAM_HOOD, "RX8") == &shop_cam_part[0][SCAM_HOOD], "car row");
+        CHECK(!shop_cam_is_suv("HUMMERX") && !shop_cam_is_suv(NULL), "suv names exact");
+        ShopCamPreset a = shop_cam_static[0], b = a; a.turn = 350; b.turn = 10;
+        for (int k = 0; k < 200; k++) shop_cam_ease(&a, &b, 0.1f);
+        CHECK(fabsf(a.turn - 10) < 0.01f, "ease reaches its target");
+        a.turn = 350; shop_cam_ease(&a, &b, 0.5f);
+        CHECK(fabsf(a.turn - 0) < 0.01f || fabsf(a.turn - 360) < 0.01f, "turn eases the short way");
+        int rows_ok = 1;
+        for (int g = 0; g < 2; g++) for (int r = 0; r < SCAM_ROWS; r++) {
+            const ShopCamPreset *q = &shop_cam_part[g][r];
+            if (!(q->fov > 10 && q->fov < 45 && q->turn >= 0 && q->turn < 360 && q->xlook - q->zoom > 5)) rows_ok = 0;
+        }
+        CHECK(rows_ok, "preset rows in range");
+    }
     const char *dir = argc > 1 ? argv[1] : "build";
     CHECK(shop_kind_of("XO_SHOPBEAM_BODY_1A_RR_00") == SHOP_BODY, "body beam");
     CHECK(shop_kind_of("xo_ShopBeam_PERFORMANCE_1a_") == SHOP_PERFORMANCE, "case-insensitive, truncated name");

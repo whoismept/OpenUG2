@@ -84,11 +84,15 @@ scene `FRONTEND/PLATFORMS/<name>.BIN` (PartsShop01 for the Body Shop,
 AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
 texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
-alone lists 13). The car stands on the front turntable (DISC01) facing down
-the room to the displays at its far end, and the camera looks at its rear. Each
-shop has its own framing: the turntables and the car are brought down the room
+alone lists 13). The car stands on the front turntable (DISC01). The camera is the
+retail preview preset of the category in focus (PROVENANCE SHOP-12): the car
+turns on its turntable to show that part (front for the front bumper and
+headlights, rear for the exhaust and trunk audio, the steered wheel for rims),
+the lens narrows or widens, and the view eases from one preset to the next;
+SUVs use their own rows. The room stays square to the camera with its displays
+behind the car. Each shop brings its turntables some metres down the room
 toward its displays (none in the car lot, whose rope posts stand round the
-turntable), and Car Specialties is fitted to a retail frame; its room keeps its
+turntable); the Car Specialties room keeps its
 authored width (the backdrop's object scale, 0.46 across, is not applied: its
 floor and turntables only fit the unscaled room), the room's prelight is drawn at twice the street gain,
 and the turntable tops are drawn solid at their stored colour so the floor

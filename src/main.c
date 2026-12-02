@@ -50,6 +50,7 @@
 #include "career.h"
 #include "shop.h"
 #include "shop_ui.h"
+#include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
 #include "camera.h"
@@ -198,6 +199,9 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
     char title[40]; snprintf(title, sizeof title, "%s", n2_part_labels[p]);
     shop_menu_category(m, title);
     shop_set_icon(m->cat[m->ncat - 1].icon, icon[p]);
+    static const int cam[N2_PART_COUNT] = { SCAM_FRONT_BUMPER, SCAM_REAR_BUMPER, SCAM_SKIRT, SCAM_HOOD, SCAM_HEADLIGHT,
+        SCAM_BRAKELIGHT, SCAM_ENGINE, SCAM_TRUNK_AUDIO, SCAM_SPOILER, SCAM_EXHAUST, SCAM_ROOF };   /* SHOP-12 */
+    m->cat[m->ncat - 1].cam = cam[p];
     const N2PartMenu *menu = g_dbg.mod_parts + p;
     for (int i = 0; i < menu->count; i++) {
         int v = menu->options[i].value; char key[48] = "";
@@ -270,6 +274,8 @@ static const int spec_group[SPEC_COUNT] = { 24, 36, 35, 29, 32 };   /* retail pr
 static void spec_category(ShopMenu *m, const char *title, const char *icon, int slot, int n, const char *(*name)(int), int (*level)(int)) {
     char car[32], key[48]; shop_key_text(car, sizeof car, g_dbg.car_name);
     shop_menu_category(m, title);
+    static const int cam[SPEC_COUNT] = { SCAM_HEADLIGHT_BULB, SCAM_HYDRAULICS, SCAM_DOOR_STYLE, SCAM_NOS_PURGE, SCAM_WINDOW_TINT };
+    m->cat[m->ncat - 1].cam = cam[slot];
     shop_set_icon(m->cat[m->ncat - 1].icon, icon);
     for (int i = 0; i < n; i++) {
         snprintf(key, sizeof key, "%s/SPEC/%d/%d", car, slot, i);
@@ -307,6 +313,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         if (g_dbg.body_kit_count > 1) {
             shop_menu_category(m, "Body Kits");
             shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_BODY");
+            m->cat[m->ncat - 1].cam = SCAM_WIDE_BODY;
             for (int i = 0; i < g_dbg.body_kit_count; i++) {
                 int id = g_dbg.body_kit_ids[i];
                 snprintf(label, sizeof label, id ? "Kit %02d" : "Stock", id);
@@ -321,6 +328,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         if (g_dbg.wheel_brands && g_dbg.wheel_brand_n > 0) {
             shop_menu_category(m, "Rims");
             shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_RIMS");
+            m->cat[m->ncat - 1].cam = SCAM_FRONT_WHEEL;
             for (int b = 0; b < g_dbg.wheel_brand_n && b < 32; b++)
                 for (int st = 1; st <= 8; st++) {
                     char brand[24]; shop_key_text(brand, sizeof brand, g_dbg.wheel_brands[b]);
@@ -338,6 +346,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         shop_part_category(m, N2_PART_AUDIO, car);
         shop_menu_category(m, "Neon");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_NEON");
+        m->cat[m->ncat - 1].cam = SCAM_NEON;
         shop_colour_item(m, "No Neon", NULL, SHOP_DO_NEON, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } neon[] = {
             {"Blue",{.15f,.45f,1}}, {"Green",{.15f,1,.3f}}, {"Red",{1,.1f,.1f}}, {"Purple",{.6f,.2f,1}},
@@ -358,6 +367,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
     } else if (kind == SHOP_GRAPHICS) {
         shop_menu_category(m, "Paint");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
+        m->cat[m->ncat - 1].cam = SCAM_BASE_PAINT;
         shop_colour_item(m, "Stock", NULL, SHOP_DO_PAINT, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } paint[] = {
             {"Red",{.70f,.05f,.05f}}, {"Blue",{.05f,.10f,.60f}}, {"Black",{.02f,.02f,.03f}}, {"Silver",{.60f,.62f,.66f}},
@@ -368,6 +378,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                              shop_group_l1(37, shop_price(SHOP_DO_PAINT, 0))), 37, 1);   /* gloss */
         shop_menu_category(m, "Paint Rims");
         shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_RIMS");
+        m->cat[m->ncat - 1].cam = SCAM_PAINT_RIM;
         shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
         static const struct { const char *n; float c[3]; } rim[] = {
             {"Chrome",{.85f,.88f,.92f}}, {"Gunmetal",{.30f,.32f,.36f}}, {"Black",{.05f,.05f,.06f}},
@@ -377,6 +388,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                              shop_group_l1(77, shop_price(SHOP_DO_RIMPAINT, 0))), 77, 1);
         shop_menu_category(m, "Vinyls");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
+        m->cat[m->ncat - 1].cam = SCAM_VINYL_LAYER0;
         if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
             shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
             for (int i = 0; i < g_dbg.vinyl_count; i++) {
@@ -482,28 +494,21 @@ static int shop_item_fitted(const ShopItem *it) {
     default:               return 0;
     }
 }
-/* Each shop's framing: how far down its room the turntables are brought toward the displays (m), the
-   room's turn on the turntable (deg, the car keeps facing the camera), the camera's distance behind the
-   car and height, its aim above the car's base, the horizontal lens (rad), and whether the room's walls
-   are one-sided. Body, specialties, graphics, performance, car lot, safe house. The car lot's rope posts
-   stand round the turntable where it is. Car Specialties is fitted to a retail frame (SHOP-07). The
-   room turn and one-sided walls are kept for framings that need them; none does now. */
-typedef struct { float advance, yaw, back, up, aim, hfov; int one_sided; } ShopFraming;
+/* Each shop's room placement: how far down its room the turntables are brought toward the displays (m),
+   the room's turn (deg) and whether its walls are one-sided. Body, specialties, graphics, performance,
+   car lot, safe house. The car lot's rope posts stand round the turntable where it is (SHOP-07). The
+   camera itself is the retail preset of the part in focus (shop_cam.h, SHOP-12). */
+typedef struct { float advance, yaw; int one_sided; } ShopFraming;
 static const ShopFraming shop_framing[SHOP_KINDS] = {
-    { 10.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
-    {  4.0f,  0.0f, 10.0f, 1.45f, 0.95f, 0.68f, 0 },
-    { 18.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },   /* graphics: up to the paint shop's back wall */
-    {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },   /* performance: further and the NOS carts cut the disc */
-    {  0.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
-    {  8.0f,  0.0f,  6.5f, 1.6f,  1.1f, 1.40f, 0 },
+    { 10.0f, 0.0f, 0 },
+    {  4.0f, 0.0f, 0 },
+    { 18.0f, 0.0f, 0 },   /* graphics: up to the paint shop's back wall */
+    {  0.0f, 0.0f, 0 },   /* performance: further and the NOS carts cut the disc */
+    {  0.0f, 0.0f, 0 },
+    {  8.0f, 0.0f, 0 },
 };
 #define SHOP_FRAMING (&shop_framing[shop_room.kind >= 0 && shop_room.kind < SHOP_KINDS ? shop_room.kind : 0])
 #define SHOP_PLATFORM_ADVANCE (SHOP_FRAMING->advance)
-#define SHOP_CAM_BACK  (SHOP_FRAMING->back)
-#define SHOP_CAM_UP    (SHOP_FRAMING->up)
-#define SHOP_CAM_AIM   (SHOP_FRAMING->aim)
-/* vertical field for this aspect from the shop's horizontal lens */
-#define SHOP_VIEW_FOVY (2.0f * atanf(tanf(0.5f * SHOP_FRAMING->hfov) * (float)H / (float)W))
 /* The shop's interior: the retail platform scene the shop screens are shown over
    (FRONTEND/PLATFORMS/<name>.BIN, a solid list plus its texture packs). */
 static const char *const shop_platform_file[SHOP_KINDS] = {
@@ -7119,7 +7124,8 @@ int main(int argc, char **argv) {
     static ShopMenu shop_menu;
     ShopUi *shop_ui = NULL;   /* created on the first shop visit */
     static ShopPlatform shop_room = { .kind = -1 };
-    float shop_room_spin = 0.0f;
+    ShopCamPreset shop_cam_cur = shop_cam_static[0]; int shop_cam_live = 0;   /* the shop view, eased between presets */
+    float shop_cam_aim[3] = { 0, 0, 0 }, shop_cam_view = 0.0f;
     int shop_click_pending = 0;
     const char *shop_notice = NULL;
     if (career_on && career_path(career_file, sizeof career_file)) {
@@ -10234,15 +10240,15 @@ int main(int argc, char **argv) {
         /* camera: menu = slow orbit around the parked car; else chase cam */
         float want[3];
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
-        if (showroom) {   /* inside the shop: straight behind the car, which faces down the room to the
-                             displays at its far end (platform +y), as the original frames its shop screens */
-            shop_room_spin += 0.004f*frame_scale;
-            float fx = cosf(render_player.head), fy = sinf(render_player.head);   /* car forward = platform +y */
-            /* PROVENANCE SHOP-07: the turntables are brought down the room instead of a long lens */
-            float back = SHOP_CAM_BACK;
-            want[0] = render_player.pos[0] - fx*back;
-            want[1] = render_player.pos[1] - fy*back;
-            want[2] = render_player.pos[2] + SHOP_CAM_UP;
+        if (showroom) {   /* inside the shop: the retail preview camera of the part in focus (SHOP-12); the
+                             room faces it, so the car turns on its turntable as the presets turn it */
+            int fc = shop_ui_focus_cat(shop_ui);
+            int row = fc >= 0 && shop_menu.kind != SHOP_PERFORMANCE ? shop_menu.cat[fc].cam : SCAM_STATIC;
+            const ShopCamPreset *to = shop_cam_preset(row, g_dbg.car_name);
+            if (!shop_cam_live || pose_snap || shot) shop_cam_cur = *to;
+            else shop_cam_ease(&shop_cam_cur, to, 1.0f - powf(0.93f, frame_scale));   /* about half a second */
+            shop_cam_live = 1;
+            shop_cam_pose(&shop_cam_cur, render_player.pos, render_player.head, want, shop_cam_aim, &shop_cam_view);
         } else if (race_state == 3) {              /* orbit the parked car, framing the city around it */
             menuspin += 0.006f*frame_scale;
             want[0] = render_player.pos[0] + cosf(menuspin)*16.0f;
@@ -10283,7 +10289,9 @@ int main(int argc, char **argv) {
         k=1-powf(1-k,frame_scale);
         if (orbit_active || shotyaw < 1e8f || showroom) k = 1.0f;   /* capture pose must be exact, not eased */
         static float camtgt[3]; static int camtgt_init = 0;
-        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+(showroom?SHOP_CAM_AIM:1.5f) };  /* car centre, slightly up */
+        if (!showroom) shop_cam_live = 0;
+        float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+1.5f };  /* car centre, slightly up */
+        if (showroom) memcpy(idealtgt, shop_cam_aim, sizeof idealtgt);
         if (!camtgt_init) { camtgt[0]=idealtgt[0]; camtgt[1]=idealtgt[1]; camtgt[2]=idealtgt[2]; camtgt_init=1; }
         int camera_mode=free_active?3:orbit_active?2:race_state==3?1:0;
         if(pose_snap || camera_history_mode!=camera_mode) {
@@ -10311,7 +10319,7 @@ int main(int argc, char **argv) {
            player is driving and no capture/debug camera owns the view. The menu
            orbit, --shot-yaw captures and the F free camera keep
            their own paths above. */
-        int gcam_on=race_state!=3 && shotyaw>=1e8f && !free_active && !orbit_active;
+        int gcam_on=race_state!=3 && shotyaw>=1e8f && !free_active && !orbit_active && !showroom;   /* the shop keeps its own view */
         CamPose gcam_pose; memset(&gcam_pose,0,sizeof gcam_pose);
         CamCarFrame camera_frame={0};
         if(gcam_on) {
@@ -10405,13 +10413,14 @@ int main(int argc, char **argv) {
                    ? 1.2f * sqrtf(-logf(0.01f)) / g_dbg.fog_density : 2000.0f;
         if (zfar < 500.0f) zfar = 500.0f;
         if(gcam_on)cam_projection(arg_cam_projection,gcam_pose.fov_bau,W,H,GAMECAM_MAIN_VIEW_SCALING,znear,zfar,P);
-        else mat_persp(showroom ? SHOP_VIEW_FOVY : 0.9f, (float)W/H, znear, zfar, P);
+        else if(showroom)cam_projection(arg_cam_projection,(int)(shop_cam_cur.fov*(65536.0f/360.0f)),W,H,GAMECAM_MAIN_VIEW_SCALING,znear,zfar,P);   /* SHOP-12: the shop is drawn in the main view */
+        else mat_persp(0.9f, (float)W/H, znear, zfar, P);
         float view_cam[3]={cam[0],cam[1],cam[2]};
-        if(!gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion) {
+        if(!gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion && !showroom) {
             view_cam[2]+=render_landing;
             look[2]-=render_landing;
         }
-        if(!gcam_on && !free_active && race_state!=3 && shotyaw>=1e8f && !sstatic && !poseshot) {
+        if(!gcam_on && !free_active && race_state!=3 && shotyaw>=1e8f && !sstatic && !poseshot && !showroom) {   /* the shop view is not clipped by the street */
             /* Above-roof anchor lets a wall pull the eye in without putting it
                inside the vehicle. Test after easing/shake, before projection. */
             float anchor[3]={render_player.pos[0],render_player.pos[1],render_player.pos[2]+car_body_ride+carbb[5]+.3f};
@@ -10944,16 +10953,21 @@ int main(int argc, char **argv) {
         }
 
         if (showroom) {   /* the shop interior, the car on its turntable (DISC01, centre 0,5.4) */
-            float room_yaw = SHOP_FRAMING->yaw * 0.017453293f;
-            float c = cosf(render_player.head - 1.5707963f - room_yaw), sn = sinf(render_player.head - 1.5707963f - room_yaw);   /* platform +y = car front: the display end */
+            /* the turntables turn with the car (platform +y = car front); the room stays square to the
+               camera, its display end (+y) ahead of it, as the presets turn the car (SHOP-12) */
+            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);
             float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
             M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
             M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
             M[14] = render_player.pos[2] - 0.2f;
-            /* the room is drawn SHOP_PLATFORM_ADVANCE metres back along +y, which brings the turntables
+            float room_a = shop_cam_view - 1.5707963f - SHOP_FRAMING->yaw * 0.017453293f;
+            float cr = cosf(room_a), sr = sinf(room_a);
+            /* the room is drawn SHOP_PLATFORM_ADVANCE metres back along its +y, which brings the turntables
                (and the car) that far down the room toward the displays (SHOP-07) */
-            float Mr[16]; memcpy(Mr, M, sizeof Mr);
-            Mr[12] += sn * SHOP_PLATFORM_ADVANCE; Mr[13] -= c * SHOP_PLATFORM_ADVANCE;
+            float Mr[16] = { cr, sr, 0, 0,  -sr, cr, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+            Mr[12] = render_player.pos[0] + sr*5.4f + sr*SHOP_PLATFORM_ADVANCE;
+            Mr[13] = render_player.pos[1] - cr*5.4f - cr*SHOP_PLATFORM_ADVANCE;
+            Mr[14] = M[14];
             float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
             UG2Params saved = *rp.p;
             rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
@@ -11204,6 +11218,7 @@ int main(int argc, char **argv) {
                               {g_dbg.wheel.rear_axle,  rht},{g_dbg.wheel.rear_axle, -rht}};
               for(int k=0;k<4;k++){ float sy=render_dynamic_body?s*drive_presentation_side(&dynamic_render,k):((k&1)?-s:s);
                   float angle=render_dynamic_body&&!g_dbg.wheel_demo?dynamic_render.steer[k]:(stage1_active&&!g_dbg.wheel_demo?(k<2?render_player.wheel_steer[k]:0):vsteer);
+                  if(showroom)angle=k<2?shop_cam_cur.wheel*0.017453293f:0.0f;   /* the preset's steer (SHOP-12) */
                   float sc=cosf(angle),ss=sinf(angle);
                   /* M130: each wheel carries its OWN suspension travel, so a
                      grounded wheel stays on its contact while the sprung body

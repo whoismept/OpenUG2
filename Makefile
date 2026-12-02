@@ -65,7 +65,7 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
