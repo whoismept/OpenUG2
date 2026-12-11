@@ -39,9 +39,20 @@ game with the same executable name. `make gles` targets OpenGL ES 2.0 and
 needs target SDL2, zlib and GLES2 development libraries when cross-compiling.
 See [Contributing](../CONTRIBUTING.md) for updating an existing checkout.
 
+## Title and main menu
+
+The game opens on the original title picture. Press Enter for the Main Menu, then
+choose **Career**: **Resume Career** goes on with the saved career, **Start New
+Career** begins again with an empty bank and garage and the stock car (it asks
+before it overwrites a saved career). The other Main Menu entries are shown dimmed
+until their modes exist. Escape goes back; on the Main Menu it asks to quit.
+**Quit to Main Menu** in the pause menu, and Quit Game in a shop, come back here.
+`--no-menu` starts straight in free roam.
+
 ## Pick a car or start a race
 
-With no track option, OpenUG2 starts in free roam on `STREAML4RA`. The asset HUD
+With no track option, OpenUG2 starts in free roam on `STREAML4RA`, after the main
+menu. The asset HUD
 and the stock drivetrain are on by default; `--no-hud` and `--no-drivetrain`
 turn them off.
 

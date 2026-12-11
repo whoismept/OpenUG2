@@ -67,7 +67,7 @@ Validation: `make ugui-test`. The test is
 `src/career.h` keeps a bank balance and per-event results (best place, wins,
 starts) in `career.sav` beside `camera.cfg`. Finishing an authored event records
 the result and banks a payout for first place; the free-roam HUD Bank shows the
-balance. `--no-career` and every capture run leave it out. It is OpenUG2's own
+balance. `--no-career` and every capture run except `--menu` ones leave it out. It is OpenUG2's own
 state: payouts and the starting balance are guesses (`PROVENANCE.md` CAR-01..04),
 nothing is read from or written to the retail profile's career region, and it
 has no stages or unlocks yet. `make career-test` needs no game data.
@@ -159,18 +159,37 @@ The PC language files have a 16-byte string-table header; the reader accepted on
 the 32-byte form, so every authored screen showed its English fallback texts. Both
 forms are read now.
 
-## Contract still needed for New Game / Continue
+## Title, main menu and career start
 
-Before connecting gameplay or profile writes, establish from reviewed evidence:
+The game opens on the front end (`src/main_menu.c`), built from the authored
+packages through the same `gui_view` code as the shops (PROVENANCE FE-01):
+`UG_LS_Splash.fng` (the title picture, "Press Enter Key"), then `UI_Main.fng`
+and `UI_StartCareer.fng`. Both menus are the standard icon carousel
+(`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
+`gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
+Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
+language labels; only Career has an engine mode, so the others stay at the
+carousel's disabled alpha and focus skips them. The Career screen lists Resume
+Career (when a career is saved), Start New Career and Load Career (disabled: the
+engine keeps no profiles). Escape goes back; on the Main Menu it asks
+"Are you sure you want to quit?", and Start New Career over a saved career asks
+"Overwrite Existing Save Game?" (both `GenericDialog_SMALL`, Yes / No). The PC
+button bar sits under both menus (Continue and Quit Game; Back on the Career
+screen). Behind the menus the car stands on its turntable in the retail
+`FRONTEND/PLATFORMS/Showroom.BIN` room, framed by the whole-car shop preset.
 
-1. Which application-controlled items belong to each main/career screen,
-   including their exact icon and language keys, visibility and availability.
-2. Which authored message means each action, its target and transition timing,
-   and the package opened when a career/profile already exists or is absent.
-3. The profile-selection, replacement and cancellation rules and the connection
-   to a verified start/load operation. Preserve unknown career payload fields.
-4. The platform/showroom scene and camera/environment bindings behind the UI.
-   A black backdrop in an inspection view does not establish a retail backdrop.
+Resume Career goes to the city where the car stands. Start New Career empties
+`career.sav` and `garage.sav`, puts the car back to stock and back at the start
+of the city. Quit to Main Menu in the pause menu (a race in progress ends
+unrecorded) and Quit Game in a shop come back to the Main Menu. `--no-menu`
+starts in free roam as before; captures skip the front end unless `--menu N`
+(0 title, 1 main menu, 2 career) asks for a screen, and `--menu-keys` then
+presses l / r / e(nter) / b(ack), one every 10 frames.
+
+Still open: the starting car (the retail career has the player choose one; the
+new career keeps the car it was started with, made stock), the Options, Quick
+Race and Customize modes behind their Main Menu entries, profiles, and the
+retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
 are not decoded unlock counters, and its opening-car/district information is not
