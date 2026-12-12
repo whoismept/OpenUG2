@@ -418,11 +418,9 @@ int shop_ui_focus_item(const ShopUi *u) {
     int f = u->menu->kind == SHOP_CARLOT ? u->lot : u->off + u->car.cur;
     return f >= 0 && f < u->menu->cat[u->cat].count ? u->menu->cat[u->cat].first + f : -1;
 }
-static int focused(const ShopUi *u);
-int shop_ui_focus_cat(const ShopUi *u) {
-    if (!u || !u->menu) return -1;
-    int c = u->shown == SU_CATEGORY ? focused(u) : u->shown == SU_ITEMS ? u->cat : -1;
-    return c >= 0 && c < u->menu->ncat ? c : -1;
+int shop_ui_open_cat(const ShopUi *u) {
+    if (!u || !u->menu || u->shown != SU_ITEMS) return -1;
+    return u->cat >= 0 && u->cat < u->menu->ncat ? u->cat : -1;
 }
 void shop_ui_close(ShopUi *u) {
     if (!u) return;
