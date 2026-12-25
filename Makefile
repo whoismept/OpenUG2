@@ -94,12 +94,6 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 	./build/hud_race_test
 .PHONY: hud-race-test
 
-shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
-	./build/shop_bar_test
-.PHONY: shop-bar-test
-
 # Road routing, route projection and optional player-asset checks.
 SRC += src/gps_retail.c src/road_sectors.c src/gps_guide.c
 HDRS += src/gps_retail.h src/road_sectors.h src/gps_guide.h src/gps_marker.h
