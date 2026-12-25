@@ -59,6 +59,15 @@ static void fields(void) {
     assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"WINNER"));
     s.race_phase=HUD_RACE_FAILED;s.engine_failed=1;
     assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"ENGINE BLOWN"));
+    s.knocked_out=1;s.notice="old notice";s.engine_failed=0;
+    for(int i=0;i<600;i++) {
+        s.elapsed_seconds=i;
+        assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"KNOCKED OUT"));
+    }
+    s.knocked_out=0;s.notice=NULL;
+    s.lap_knockout=1;
+    assert(hud_race_text(&s,HR_LAP_LABEL,out)&&!strcmp(out,"Lap KO"));
+    s.lap_knockout=0;
     s.have_race_time=0;assert(!hud_race_text(&s,HR_TIME,out));
 }
 static void put32(unsigned char*p,unsigned x){for(int i=0;i<4;i++)p[i]=(unsigned char)(x>>(8*i));}

@@ -79,7 +79,7 @@ int hud_race_text(const HudState *s,int field,char out[64]) {
     case HR_POSITION:if(position)snprintf(out,64,"%d",s->position);break;
     case HR_ORDINAL:if(position){int x=s->position%100;snprintf(out,64,"%s",x>=11&&x<=13?"th":x%10==1?"st":x%10==2?"nd":x%10==3?"rd":"th");}break;
     case HR_CARS:if(position)snprintf(out,64,"/%d",s->cars);break;
-    case HR_LAP_LABEL:if(s->race_kind!=N2_RACE_DRAG)snprintf(out,64,"%s",s->circuit?"Laps":"Complete");break;
+    case HR_LAP_LABEL:if(s->race_kind!=N2_RACE_DRAG)snprintf(out,64,"%s",s->lap_knockout?"Lap KO":s->circuit?"Laps":"Complete");break;
     case HR_LAP:
         if(s->race_kind==N2_RACE_DRAG)break;
         if(s->circuit&&s->lap>0&&s->laps>0)snprintf(out,64,"%d",s->lap>s->laps?s->laps:s->lap);
@@ -89,7 +89,8 @@ int hud_race_text(const HudState *s,int field,char out[64]) {
     case HR_TIME_LABEL:if(s->have_race_time&&s->race_kind!=N2_RACE_DRIFT)snprintf(out,64,"Time:");break;
     case HR_TIME:if(s->have_race_time&&s->race_kind!=N2_RACE_DRIFT)hud_race_time(s->elapsed_seconds,out);break;
     case HR_BANNER:
-        if(s->notice && s->notice[0])snprintf(out,64,"%s",s->notice);
+        if(s->knocked_out)snprintf(out,64,"KNOCKED OUT");
+        else if(s->notice && s->notice[0])snprintf(out,64,"%s",s->notice);
         else if(s->race_phase==HUD_RACE_COUNTDOWN&&isfinite(s->countdown_seconds)&&s->countdown_seconds>0&&s->countdown_seconds<=3)
             snprintf(out,64,"%d",(int)ceil(s->countdown_seconds));
         else if(s->race_phase==HUD_RACE_RUNNING&&s->have_race_time&&s->elapsed_seconds>=0&&s->elapsed_seconds<.4)snprintf(out,64,"GO!");

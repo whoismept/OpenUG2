@@ -47,6 +47,7 @@ typedef struct {
     int catch_up;           /* off, on */
     int laps;               /* count - 1, of up to MM_MAX_LAPS */
     int traffic;            /* none, low, medium, high */
+    int lap_knockout;       /* Circuit only: off, on; distance follows the field */
 } MmRace;
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */
