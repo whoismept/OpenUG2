@@ -177,4 +177,3 @@ void nis_car_path_sample(const NisCarPath *p, int tick, float pos[3], float *yaw
     /* yaw about +z of quaternion (x, y, z, w) */
     *yaw = atan2f(2.0f * (q[3] * q[2] + q[0] * q[1]), 1.0f - 2.0f * (q[1] * q[1] + q[2] * q[2]));
 }
-
