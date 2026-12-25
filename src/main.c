@@ -30,6 +30,7 @@
 #include "render.h"
 #include "rhi.h"
 #include "physics.h"
+#include "race_rules.h"
 #include "drive_stage1.h"
 #include "drive_trace.h"
 #include "player_motion.h"
@@ -13201,6 +13202,8 @@ int main(int argc, char **argv) {
             }
             hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
                       !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":shop_notice;
+            if(event_race && hs.race_kind==N2_RACE_DRAG && race_state==1 && drag_gear.feedback_seconds>0)
+                hs.notice=rr_drag_grade_text(drag_gear.shift_quality);
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
