@@ -10469,13 +10469,16 @@ int main(int argc, char **argv) {
         else if (!career_recorded) {
             career_recorded = 1; career_pay = 0;
             if (career_on && world.city.race.active && !quick_ev) {
-                int pay = career_race_result(&career, world.city.ev[world.city.race.ev].id,
-                    world.city.race.kind, finish_place, world.city.race.failed);
+                shop_prices_load(dataroot);
+                ShopProgress g = shop_progress_of(&career);
+                int ev = g_career_race_ev >= 0 && g_career_race_ev < g_career_data.nev ? g_career_race_ev
+                       : shop_career_event_for(&g_career_data, &g, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
+                int paid = ev >= 0 ? ev : shop_career_event_repeat(&g_career_data, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
+                int pay = career_race_result_purse(&career, world.city.ev[world.city.race.ev].id,
+                    world.city.race.kind, finish_place, world.city.race.failed,
+                    paid >= 0 ? g_career_data.ev[paid].purse : -1,
+                    paid >= 0 && shop_event_won(g_career_data.ev[paid].hash, &career));
                 if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
-                    shop_prices_load(dataroot);
-                    ShopProgress g = shop_progress_of(&career);
-                    int ev = g_career_race_ev >= 0 && g_career_race_ev < g_career_data.nev ? g_career_race_ev
-                           : shop_career_event_for(&g_career_data, &g, world.city.ev[world.city.race.ev].id, shop_event_won, &career);
                     if (ev >= 0) {
                         char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
                         career_grant(&career, key);
