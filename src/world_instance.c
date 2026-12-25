@@ -1164,7 +1164,7 @@ int world_instance_build_for_event(N2Scene *scene, N2Scene *vista,
     if (!scene || !vista || !track_root || !bundles || bundle_count <= 0 ||
         !isfinite(focus_x) || !isfinite(focus_y) || !isfinite(view_radius) ||
         view_radius < 0.0f || shared_len < 0 ||
-        scenery_event < -1 || scenery_event > 65535) goto cleanup;
+        scenery_event < -6 || scenery_event > 65535) goto cleanup;
 
     for (int i = 0; i < bundle_count; i++) {
         const char *bundle = bundles[i];

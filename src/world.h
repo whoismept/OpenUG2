@@ -105,7 +105,7 @@ typedef struct {
     int enabled;
     float focus_x, focus_y;
     float view_radius;
-    int scenery_event; /* 0 unchanged, -1 free, positive event; load-time preview */
+    int scenery_event; /* 0 unchanged, -1 open, -2-stage career 0..4, positive event */
 } WLoadOptions;
 
 /* Load the navigation graph for the loaded regions from TRACKS/ROUTES<REGION>/

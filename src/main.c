@@ -48,6 +48,7 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
+#include "career_closures.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
@@ -8446,7 +8447,11 @@ int main(int argc, char **argv) {
             (!capture_policy.freeze_motion || resident_route_audit || resident_drive_audit);
         int wanted_scenery=world.city.mode==MODE_RACE_EVENT && world.city.active_ev>=0
             ?world.city.ev[world.city.active_ev].id:runtime_scenery_event;
-        if(world.city.mode==MODE_FREEROAM && !scenery_preview_set)wanted_scenery=-1;
+        if(world.city.mode==MODE_FREEROAM && !scenery_preview_set) {
+            int active=career_on && g_career_data_ok && !quick_ev && !deterministic_sim && !drive_trace_path;
+            ShopProgress progress=shop_progress_of(active?&career:NULL);
+            wanted_scenery=career_closure_event(active,-1,progress.stage);
+        }
         if(resident_enabled && wanted_scenery!=resident_args.scenery_event) {
             world_resident_job_cancel(&resident_job);
             world_resident_free(candidate_resident);candidate_resident=NULL;
