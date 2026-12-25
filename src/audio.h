@@ -117,6 +117,10 @@ SDL_AudioDeviceID audio_init(void);
 void audio_menu_start(SDL_AudioDeviceID device, const char *root);
 void audio_menu_volume(float gain);
 void audio_menu_stop(void);
+/* Optional collision samples. Game thread: start after audio_init, stop
+ * before closing the device. Missing banks retain the synthesized thud. */
+void audio_race_start(SDL_AudioDeviceID device, const char *root);
+void audio_race_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */

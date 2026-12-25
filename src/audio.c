@@ -1,6 +1,7 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
 #include "sfx_fe.h"
+#include "sfx_game.h"
 #include "gui_nav.h"
 #include <assert.h>
 #include <math.h>
@@ -59,6 +60,30 @@ void audio_menu_stop(void) {
     SDL_UnlockAudioDevice(menu_device);
     menu_device = 0;
     sfx_fe_destroy(sounds);
+}
+
+/* Race clips are decoded before publication and detached before destruction. */
+static SfxGame *race_sounds;
+static SDL_AudioDeviceID race_device;
+
+void audio_race_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || race_device) return;
+    SfxGame *sounds = sfg_create(root, 44100);
+    if (!sounds) return;
+    SDL_LockAudioDevice(device);
+    race_sounds = sounds;
+    race_device = device;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_race_stop(void) {
+    if (!race_device) return;
+    SDL_LockAudioDevice(race_device);
+    SfxGame *sounds = race_sounds;
+    race_sounds = NULL;
+    SDL_UnlockAudioDevice(race_device);
+    race_device = 0;
+    sfg_destroy(sounds);
 }
 
 /* band center RPMs (idle / powerband / scream) */
@@ -450,6 +475,8 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     EngineSynthState *e = &g_engine;
     float target = e->target_rpm, load = e->load, master = e->master_volume;
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
+    float new_hit = g_hit;
+    if (race_sounds) hit = g_hit = 0.0f;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */
@@ -617,6 +644,8 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+    SfgInput effects = { new_hit, 1.0f };
+    sfg_render(race_sounds, &effects, out, n);
 }
 
 static void audio_cb(void *ud, Uint8 *stream, int len) {
