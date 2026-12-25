@@ -1025,13 +1025,16 @@ void rhi_gl_flush_params(void) {
     for (uint32_t b = 0; b < g_shaders.block_count[slot]; b++) {
         RhiGlParamBlock *pb = &g_shaders.block[slot][b];
         const RhiParamLayout *l = pb->layout;
+        /* Repeated draws often keep the entire block, including its padding. */
+        if (!memcmp(pb->data, pb->uploaded, l->size)) continue;
         for (uint32_t i = 0; i < l->field_count; i++) {
             const RhiParamField *f = &l->fields[i];
             size_t off = f->offset, n = (size_t)param_size(f->type) * f->count;
             if (pb->location[i] < 0 || !memcmp(pb->data + off, pb->uploaded + off, n)) continue;
             param_upload(f, pb->location[i], pb->data + off);
-            memcpy(pb->uploaded + off, pb->data + off, n);
         }
+        /* Remember unused fields and padding too; neither needs a GL write. */
+        memcpy(pb->uploaded, pb->data, l->size);
     }
 }
 
