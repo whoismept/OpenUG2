@@ -109,8 +109,6 @@ int audio_load_engine_bank(const char *dataroot, int carbank);
  * audio_init. Returns sweeps loaded (1-2), 0 = none (use the .abk bank). */
 int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
-/* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
-SDL_AudioDeviceID audio_init(void);
 /* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
  * Detach before freeing user data; attach/detach wait for an active callback. */
 typedef struct AudioSink {
@@ -119,6 +117,8 @@ typedef struct AudioSink {
 } AudioSink;
 void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
 
+/* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
+SDL_AudioDeviceID audio_init(void);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif

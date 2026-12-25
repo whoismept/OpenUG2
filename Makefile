@@ -711,12 +711,6 @@ gui-frames-test: build/gui_frames_test
 gui-test: gui-art-test gui-view-test gui-frames-test options-menu-test pause-menu-test
 .PHONY: gui-test
 
-shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
-	./build/shop_bar_test
-.PHONY: shop-bar-test
-
 # Intro playback uses the game's renderer and audio device.
 MOVIE_SRC := src/movie_player.c src/vp6.c src/ea_movie.c src/ea_adpcm.c
 MOVIE_HDR := src/movie_player.h src/vp6.h src/ea_movie.h src/ea_adpcm.h src/data_path.h
@@ -740,10 +734,10 @@ movie-pcm-test: tools/movie_pcm_test.c src/movie_pcm.h
 	$(CC) $(CFLAGS) -Isrc tools/movie_pcm_test.c -o build/movie_pcm_test
 	./build/movie_pcm_test
 
-data-path-test: tools/data_path_test.c src/data_path.h
+movie-path-test: tools/movie_path_test.c src/data_path.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/data_path_test.c -o build/data_path_test
-	./build/data_path_test
+	$(CC) $(CFLAGS) -Isrc tools/movie_path_test.c -o build/movie_path_test
+	./build/movie_path_test
 
 boot-sequence-test: tools/boot_sequence_test.c tools/synth_movie.h src/boot_sequence.c src/movie_screen.c src/movie_pcm.h $(MOVIE_SRC) $(MOVIE_HDR) src/boot_sequence.h src/movie_screen.h
 	@mkdir -p build
@@ -771,8 +765,8 @@ audio-sink-test: tools/audio_sink_test.c src/audio.c src/audio.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/audio_sink_test.c -o build/audio_sink_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/audio_sink_test
 
-movie-test: audio-sink-test movie-input-test movie-pcm-test boot-sequence-test data-path-test vp6-test ea-adpcm-test movie-player-test
-.PHONY: audio-sink-test movie-test movie-input-test movie-pcm-test boot-sequence-test data-path-test vp6-test ea-adpcm-test movie-player-test
+movie-test: audio-sink-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test
+.PHONY: audio-sink-test movie-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test
 
 # Approved Stage-2 synthetic vectors and full-vector boundary checks (no assets/GL).
 STAGE2_VECTORS ?= docs/cleanroom-driving-physics/stage2/test-vectors
