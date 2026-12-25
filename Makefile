@@ -57,13 +57,22 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/shop_performance.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
+
+shop-performance-test: build/shop_performance_test
+	./build/shop_performance_test
+.PHONY: shop-performance-test
+
+SHOP_PERFORMANCE_TEST_SRC := src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/drivetrain.c src/braking.c src/resistance.c src/physics.c src/camera.c
+build/shop_performance_test: tools/shop_performance_test.c src/main.c $(SHOP_PERFORMANCE_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_performance_test.c $(SHOP_PERFORMANCE_TEST_SRC) -o $@ -lm -lz
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build

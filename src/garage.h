@@ -25,6 +25,7 @@ typedef struct {
     int neon_on; float neon[3];
     int rim_on; float rim[3];
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
+    int performance[10];         /* SHOP_PERF_*: additional categories, 0 stock */
     int engine, gearbox;         /* -1 unchanged, 0..3 */
     int spec[5];                 /* Car Specialties (SPEC_*): -1 unchanged, else the option */
 } GarageFit;
@@ -93,7 +94,10 @@ static int garage_save(const Garage *g, const char *path) {
                 x->wheel_brand, x->wheel_style, x->paint_on, x->paint[0], x->paint[1], x->paint[2],
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
-        fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " spec %d %d %d %d %d", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " performance");
+        for (int c = 0; c < 10; c++) fprintf(f, " %d", x->performance[c]);
+        fputc('\n', f);
     }
     int ok = !ferror(f);
     if (fclose(f) != 0) ok = 0;
@@ -136,6 +140,15 @@ static int garage_load(Garage *g, const char *path) {
                          &x.vinyl, &x.engine, &x.gearbox) != 17) ok = 0;
         const char *sp = ok ? strstr(p, " spec ") : NULL;   /* optional: files before the specialties lack it */
         if (sp && sscanf(sp, " spec %d %d %d %d %d", &x.spec[0], &x.spec[1], &x.spec[2], &x.spec[3], &x.spec[4]) != 5) ok = 0;
+        const char *pp = ok ? strstr(p, " performance") : NULL;
+        if (pp) {
+            pp += strlen(" performance");
+            for (int c = 0; ok && c < 10; c++) {
+                n = 0;
+                if (sscanf(pp, "%d%n", &x.performance[c], &n) != 1 || x.performance[c] < 0 || x.performance[c] > 3) ok = 0;
+                pp += n;
+            }
+        }
         for (int s = 0; ok && s < 5; s++) if (x.spec[s] < -1 || x.spec[s] > 63) ok = 0;
         if (ok && (x.kit < -1 || x.engine < -1 || x.engine > 3 || x.gearbox < -1 || x.gearbox > 3 ||
                    !garage_colour_ok(x.paint) || !garage_colour_ok(x.neon) || !garage_colour_ok(x.rim))) ok = 0;

@@ -215,10 +215,10 @@ typedef struct {
     int vinyl_catalog_request, vinyl_catalog_ready;
     char vinyl_status[128];
 
-    /* Blue shop: decoded GLOBALB package levels for the active car. The power
-       curves and four transmissions are source data; category ownership/save
-       data is a separate player-profile concern. */
+    /* Blue shop: fitted package levels and source-derived power/gearbox
+       summaries for the active car. Ownership is stored in the profile. */
     int perf_source_available;
+    int perf_level[10], perf_available[10]; /* additional SHOP_PERF_* levels and available tier bits */
     int perf_power_level, perf_transmission_level; /* 0 stock, 1..3 upgrades */
     float perf_peak_kw[4], perf_final_drive[4];
     int perf_gears[4];

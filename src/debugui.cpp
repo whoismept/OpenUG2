@@ -384,25 +384,20 @@ extern "C" void dbgui_frame(void) {
         }
         if (shop_tab("Performance", ImVec4(0.4f, 0.65f, 1, 1))) {
             ImGui::TextUnformatted("Blue / Performance Shop");
-            const bool stock_drive=g_dbg.perf_stock_drivetrain!=0;
-            if(stock_drive)ImGui::TextWrapped("Stock drivetrain active. Latest driving setup is preserved; package upgrades are not composed in this mode.");
+            ImGui::TextWrapped("Installed packages are composed into the driving setup. Brake, suspension and tire packages require the dynamic drivetrain.");
             const char *levels[]={"Stock","Street / L1","Pro / L2","Extreme / L3"};
             if(ImGui::CollapsingHeader("Engine / ECU / induction",ImGuiTreeNodeFlags_DefaultOpen)){
                 if(g_dbg.perf_source_available){
-                    int level=stock_drive?0:g_dbg.perf_power_level;
-                    ImGui::BeginDisabled(stock_drive);
-                    if(ImGui::Combo("Combined power curve",&level,levels,4))g_dbg.perf_power_level=level;
-                    ImGui::EndDisabled();
-                    ImGui::Text("Peak power: %.1f kW",g_dbg.perf_peak_kw[level]);
+                    int level=g_dbg.perf_power_level;
+                    if(ImGui::Combo("Engine package",&level,levels,4))g_dbg.perf_power_level=level;
+                    ImGui::Text("Source peak power: %.1f kW",g_dbg.perf_peak_kw[level]);
                 }else ImGui::TextDisabled("No validated power record for this car.");
-                ImGui::TextWrapped("Individual engine, ECU, turbo, intake, fuel and exhaust packages need verified product mapping. No separate effects are invented.");
+                ImGui::TextWrapped("Engine packages use the engine target curve. ECU and turbo packages have separate shop levels.");
             }
             if(ImGui::CollapsingHeader("Transmission",ImGuiTreeNodeFlags_DefaultOpen)){
                 if(g_dbg.perf_source_available){
-                    int t=stock_drive?0:g_dbg.perf_transmission_level;
-                    ImGui::BeginDisabled(stock_drive);
+                    int t=g_dbg.perf_transmission_level;
                     if(ImGui::Combo("Gearbox package",&t,levels,4))g_dbg.perf_transmission_level=t;
-                    ImGui::EndDisabled();
                     ImGui::Text("%d gears, final drive %.3f",g_dbg.perf_gears[t],g_dbg.perf_final_drive[t]);
                 }else ImGui::TextDisabled("No validated gearbox record for this car.");
             }
