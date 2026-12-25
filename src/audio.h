@@ -111,6 +111,9 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
+struct MusicPlayer;
+/* Main thread; device lock is held only while publishing the pointer. */
+void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif
