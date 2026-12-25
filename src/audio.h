@@ -111,6 +111,14 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
+/* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
+ * Detach before freeing user data; attach/detach wait for an active callback. */
+typedef struct AudioSink {
+    void (*fill)(void *user, int16_t *out, int frames);
+    void *user;
+} AudioSink;
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
+
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif
