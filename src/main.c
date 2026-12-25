@@ -51,6 +51,7 @@
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
+#include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
@@ -7198,6 +7199,7 @@ int main(int argc, char **argv) {
     /* The front end (main_menu.h): title, main menu and career screens over the showroom, at start and
        after Quit to Main Menu. Captures and audits skip it unless --menu asks for a screen. */
     MainMenu *main_menu = NULL; int menu_failed = 0, career_saved = 0;
+    static LapRecords laps; char laps_file[512] = ""; int laps_writable = 0; LapTimer lap_timer = {0};
     /* Quick Race: the event being raced (0: none), its start still waiting for the region's scene, and where
        the career's car stood. race_over_pending ends a career or quick race's result screen. */
     static MmTrack quick_track[160]; static MmCar quick_car[256]; static int quick_car_index[256]; int nquick_track = -1, nquick_car = 0;
@@ -7227,6 +7229,9 @@ int main(int argc, char **argv) {
         char *slash = strrchr(g_garage_file, '/');
         if (slash && (size_t)(slash + 1 - g_garage_file) + 11 < sizeof g_garage_file) {
             strcpy(slash + 1, "garage.sav");
+            snprintf(laps_file, sizeof laps_file, "%.*slaps.sav", (int)(slash + 1 - g_garage_file), g_garage_file);
+            laps_writable = lap_records_load(&laps, laps_file) >= 0;
+            if (!laps_writable) fprintf(stderr, "Laps: %s is unreadable; records are not saved over it.\n", laps_file);
             int gl = garage_load(&g_garage, g_garage_file);
             g_garage_on = gl >= 0;
             if (gl < 0) fprintf(stderr, "Garage: %s is unreadable; installed parts are not saved over it.\n", g_garage_file);
@@ -9106,7 +9111,7 @@ int main(int argc, char **argv) {
                             if (!g_gdata || !n2_event_info(g_gdata, g_glen, id, &info) || info.kind == N2_RACE_UNKNOWN || info.length <= 0) continue;
                             if (!event_region(troot, tracklist, ntrack, id, region, sizeof region)) continue;
                             quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length,
-                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill) };
+                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill), "" };
                         }
                         static ShopMenu all; shop_menu_begin(&all, 0, SHOP_CARLOT); shop_menu_category(&all, "Cars");
                         for (int k = 0; k < ncars && nquick_car < 256; k++) {
@@ -9123,6 +9128,11 @@ int main(int argc, char **argv) {
                         printf("Quick Race: %d tracks, %d cars\n", nquick_track, nquick_car);
                     }
                     int first_car = 0; for (int k = 0; k < nquick_car; k++) if (quick_car_index[k] == selcar) first_car = k;
+                    for (int k = 0; k < nquick_track; k++) {
+                        double best = lap_record(&laps, quick_track[k].id); char text[64] = "";
+                        if (best > 0) hud_race_time(best, text);
+                        snprintf(quick_track[k].best, sizeof quick_track[k].best, "%.15s", text);
+                    }
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
@@ -10417,6 +10427,14 @@ int main(int argc, char **argv) {
         hud_race_clock_step(&hud_race_clock,
             world.city.race.active?world.city.race.ev:ai_race?world.city.nev:-1,
             race_prepare_pending?0:race_state,1.0/PHYS_TICKRATE);
+        {   /* the player's lap records; drifting is scored instead */
+            const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
+            double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
+            if (lap > 0 && lap_record_offer(&laps, world.city.ev[R->ev].id, lap)) {
+                printf("lap record: track %d, %.2f s\n", world.city.ev[R->ev].id, lap);
+                if (laps_writable) { cam_mkdir_parents(laps_file); if (!lap_records_save(&laps, laps_file)) fprintf(stderr, "Laps: could not write %s\n", laps_file); }
+            }
+        }
         /* race state machine: countdown -> racing -> finished */
         racetimer++;
         if (race_state == 0 && !race_prepare_pending && racetimer >= COUNTDOWN) {

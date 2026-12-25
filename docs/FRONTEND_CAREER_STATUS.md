@@ -198,7 +198,8 @@ Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRModeOptions.fng` (opponents
 difficulty, catch up), `UI_QRTrackSelect.fng`, `UI_QRTrackOptions.fng` (laps on a
 circuit, traffic level where the mode has traffic; passed over when neither applies)
 and `UI_QRCarSelect.fng` (PROVENANCE FE-02). The settings last until the game is
-closed and touch no career race. The tracks are the named race events of
+closed and touch no career race. The list's Best Lap comes from `laps.sav`, kept
+beside `career.sav` for every finished lap or run except drifting. The tracks are the named race events of
 GLOBALB whose routes are installed, across all regions; each shows its own
 `TRACKS/TRACKMAP<id>.BIN` picture, type and length. The car under the cursor
 stands on the turntable, with its stored setup when it has one. A race in another
@@ -218,8 +219,8 @@ starts in free roam as before; captures skip the front end unless `--menu N`
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
-garage and the first races as authored events), lap records and the reverse track
-direction of Quick Race, the
+garage and the first races as authored events), the reverse track direction
+of Quick Race, the
 Customize mode behind its Main Menu entry, profiles, and the
 retail front-end music and camera animation.
 

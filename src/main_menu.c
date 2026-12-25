@@ -591,7 +591,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
             snprintf(m->length, sizeof m->length, "%.1f %s", m->tracks[track].metres / 1000.0, gv_text(&m->assets, 0xB5D640B1u, "km"));
             gv_set_text(&m->scr, N_TR_TYPE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
             gv_set_text(&m->scr, N_TR_LENGTH, m->length);
-            gv_set_text(&m->scr, N_TR_BEST, "--");       /* no lap records are kept */
+            gv_set_text(&m->scr, N_TR_BEST, m->tracks[track].best[0] ? m->tracks[track].best : "--");
         }
         ug_scene_relayout(&m->scr.scene);
         return done;

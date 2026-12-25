@@ -32,7 +32,11 @@ typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRAC
 typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
-typedef struct { int id, kind, metres, circuit, traffic; } MmTrack;   /* circuit: driven in laps; traffic: its races have any */
+typedef struct {
+    int id, kind, metres;
+    int circuit, traffic;   /* driven in laps; its races have traffic */
+    char best[16];          /* the player's best lap, empty when there is none */
+} MmTrack;
 typedef struct { char name[32]; float stat[3]; int has_stat; } MmCar;   /* stat: acceleration, top speed, handling, 0..1 */
 
 /* Quick Race's settings, each an index into the texts its row shows. */
