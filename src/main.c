@@ -2862,38 +2862,9 @@ static void shop_performance_levels(int level[SHOP_PERF_CATS]) {
     level[SHOP_PERF_ENGINE] = g_dbg.perf_power_level;
     level[SHOP_PERF_TRANSMISSION] = g_dbg.perf_transmission_level;
 }
-static int shop_performance_live_effect(const ShopPerformanceCar *a, const ShopPerformanceCar *b, int cat, int chassis) {
-    if (!chassis && (cat == SHOP_PERF_WEIGHT || cat == SHOP_PERF_TURBO || cat == SHOP_PERF_ECU)) {
-        /* Legacy thrust is capped. Do not sell a mass/curve change that the current
-         * engine/gearbox and that cap would completely hide in ordinary driving. */
-        PhysVehicle before = phys_vehicle_from_source(&a->legacy, g_dbg.perf_power_level, g_dbg.perf_transmission_level, 0, 0, 0, 0);
-        PhysVehicle after = phys_vehicle_from_source(&b->legacy, g_dbg.perf_power_level, g_dbg.perf_transmission_level, 0, 0, 0, 0);
-        return before.accel != after.accel;
-    }
-    return shop_performance_effect(a, b, cat, chassis);
-}
 static void shop_performance_available(void) {
-    int chassis = g_stage1_requested && g_stage1.ready;
-    memset(g_dbg.perf_available, 0, sizeof g_dbg.perf_available);
-    int level[SHOP_PERF_CATS] = {0}; ShopPerformanceCar stock;
-    if (!shop_performance_read(&g_performance_source, &g_prices, level, chassis, &stock)) return;
-    for (int i = 0; i < SHOP_PERFORMANCE_COUNT; i++) {
-        const ShopPerformanceCategory *c = &shop_performance_categories[i];
-        if (c->chassis && !chassis) continue;
-        ShopPerformanceCar previous = stock;
-        for (int l = 1; l <= 3; l++) {
-            ShopPerformanceCar fitted;
-            level[c->cat] = l;
-            if (shop_perf_price(&g_prices, c->cat, l) >= 0 &&
-                shop_performance_read(&g_performance_source, &g_prices, level, chassis, &fitted) &&
-                shop_performance_live_effect(&stock, &fitted, c->cat, chassis) &&
-                shop_performance_live_effect(&previous, &fitted, c->cat, chassis)) {
-                g_dbg.perf_available[c->cat] |= 1 << l;
-                previous = fitted;
-            }
-        }
-        level[c->cat] = 0;
-    }
+    shop_performance_options(&g_performance_source, &g_prices, g_stage1_requested && g_stage1.ready,
+        g_dbg.perf_power_level, g_dbg.perf_transmission_level, g_dbg.perf_available);
 }
 static int shop_performance_can_fit(const ShopItem *it) {
     if (it->a < 0 || it->a >= SHOP_PERF_CATS || it->b < 0 || it->b > 3) return 0;
@@ -2905,7 +2876,7 @@ static int shop_performance_can_fit(const ShopItem *it) {
     if (!shop_performance_read(&g_performance_source, &g_prices, level, chassis, &before)) return 0;
     level[it->a] = it->b;
     return shop_performance_read(&g_performance_source, &g_prices, level, chassis, &after) &&
-        shop_performance_live_effect(&before, &after, it->a, chassis);
+        shop_performance_live_effect(&before, &after, it->a, chassis, g_dbg.perf_power_level, g_dbg.perf_transmission_level);
 }
 static void shop_performance_refresh(const float velocity[2], float heading) {
     static int applied[SHOP_PERF_CATS], applied_chassis;
@@ -2916,18 +2887,7 @@ static void shop_performance_refresh(const float velocity[2], float heading) {
     if (!shop_performance_read(&g_performance_source, &g_prices, level, chassis, &fitted)) return;
     g_vehicle_source = fitted.legacy;
     for (int l = 0; l <= 3; l++) g_dbg.perf_peak_kw[l] = source_peak_kw(&fitted.legacy, l);
-    if (chassis) {
-        /* Preserve the supplied host policy; reset motion with the new tuning.
-         * Shop entry requires low speed. Car switches already reset it. */
-        g_stage1.drivetrain.car = fitted.drive;
-        g_stage1.resistance_car = fitted.resistance;
-        g_stage1.drivetrain.brakes.car = fitted.brakes;
-        g_stage1.lateral_car = fitted.lateral;
-        g_stage1.inverse_yaw_inertia = 1 / lat_inertia(fitted.drive.mass, fitted.lateral.dimensions);
-        g_stage1.contacts.car = fitted.contacts;
-        g_stage1.body_car = fitted.body;
-        stage1_drive_reset(&g_stage1, velocity, heading);
-    }
+    if (chassis) shop_performance_drive_apply(&g_stage1, &fitted, velocity, heading);
     memcpy(applied, level, sizeof applied); applied_chassis = chassis; g_performance_dirty = 0;
 }
 /* S5-11 world contact source. The scene selects the support height/normal; the

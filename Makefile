@@ -65,15 +65,6 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
-shop-performance-test: build/shop_performance_test
-	./build/shop_performance_test
-.PHONY: shop-performance-test
-
-SHOP_PERFORMANCE_TEST_SRC := src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/drivetrain.c src/braking.c src/resistance.c src/physics.c src/camera.c
-build/shop_performance_test: tools/shop_performance_test.c src/main.c $(SHOP_PERFORMANCE_TEST_SRC) $(HDRS)
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_performance_test.c $(SHOP_PERFORMANCE_TEST_SRC) -o $@ -lm -lz
-
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
@@ -85,6 +76,15 @@ shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
 .PHONY: shop-test
+
+shop-performance-test: build/shop_performance_test
+	./build/shop_performance_test
+.PHONY: shop-performance-test
+
+SHOP_PERFORMANCE_TEST_SRC := src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/drivetrain.c src/braking.c src/resistance.c src/physics.c src/camera.c
+build/shop_performance_test: tools/shop_performance_test.c src/main.c $(SHOP_PERFORMANCE_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/shop_performance_test.c $(SHOP_PERFORMANCE_TEST_SRC) -o $@ -lm -lz
 
 shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	@mkdir -p build

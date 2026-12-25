@@ -144,10 +144,12 @@ static int garage_load(Garage *g, const char *path) {
         if (pp) {
             pp += strlen(" performance");
             for (int c = 0; ok && c < 10; c++) {
-                n = 0;
-                if (sscanf(pp, "%d%n", &x.performance[c], &n) != 1 || x.performance[c] < 0 || x.performance[c] > 3) ok = 0;
-                pp += n;
+                pp += strspn(pp, " \t\r\n");
+                if (*pp < '0' || *pp > '3') { ok = 0; break; }
+                x.performance[c] = *pp++ - '0';
+                if (*pp && !strchr(" \t\r\n", *pp)) ok = 0;
             }
+            if (pp[strspn(pp, " \t\r\n")]) ok = 0;
         }
         for (int s = 0; ok && s < 5; s++) if (x.spec[s] < -1 || x.spec[s] > 63) ok = 0;
         if (ok && (x.kit < -1 || x.engine < -1 || x.engine > 3 || x.gearbox < -1 || x.gearbox > 3 ||

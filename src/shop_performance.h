@@ -5,6 +5,7 @@
 #define OPENUG2_SHOP_PERFORMANCE_H
 #include "shop.h"
 #include "drive_stage1.h"
+#include "physics.h"
 
 typedef struct { int cat, group, chassis; const char *title, *key, *icon; } ShopPerformanceCategory;
 static const ShopPerformanceCategory shop_performance_categories[] = {
@@ -33,13 +34,13 @@ static int shop_performance_source(ShopPerformanceSource *s, const unsigned char
     return 1;
 }
 
-/* Package tiers are cumulative: buying Pro installs Street and Pro's parts.
- * The retail sum/mean/clamp rule is recorded at 0x5a6580; unused axes are -1. */
+/* Tiers are cumulative; unused package axes are -1. */
 static int shop_performance_share(const ShopPriceBook *b, int cat, int tier, int axes, float u[3]) {
     memset(u, 0, 3 * sizeof *u);
-    if (tier < 0 || tier > 3 || !b || (tier && !b->have_perf)) return 0;
+    if (cat < 0 || cat >= SHOP_PERF_CATS || axes < 1 || axes > 3 ||
+        tier < 0 || tier > 3 || !b || (tier && !b->have_perf)) return 0;
     for (int l = 1; l <= tier; l++) {
-        if (!b->nperf[cat][l]) return 0;
+        if (b->nperf[cat][l] < 1 || b->nperf[cat][l] > 4) return 0;
         for (int k = 0; k < b->nperf[cat][l]; k++)
             for (int a = 0; a < axes; a++) {
                 float v = b->perf[cat][l][k].share[a];
@@ -47,10 +48,10 @@ static int shop_performance_share(const ShopPriceBook *b, int cat, int tier, int
                 if (v != -1) u[a] += v;
             }
     }
-    float sum = 0;
-    for (int a = 0; a < axes; a++) { if (!isfinite(u[a])) return 0; sum += u[a]; }
-    if (sum < 0 || sum > axes)
-        for (int a = 0; a < axes; a++) u[a] = fmaxf(0, fminf(1, u[a]));
+    for (int a = 0; a < axes; a++) {
+        if (!isfinite(u[a])) return 0;
+        u[a] = fmaxf(0, fminf(1, u[a]));
+    }
     return 1;
 }
 static void shop_performance_put(unsigned char *r, int at, float value) { memcpy(r + at, &value, 4); }
@@ -114,8 +115,8 @@ static int shop_performance_read(const ShopPerformanceSource *s, const ShopPrice
     }
     ShopPerformanceCar t; memset(&t, 0, sizeof t);
     /* Legacy selects engine/gearbox in physics.c. Its old engine tier arrays
-     * overlap ECU fields; use the engine target at 0x530 with package shares
-     * (0x5a6d00) so buying ECU does not add the same torque twice. Retain the
+     * overlap ECU fields; use the engine target with package shares so
+     * buying ECU does not add the same torque twice. Retain the
      * upstream fallback when package data is missing. */
     if (!n2_global_physics_attr(data, sizeof data, s->name, &t.legacy)) return 0;
     for (int l = 1; l <= 3; l++) {
@@ -149,7 +150,8 @@ static int shop_performance_read(const ShopPerformanceSource *s, const ShopPrice
 /* Preview quantities use the same configured drivetrain as driving. These are
  * upstream comparison bars, not a reconstruction of the retail rating solver. */
 static int shop_performance_stats(const DrvCar *c, float raw[3]) {
-    if (c->gear_count < 1 || c->mass <= 0 || c->wheel_radius[2] <= 0) return 0;
+    if (c->gear_count < 1 || c->gear_count > 6 || !isfinite(c->mass) ||
+        c->mass <= 0 || c->wheel_radius[2] <= 0) return 0;
     float peak = 0, fin = c->rear_share >= .5f ? c->final_rear : c->final_front;
     float first = fabsf(c->ratio[2]), top = fabsf(c->ratio[c->gear_count + 1]), r = c->wheel_radius[2];
     if (fin <= 0 || first <= 0 || top <= 0) return 0;
@@ -157,7 +159,7 @@ static int shop_performance_stats(const DrvCar *c, float raw[3]) {
     raw[0] = peak * first * fin / r / c->mass;
     raw[1] = c->max_rpm * .10471976f * r / (top * fin);
     raw[2] = .5f * (c->mu_peak[0] + c->mu_peak[1]);
-    return 1;
+    return isfinite(raw[0]) && isfinite(raw[1]) && isfinite(raw[2]);
 }
 
 static int shop_performance_effect(const ShopPerformanceCar *a, const ShopPerformanceCar *b, int cat, int chassis) {
@@ -173,6 +175,54 @@ static int shop_performance_effect(const ShopPerformanceCar *a, const ShopPerfor
         memcmp(a->drive.mu_slide, b->drive.mu_slide, sizeof a->drive.mu_slide) != 0);
     default: return 0;
     }
+}
+
+static int shop_performance_live_effect(const ShopPerformanceCar *a, const ShopPerformanceCar *b, int cat, int chassis, int engine, int gearbox) {
+    if (!chassis && (cat == SHOP_PERF_WEIGHT || cat == SHOP_PERF_TURBO || cat == SHOP_PERF_ECU)) {
+        /* Legacy thrust is capped. Do not sell a mass/curve change that the current
+         * engine/gearbox and that cap would completely hide in ordinary driving. */
+        PhysVehicle before = phys_vehicle_from_source(&a->legacy, engine, gearbox, 0, 0, 0, 0);
+        PhysVehicle after = phys_vehicle_from_source(&b->legacy, engine, gearbox, 0, 0, 0, 0);
+        return before.accel != after.accel;
+    }
+    return shop_performance_effect(a, b, cat, chassis);
+}
+static void shop_performance_options(const ShopPerformanceSource *source, const ShopPriceBook *prices,
+                                     int chassis, int engine, int gearbox, int available[SHOP_PERF_CATS]) {
+    memset(available, 0, SHOP_PERF_CATS * sizeof *available);
+    int level[SHOP_PERF_CATS] = {0}; ShopPerformanceCar stock;
+    if (!shop_performance_read(source, prices, level, chassis, &stock)) return;
+    for (int i = 0; i < SHOP_PERFORMANCE_COUNT; i++) {
+        const ShopPerformanceCategory *c = &shop_performance_categories[i];
+        if (c->chassis && !chassis) continue;
+        ShopPerformanceCar previous = stock;
+        for (int l = 1; l <= 3; l++) {
+            ShopPerformanceCar fitted;
+            level[c->cat] = l;
+            if (shop_perf_price(prices, c->cat, l) >= 0 &&
+                shop_performance_read(source, prices, level, chassis, &fitted) &&
+                shop_performance_live_effect(&stock, &fitted, c->cat, chassis, engine, gearbox) &&
+                shop_performance_live_effect(&previous, &fitted, c->cat, chassis, engine, gearbox) &&
+                (c->cat != SHOP_PERF_BRAKES ||
+                 (fitted.brakes.service >= previous.brakes.service && fitted.brakes.handbrake >= previous.brakes.handbrake))) {
+                available[c->cat] |= 1 << l;
+                previous = fitted;
+            }
+        }
+        level[c->cat] = 0;
+    }
+}
+static void shop_performance_drive_apply(Stage1Drive *drive, const ShopPerformanceCar *fitted,
+                                         const float velocity[2], float heading) {
+    /* Rebuild motion with the fitted tuning and the existing host policy. */
+    drive->drivetrain.car = fitted->drive;
+    drive->resistance_car = fitted->resistance;
+    drive->drivetrain.brakes.car = fitted->brakes;
+    drive->lateral_car = fitted->lateral;
+    drive->inverse_yaw_inertia = 1 / lat_inertia(fitted->drive.mass, fitted->lateral.dimensions);
+    drive->contacts.car = fitted->contacts;
+    drive->body_car = fitted->body;
+    stage1_drive_reset(drive, velocity, heading);
 }
 
 static void shop_performance_menu(ShopMenu *m, const ShopPriceBook *b, const char *car,

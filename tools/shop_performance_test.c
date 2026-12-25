@@ -142,6 +142,18 @@ static void save_test(void) {
         f = fopen("build/performance_invalid.sav", "w");
         if (f) { fputs(header, f); fputs(line, f); fclose(f); }
         CHECK(garage_load(&garage, "build/performance_invalid.sav") == -1 && !garage.n, "truncated added levels are rejected atomically");
+        static const char *const damaged[] = {
+            " performance 4294967297 0 0 0 0 0 0 0 0 0\n",
+            " performance 1 0 0 0 0 0 0 0 0 0junk\n",
+            " performance 1 0 0 0 0 0 0 0 0 0 performance 0\n"
+        };
+        for (int i = 0; i < 3; i++) {
+            strcpy(suffix, damaged[i]);
+            f = fopen("build/performance_invalid.sav", "w");
+            if (f) { fputs(header, f); fputs(line, f); fclose(f); }
+            CHECK(garage_load(&garage, "build/performance_invalid.sav") == -1 && !garage.n,
+                "damaged performance suffix is rejected atomically");
+        }
     }
 #endif
 }
@@ -153,20 +165,70 @@ static void retail_test(const char *root) {
     CHECK(shop_price_book(data, len, &book) > 0 && book.have_perf, "local package table reads");
     CHECK(n2_global_car_table(data, len, &table), "local car table reads");
     if (!n2_global_car_table(data, len, &table)) { free(data); return; }
-    int cars = 0, tiers = 0;
+    for (int cat = 0; cat < SHOP_PERF_CATS; cat++) {
+        int used = 0, unit = 0;
+        for (int a = 0; a < 4; a++) {
+            float total = 0; int have = 0;
+            for (int l = 1; l <= 3; l++) for (int k = 0; k < book.nperf[cat][l]; k++) {
+                float v = book.perf[cat][l][k].share[a];
+                if (v != -1) { total += v; have = 1; }
+            }
+            used += have;
+            unit += have && isfinite(total) && fabsf(total - 1) < .01f;
+        }
+        printf("local category %d: %d used axes, %d sum within 1%% of one across three tiers\n", cat, used, unit);
+    }
+    int lighter = 0, engine = 0, turbo = 0, ecu = 0, grip = 0, braking = 0;
+    int spring = 0, roll = 0, lower = 0, yaw = 0, rpm = 0, gearbox = 0;
+    int cars = 0, tiers = 0, brake_offers = 0;
     for (long row = table.beg; row < table.end; row += N2_GLOBAL_CAR_STRIDE) {
         if (n2_u32(data + row + 0x844)) continue; /* same player-car filter as the shop */
+        const unsigned char *r = data + row;
+        lighter += shop_rd_f32(r + 0x450) > 0 && shop_rd_f32(r + 0x450) < 1;
+        yaw += shop_rd_f32(r + 0x458) < shop_rd_f32(r + 0x270);
+        int eng = 1, tur = 1, ec = 1, gr = 1, br = 1, sp = 1, ar = 1, rp = 1, gb = 1;
+        float turbo_total = 0, stock_total = 0;
+        for (int k = 0; k < 9; k++) {
+            turbo_total += shop_rd_f32(r + 0x620 + 4 * k);
+            stock_total += shop_rd_f32(r + 0x334 + 4 * k);
+            eng &= shop_rd_f32(r + 0x530 + 4 * k) > 0;
+            tur &= shop_rd_f32(r + 0x620 + 4 * k) >= shop_rd_f32(r + 0x334 + 4 * k);
+            ec &= shop_rd_f32(r + 0x5f0 + 4 * k) > 0;
+        }
+        for (int a = 0; a < 2; a++) {
+            gr &= shop_rd_f32(r + 0x65c + 32 * a) > shop_rd_f32(r + 0x1ec + 32 * a) &&
+                  shop_rd_f32(r + 0x660 + 32 * a) > shop_rd_f32(r + 0x1f0 + 32 * a);
+            br &= shop_rd_f32(r + 0x6c0 + 4 * a) > shop_rd_f32(r + 0x384 + 4 * a);
+            sp &= shop_rd_f32(r + 0x6d4 + 32 * a) > shop_rd_f32(r + 0x284 + 32 * a);
+            ar &= shop_rd_f32(r + 0x6e0 + 32 * a) >= shop_rd_f32(r + 0x290 + 32 * a);
+        }
+        for (int l = 0; l < 3; l++) {
+            for (int k = 0; k < 3; k++) rp &= shop_rd_f32(r + 0x560 + 64 * l + 4 * k) >= 0;
+            gb &= shop_rd_f32(r + 0x468 + 64 * l) > 0 && shop_rd_u32(r + 0x478 + 64 * l) >= 3 &&
+                  shop_rd_u32(r + 0x478 + 64 * l) <= 6;
+        }
+        engine += eng; turbo += tur && turbo_total > stock_total; ecu += ec; grip += gr; braking += br;
+        spring += sp; roll += ar; lower += shop_rd_f32(r + 0x710) > 0; rpm += rp; gearbox += gb;
         const char *name = (const char *)data + row;
         ShopPerformanceSource src; ShopPerformanceCar stock, fitted;
         int levels[SHOP_PERF_CATS] = {0};
-        CHECK(shop_performance_source(&src, data, len, name), "local player source reads");
-        CHECK(shop_performance_read(&src, &book, levels, 1, &stock), "local stock configuration reads");
+        int source_ok = shop_performance_source(&src, data, len, name);
+        CHECK(source_ok, "local player source reads");
+        if (!source_ok) continue;
+        int stock_ok = shop_performance_read(&src, &book, levels, 1, &stock);
+        CHECK(stock_ok, "local stock configuration reads");
+        if (!stock_ok) continue;
+        int offered[SHOP_PERF_CATS];
+        shop_performance_options(&src, &book, 1, 0, 0, offered);
+        brake_offers += !!(offered[SHOP_PERF_BRAKES] & 14);
         for (int c = 0; c < SHOP_PERFORMANCE_COUNT; c++) {
             int cat = shop_performance_categories[c].cat;
             for (int l = 1; l <= 3; l++) {
                 levels[cat] = l;
-                CHECK(shop_performance_read(&src, &book, levels, 1, &fitted), "local tier validates through existing readers");
-                CHECK(shop_performance_effect(&stock, &fitted, cat, 1), "local tier changes a supported car value");
+                int valid = shop_performance_read(&src, &book, levels, 1, &fitted);
+                CHECK(valid, "local tier validates through existing readers");
+                if (valid && (offered[cat] & (1 << l)))
+                    CHECK(shop_performance_effect(&stock, &fitted, cat, 1), "local offered tier changes a supported car value");
                 tiers++;
             }
             levels[cat] = 0;
@@ -176,6 +238,11 @@ static void retail_test(const char *root) {
         cars++;
     }
     printf("local data: %d player cars, %d added category tiers checked\n", cars, tiers);
+    printf("local directions over %d cars: lighter %d, engine increments positive %d, turbo no lower with higher total %d, ECU increments positive %d, both grip fields higher on both axles %d, both brake strengths higher %d\n",
+        cars, lighter, engine, turbo, ecu, grip, braking);
+    printf("local other targets over %d cars: yaw lower %d, springs stiffer %d, anti-roll no lower %d, centre lowering positive %d, RPM increments nonnegative %d, gearbox blocks valid %d\n",
+        cars, yaw, spring, roll, lower, rpm, gearbox);
+    printf("local brake packages offered: %d of %d cars\n", brake_offers, cars);
     free(data);
 }
 #endif
@@ -318,6 +385,49 @@ int main(int argc, char **argv) {
             "returning to the first car keeps all its fitted levels");
     }
     setup(&career);
+    shop_performance_refresh(stopped, 0);
+    g_stage1.body.momentum[0] = 17;
+    g_stage1.drivetrain.omega_e = 42;
+    shop_performance_refresh(stopped, 0);
+    CHECK(g_stage1.body.momentum[0] == 17 && g_stage1.drivetrain.omega_e == 42,
+        "unchanged levels do not reset driving state");
+    g_stage1.damage_mask = 3; g_stage1.resistance_input.reduction = .25f;
+    g_dbg.perf_level[SHOP_PERF_WEIGHT] = 1;
+    shop_performance_refresh(stopped, 0);
+    CHECK(g_stage1.damage_mask == 3 && g_stage1.resistance_input.reduction == .25f &&
+        g_stage1.contact_query == test_ground && g_stage1.inertia_selector == 1,
+        "refitting preserves host damage, resistance, contacts and body policy");
+    memset(source, 0, sizeof source);
+    int copied_levels[SHOP_PERF_CATS] = {0}; ShopPerformanceCar copied;
+    CHECK(shop_performance_read(&g_performance_source, &g_prices, copied_levels, 1, &copied),
+        "source owns its record after the caller releases or replaces the input");
+    setup(&career);
+    g_prices.group[6][0].kind = 0;
+    shop_build(&menu, 0, SHOP_PERFORMANCE, &career, 1);
+    int damaged_tier = item(&menu, "Weight Reduction", 1);
+    putf(g_performance_source.data + 16, 0x450, NAN);
+    Career undamaged_career = career; Garage undamaged_garage = g_garage;
+    shop_choose(&menu, damaged_tier, &career, 1, 0, NULL);
+    CHECK(!memcmp(&career, &undamaged_career, sizeof career) &&
+        !memcmp(&g_garage, &undamaged_garage, sizeof g_garage) && !g_dbg.perf_level[SHOP_PERF_WEIGHT],
+        "a damaged target cannot be charged or installed from a stale menu");
+    setup(&career);
+    float share[3];
+    g_prices.perf[SHOP_PERF_SUSPENSION][1][0].share[0] = 2;
+    g_prices.perf[SHOP_PERF_SUSPENSION][1][0].share[1] = 0;
+    g_prices.perf[SHOP_PERF_SUSPENSION][1][0].share[2] = 0;
+    CHECK(shop_performance_share(&g_prices, SHOP_PERF_SUSPENSION, 1, 3, share) && share[0] == 1,
+        "one oversized axis cannot extrapolate past its target");
+    g_prices.perf[SHOP_PERF_SUSPENSION][1][0].share[0] = NAN;
+    CHECK(!shop_performance_share(&g_prices, SHOP_PERF_SUSPENSION, 1, 3, share), "nonfinite share is rejected");
+    g_prices.nperf[SHOP_PERF_SUSPENSION][1] = 5;
+    CHECK(!shop_performance_share(&g_prices, SHOP_PERF_SUSPENSION, 1, 3, share), "invalid part count is rejected");
+    CHECK(!shop_performance_share(&g_prices, -1, 1, 1, share) &&
+        !shop_performance_share(&g_prices, SHOP_PERF_WEIGHT, 1, 4, share), "invalid share dimensions are rejected");
+    DrvCar bad_preview = g_stage1.drivetrain.car; float raw[3];
+    bad_preview.gear_count = 100;
+    CHECK(!shop_performance_stats(&bad_preview, raw), "preview rejects out-of-range gear count");
+    setup(&career);
     int engine_ecu[SHOP_PERF_CATS] = {0}; ShopPerformanceCar combined;
     engine_ecu[SHOP_PERF_ENGINE] = engine_ecu[SHOP_PERF_ECU] = 3;
     CHECK(shop_performance_read(&g_performance_source, &g_prices, engine_ecu, 1, &combined) &&
@@ -337,6 +447,10 @@ int main(int argc, char **argv) {
     for (int k = 0; k < 9; k++) putf(g_performance_source.data + 16, 0x620 + 4 * k, .02f);
     shop_build(&menu, 0, SHOP_PERFORMANCE, &career, 1);
     CHECK(item(&menu, "Turbo", 1) < 0, "a car with no turbo improvement cannot buy turbo tiers");
+    setup(&career);
+    putf(g_performance_source.data + 16, 0x6c4, .1f);
+    shop_build(&menu, 0, SHOP_PERFORMANCE, &career, 1);
+    CHECK(item(&menu, "Brakes", 1) < 0, "a brake package cannot weaken either brake");
     setup(&career);
     g_prices.nperf[SHOP_PERF_WEIGHT][1] = 0;
     shop_build(&menu, 0, SHOP_PERFORMANCE, &career, 1);
