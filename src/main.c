@@ -10571,6 +10571,10 @@ int main(int argc, char **argv) {
         int menu_room = main_menu_is_open(main_menu) && main_menu_screen(main_menu) != MM_SPLASH;
         int showroom = menu_room ? shop_platform_load(&shop_room, dataroot, SHOP_PLATFORM_SHOWROOM)
                                  : shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
+        if (showroom) {   /* the turntable is level: the slope and the springs of the street outside stay there */
+            render_dynamic_body = 0;
+            render_up[0] = render_up[1] = 0.0f; render_up[2] = 1.0f;
+        }
         /* camera: menu = slow orbit around the parked car; else chase cam */
         float want[3];
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
@@ -10854,6 +10858,10 @@ int main(int argc, char **argv) {
         rp.p->uUnlit = 0.0f; rp.p->uSpec = 0.0f;   /* world is matte */
         rp.p->uAmbient = g_dbg.ambient; rp.p->uDiffuse = g_dbg.diffuse;
         ug2_vec3(rp.p->uLight, N2_SUN_X, N2_SUN_Y, N2_SUN_Z);
+        if (showroom) {   /* the room's light comes over the camera's left shoulder, whichever way the car faces in the street */
+            float vx = cosf(shop_cam_view), vy = sinf(shop_cam_view), n = 1.0f / sqrtf(0.55f*0.55f + 0.35f*0.35f + 0.75f*0.75f);
+            ug2_vec3(rp.p->uLight, (-0.55f*vx - 0.35f*vy)*n, (-0.55f*vy + 0.35f*vx)*n, 0.75f*n);
+        }
         ug2_copy(rp.p->uCamPos, view_cam, 3);
         render_wet_lights(&rp,world.neighborhood.lights,world.neighborhood.nlights,view_cam,
             g_dbg.night_mode && g_dbg.road_wetness>0 ? g_dbg.light_gain : 0,g_dbg.weather_quality);
@@ -10864,7 +10872,7 @@ int main(int argc, char **argv) {
             skybatch,nsky,probe_pos,g_dbg.car_reflection_detail,g_dbg.car_reflection_rate);
 
         float lamp_model[16],body_up[3]={render_up[0],render_up[1],render_up[2]};
-        if(render_player.ride_ready && (follow_roam_ai || (!sstatic && !capture_policy.freeze_motion)))
+        if(render_player.ride_ready && !showroom && (follow_roam_ai || (!sstatic && !capture_policy.freeze_motion)))
             phys_ride_body_up(&render_player.ride,render_player.head,body_up);
         mat_car(render_player.pos,render_player.head,body_up,car_body_ride,lamp_model);
         if(render_dynamic_body){memcpy(body_up,dynamic_render.axes.up,sizeof body_up);drive_presentation_model(&dynamic_render,car_body_ride-car_ride,lamp_model);}
@@ -11559,7 +11567,7 @@ int main(int argc, char **argv) {
                      grounded wheel stays on its contact while the sprung body
                      heaves, pitches and rolls above it. A single shared height
                      would float or sink tyres on every bump. */
-                  float wzk = wz + (render_player.ride_ready && !sstatic && !capture_policy.freeze_motion ? render_player.ride.compression[k] : 0.0f);
+                  float wzk = wz + (render_player.ride_ready && !showroom && !sstatic && !capture_policy.freeze_motion ? render_player.ride.compression[k] : 0.0f);
                   if(render_dynamic_body){wp[k][0]=dynamic_render.hub[k][0];wp[k][1]=dynamic_render.hub[k][1];wzk=dynamic_render.hub[k][2];}
                   float c=cosf(wang),sn=sinf(wang);
                   if(render_dynamic_body&&!g_dbg.wheel_demo){c=(float)cos(dynamic_render.phase[k]);sn=(float)sin(dynamic_render.phase[k]);}
@@ -11588,7 +11596,9 @@ int main(int argc, char **argv) {
             }
             WGroundHit shadow_ground;
             int neon_lit_turntable = showroom && g_dbg.neon_on && g_dbg.neon_str > 0.001f;   /* the neon fills the shadow (SHOP-07) */
-            if(!player_hidden && !neon_lit_turntable && world_ground_hit(&scene,render_player.pos[0],render_player.pos[1],render_player.pos[2],&shadow_ground)!=WSURF_NONE) {
+            int shadow_on=world_ground_hit(&scene,render_player.pos[0],render_player.pos[1],render_player.pos[2],&shadow_ground)!=WSURF_NONE;
+            if(showroom){shadow_on=1;shadow_ground.z=render_player.pos[2];shadow_ground.normal[0]=shadow_ground.normal[1]=0;shadow_ground.normal[2]=1;}
+            if(!player_hidden && !neon_lit_turntable && shadow_on) {
                 float gp[3]={render_player.pos[0],render_player.pos[1],shadow_ground.z};
                 const N2Scene *rims=nwheelgm>0 && (wheel_brand!=0 || wheel_style!=1)?&wheellib:NULL;
                 int casts=render_car_shadow(&rp,&player_shadow,&car,cgm,stock_wheel,rims,wheelgm,
@@ -11666,7 +11676,9 @@ int main(int argc, char **argv) {
             }
             /* per-mesh: each part wears its own bound texture (body/wheel/...);
                parts with no in-TPK texture get a sensible flat colour by class. */
-            for (int i = 0; !player_hidden && i < ncar; i++) {
+            for (int step = 0; !player_hidden && step < 2*ncar; step++) {   /* the body, then the decals blended over it */
+                int i = step < ncar ? step : step - ncar;
+                if (n2_car_blended_decal(cgm[i].cat, cgm[i].car_material) != (step >= ncar)) continue;
                 int c = cgm[i].cat;
                 int mount = car.meshes[i].car_mount;
                 if (mount == N2_MOUNT_WHEEL) continue; /* complete tier drawn below */
@@ -11835,13 +11847,15 @@ int main(int argc, char **argv) {
                         cull = g_dbg.insp_cull == 1 ? RHI_CULL_BACK : RHI_CULL_FRONT;
 #endif
                     float alpha_test=rp.p->uAlphaTest;
-                    if (tex.id && n2_car_cutout(c, texmode,material)) rp.p->uAlphaTest = 1.0f;
-                    rhi_cmd_bind_pipeline(cpipe.opaque[cull]);
+                    int blended = step >= ncar && tex.id;
+                    if (blended) rp.p->uTextureAlpha = 1.0f;
+                    else if (tex.id && n2_car_cutout(c, texmode,material)) rp.p->uAlphaTest = 1.0f;
+                    rhi_cmd_bind_pipeline(blended ? cpipe.glass : cpipe.opaque[cull]);
                     int door = door_live ? car.meshes[i].car_door : 0;
                     if (door) { ug2_copy(rp.p->uMVP, DoorMVP[door-1], 16); render_model(&rp, DoorModel[door-1]); }
                     render_draw_gpumesh(&cgm[i]); g_dbg.drawn++;
                     if (door) { ug2_copy(rp.p->uMVP, MVPc, 16); render_model(&rp, Model); }
-                    rp.p->uAlphaTest = alpha_test;
+                    rp.p->uAlphaTest = alpha_test; rp.p->uTextureAlpha = 0.0f;
                 }
 #ifdef DEBUG_UI
                 if (insp_on && g_dbg.insp_wire) rhi_cmd_set_wireframe(0);
@@ -11908,8 +11922,10 @@ int main(int argc, char **argv) {
                 }
                 ug2_copy(rp.p->uMVP, AIMVPc, 16);
                 render_model(&rp,AIModel);
-                for (int i = 0; i < draw_nmesh; i++) {
+                for (int step = 0; step < 2*draw_nmesh; step++) {   /* the body, then its decals */
+                    int i=step<draw_nmesh?step:step-draw_nmesh;
                     int c=draw_gpu[i].cat;
+                    if(n2_car_blended_decal(c,draw_gpu[i].car_material)!=(step>=draw_nmesh))continue;
                     int mount=draw_scene->meshes[i].car_mount;
                     int islight=c==N2_CAR_LIGHT||c==N2_CAR_BRAKELIGHT;
                     if(mount==N2_MOUNT_WHEEL||c==N2_CAR_GLASS||
@@ -11969,10 +11985,12 @@ int main(int argc, char **argv) {
                         render_model(&rp,AIModel);
                     } else {
                         float alpha_test=rp.p->uAlphaTest;
-                        if(tex.id&&n2_car_cutout(c,texmode,material))rp.p->uAlphaTest = 1.0f;
-                        rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
+                        int blended=step>=draw_nmesh&&tex.id;
+                        if(blended)rp.p->uTextureAlpha = 1.0f;
+                        else if(tex.id&&n2_car_cutout(c,texmode,material))rp.p->uAlphaTest = 1.0f;
+                        rhi_cmd_bind_pipeline(blended?cpipe.glass:cpipe.opaque[RHI_CULL_NONE]);
                         render_draw_gpumesh(&draw_gpu[i]); g_dbg.drawn++;
-                        rp.p->uAlphaTest = alpha_test;
+                        rp.p->uAlphaTest = alpha_test;rp.p->uTextureAlpha = 0.0f;
                     }
                 }
                 if(g_dbg.show_tires){

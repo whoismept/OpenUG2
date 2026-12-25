@@ -1232,6 +1232,8 @@ static void rim_tier_test(void) {
  * (cutout) texture. Fleet census: 42 such slices; none on painted/glass parts. */
 static void driver_head_cutout_test(void) {
     printf("\n  In-car driver head is alpha-tested\n");
+    chk("a body decal is blended over the paint", n2_car_blended_decal(N2_CAR_BODY,N2_MAT_DECAL) && n2_car_blended_decal(N2_CAR_MISC,N2_MAT_DECAL));
+    chk("paint and interior are not blended decals", !n2_car_blended_decal(N2_CAR_BODY,N2_MAT_CARSKIN) && !n2_car_blended_decal(N2_CAR_INTERIOR,N2_MAT_DECAL));
     chk("INTERIOR + blend texture (DRIVER) is cut out", n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_BLEND,N2_MAT_INTERIOR));
     chk("INTERIOR + cutout texture (TRAFFIC_DRIVER*) is cut out", n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_CUTOUT,N2_MAT_INTERIOR));
     chk("INTERIOR + opaque texture stays opaque", !n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_OPAQUE,N2_MAT_INTERIOR));
