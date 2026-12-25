@@ -29,6 +29,11 @@ static inline void shop_cursor_update(int inside, int *shown, int *before) {
     }
 }
 
+/* The button bar is hidden while a screen fills the bottom strip itself: not drawn, and not clickable. */
+static inline int shop_bar_visible(int loaded, int inside, int strip) {
+    return loaded && inside && !strip;
+}
+
 typedef struct ShopUi ShopUi;
 enum { SHOP_UI_LEFT, SHOP_UI_RIGHT, SHOP_UI_UP, SHOP_UI_DOWN, SHOP_UI_ACCEPT, SHOP_UI_BACK };
 

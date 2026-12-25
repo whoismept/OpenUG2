@@ -60,15 +60,21 @@ float om_slider_fill(int v, int min, int max);
 
 /* ---- identifiers and data keys ------------------------------------------------------------------ */
 typedef enum { OM_CTX_FRONTEND = 0, OM_CTX_INGAME } OmContext;           /* SPEC_GUI 1.2 */
-typedef enum { OM_SCREEN_CLOSED = 0, OM_SCREEN_DISPLAY, OM_SCREEN_CUSTOMIZE, OM_SCREEN_HUB, OM_SCREEN_CONTROLS, OM_SCREEN_GAMEPLAY } OmScreen;
+typedef enum { OM_SCREEN_CLOSED = 0, OM_SCREEN_DISPLAY, OM_SCREEN_CUSTOMIZE, OM_SCREEN_HUB, OM_SCREEN_CONTROLS, OM_SCREEN_GAMEPLAY,
+               OM_SCREEN_QR_MODE, OM_SCREEN_QR_TRACK /* Quick Race: rows lent by the host */ } OmScreen;
 typedef enum { OM_ROW_CHOICE = 0, OM_ROW_SLIDER, OM_ROW_BUTTON, OM_ROW_SPACER } OmRowKind;  /* 2.1 */
 typedef enum {                   /* what the row does */
     OM_ID_OPTION = 0,            /* an ordinary graphics option, `gfx` names its slot */
-    OM_ID_RESOLUTION, OM_ID_LEVEL, OM_ID_CUSTOMIZE, OM_ID_DEFAULTS, OM_ID_SPACER, OM_ID_MOUSE_LOOK
+    OM_ID_RESOLUTION, OM_ID_LEVEL, OM_ID_CUSTOMIZE, OM_ID_DEFAULTS, OM_ID_SPACER, OM_ID_MOUSE_LOOK,
+    OM_ID_HOST                   /* a host row (OmHostRow): Quick Race's settings */
 } OmRowId;
 typedef enum {                   /* how the value text is produced (SPEC_GUI 3.1, 4.1) */
     OM_VT_NONE = 0, OM_VT_RESOLUTION, OM_VT_ONOFF, OM_VT_LOWHIGH, OM_VT_VSYNC
 } OmValueText;
+
+/* A choice the host lends: `value` counts 0..ntext-1 through `text`, stepping past an end comes round. */
+typedef struct OmText { uint32_t key; const char *text; } OmText;   /* key 0: the literal text */
+typedef struct OmHostRow { uint32_t label_key; const char *label; const OmText *text; int ntext; int *value; } OmHostRow;
 
 typedef struct OmRow {
     OmRowKind kind;
@@ -80,6 +86,7 @@ typedef struct OmRow {
     int gfx;                     /* ST_GFX_* slot edited, or -1 */
     int min, max;                /* sliders */
     OmValueText vt;
+    const OmHostRow *host;       /* OM_ID_HOST */
     int needs_reinit;            /* a change raises the display re-init request (SPEC 4.4) */
 } OmRow;
 
@@ -193,6 +200,9 @@ void om_open_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StG
 /* The same hub in the front end (main menu, Options): UI_OptionsMain.fng; Start does nothing there. */
 void om_open_frontend_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StGfxCaps *caps,
                           StRegStore *store);
+/* Quick Race's option screens (UI_QRModeOptions.fng, UI_QRTrackOptions.fng): the list engine over `n` rows of
+ * the host, which must outlive the menu. Accept and Back are the host's: this menu only moves and adjusts. */
+void om_open_host(OptionsMenu *m, OmScreen screen, const OmHostRow *rows, int n);
 void om_close(OptionsMenu *m);                    /* drops everything without writing anything */
 /* Lends the bindings and platform names and states whether the Controls screen may be offered. Without
  * `available` (or without bindings) the hub keeps its four baseline entries (CONTROLS_SPEC R3). Survives
