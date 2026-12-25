@@ -242,12 +242,12 @@ int ug_texpack_parse(UgTexLib *l, const UgChunkRef *c, char *err, size_t errlen)
     return fail(err, errlen, "texpack: pack has neither records nor slots");
 }
 
-/* Stream palette offsets are relative to the image origin. */
+/* Image and palette offsets share an origin; the decoded slot starts at the image. */
 static const uint8_t *slot_palette(const uint8_t *data, size_t size, const uint8_t *rec) {
     uint32_t image = rd32(rec + 48), palette = rd32(rec + 52);
     if (palette == UINT32_MAX || palette < image || rd32(rec + 60) < 1024) return NULL;
     size_t offset = palette - image;
-    return offset <= size && 1024 <= size - offset ? data + offset : NULL;
+    return offset >= rd32(rec + 56) && offset <= size && 1024 <= size - offset ? data + offset : NULL;
 }
 
 /* Slot blobs are decoded on first use; the record at decoded_size - 156 supplies the size. */

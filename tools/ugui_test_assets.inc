@@ -260,10 +260,10 @@ static void slot_put32(uint8_t *p, uint32_t v) {
     for (unsigned i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8*i));
 }
 static void test_tpk_slot_palette(void) {
-    /* Synthetic indexed image with two mip levels and a palette after the
+    /* Synthetic indexed image with three mip levels and a palette after the
      * indices. Moving the pack origin must not change any decoded pixels. */
     enum { IMAGE = 21, BODY = IMAGE + 1024, DECODED = BODY + 156 };
-    for (int variant = 0; variant < 7; variant++) {
+    for (int variant = 0; variant < 9; variant++) {
         uint8_t decoded[DECODED] = {0}, encoded[DECODED * 2] = {0};
         uint8_t *rec = decoded + BODY;
         memset(decoded, 1, IMAGE);
@@ -274,6 +274,8 @@ static void test_tpk_slot_palette(void) {
         if (variant == 3) palette++;
         if (variant == 4) palette = UINT32_MAX;
         if (variant == 6) palette = origin + BODY;
+        if (variant == 7) palette = origin;       /* aliases top-level pixels */
+        if (variant == 8) palette = origin + 16;  /* aliases only the mip tail */
         slot_put32(rec + 48, origin);
         slot_put32(rec + 52, palette);
         slot_put32(rec + 56, IMAGE);
