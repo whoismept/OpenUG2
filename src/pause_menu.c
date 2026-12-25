@@ -293,6 +293,7 @@ int pause_menu_open_options(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_FRONTEND);
     cfg.mouse_look = p->mouse_look;
+    cfg.transmission=p->cx && p->cx->profile?&p->cx->profile->player[0].transmission:NULL;
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
     p->front = 1;
     p->open = 1;
@@ -539,6 +540,7 @@ static void pause_open_hub(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_INGAME);
     cfg.mouse_look=p->mouse_look;
+    cfg.transmission=p->cx && p->cx->profile?&p->cx->profile->player[0].transmission:NULL;
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 
@@ -559,6 +561,9 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
         OmEvent oe;
         while ((oe = om_poll_event(&p->options)) != OM_EV_NONE) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
+            else if(oe==OM_EV_PLAYER_CHANGED){
+                if(p->cx && cx_save_transmission(p->cx))fprintf(stderr,"options: could not save transmission\n");
+            }
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
                 if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
             } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */

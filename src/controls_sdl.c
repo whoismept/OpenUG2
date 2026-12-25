@@ -93,6 +93,11 @@ void cx_shutdown(CxInput *c) {
     memset(c, 0, sizeof *c);
 }
 
+int cx_save_transmission(CxInput *c) {
+    if(!c || !c->profile || !c->have_root || !c->profile_writable)return ST_E_ARG;
+    return st_profile_save(c->profile_root,c->profile);
+}
+
 int cx_save(CxInput *c) {
     int rc = 0;
     char path[1024];

@@ -66,7 +66,7 @@ static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HU
 
 const char *om_package_name(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
-    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
+    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY || screen == OM_SCREEN_PLAYER) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
     if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
     if (screen == OM_SCREEN_CONTROLS) return "UI_Options_PC_Controller.fng";
     if (screen == OM_SCREEN_QR_MODE) return "UI_QRModeOptions.fng";
@@ -75,7 +75,7 @@ const char *om_package_name(OmContext ctx, OmScreen screen) {
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
-    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
+    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY || screen == OM_SCREEN_PLAYER) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
     if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
     if (screen == OM_SCREEN_CONTROLS) return 0xE0EE65E6u;
     if (screen == OM_SCREEN_QR_MODE) return 0xCC35F1D9u;
@@ -227,6 +227,8 @@ static void enter_screen(OptionsMenu *m, OmScreen screen) {
         OmRow *r=add_row(m,OM_ROW_CHOICE,OM_ID_MOUSE_LOOK,0,"Right mouse look");
         r->vt=OM_VT_ONOFF;
     }
+    else if(screen == OM_SCREEN_PLAYER && m->cfg.transmission)
+        add_row(m,OM_ROW_CHOICE,OM_ID_TRANSMISSION,0xD31407E7u,"Transmission");
     else if (screen == OM_SCREEN_CUSTOMIZE) build_customize(m);
     else if (screen == OM_SCREEN_HUB) build_hub(m);
     else if (screen == OM_SCREEN_CONTROLS) cm_open(&m->cm, m->bindings, &m->cm_plat);   /* always on the keyboard (D5) */
@@ -349,6 +351,7 @@ int om_row_visible(const OptionsMenu *m, int i) {
 }
 int om_row_value(const OptionsMenu *m, int i) {
     const OmRow *r = om_row(m, i);
+    if(r && r->id==OM_ID_TRANSMISSION)return m->cfg.transmission && *m->cfg.transmission==1;
     if(r && r->id==OM_ID_MOUSE_LOOK)return m->cfg.mouse_look && *m->cfg.mouse_look!=0;
     if (r && r->host) return clampi(*r->host->value, 0, r->host->ntext - 1);
     if (!r || r->gfx < 0) return 0;
@@ -365,6 +368,7 @@ const char *om_row_value_text(const OptionsMenu *m, int i, uint32_t *key) {
     const char *t = NULL;
     if (r) {
         int v = om_row_value(m, i);
+        if(r->id==OM_ID_TRANSMISSION){k=v?0x1B3A2485u:0x61CB0720u;t=v?"Manual":"Auto";}
         if (r->host) { k = r->host->text[v].key; t = r->host->text[v].text; }
         switch (r->vt) {
         case OM_VT_RESOLUTION: if (m->res_shown >= 0) t = k_resolution[m->res_shown]; break;
@@ -398,6 +402,10 @@ const char *om_header(const OmContext ctx, OmScreen screen, int which, uint32_t 
     else if(screen == OM_SCREEN_GAMEPLAY){
         if(which==0){k=OM_KEY_TITLE_PAUSE;t="PAUSE OPTIONS";}
         else if(which==1){k=0xD0CF6EE1u;t="Gameplay";}
+    }
+    else if(screen == OM_SCREEN_PLAYER){
+        if(which==0 && ctx==OM_CTX_INGAME){k=OM_KEY_TITLE_PAUSE;t="PAUSE OPTIONS";}
+        else if(which==(ctx==OM_CTX_INGAME?1:0)){k=0xF760EABEu;t="Player";}
     }
     else if (screen == OM_SCREEN_DISPLAY) {
         if (ctx == OM_CTX_INGAME) {
@@ -454,6 +462,7 @@ static void finish_exit(OptionsMenu *m) {
     case OM_EXIT_TO_DISPLAY: enter_screen(m, OM_SCREEN_DISPLAY); break;     /* fresh build, focus on row 1 */
     case OM_EXIT_TO_CUSTOMIZE: enter_screen(m, OM_SCREEN_CUSTOMIZE); break;
     case OM_EXIT_TO_CONTROLS: enter_screen(m, OM_SCREEN_CONTROLS); break;
+    case OM_EXIT_TO_PLAYER: enter_screen(m, OM_SCREEN_PLAYER); break;
     case OM_EXIT_TO_GAMEPLAY: enter_screen(m, OM_SCREEN_GAMEPLAY); break;
     case OM_EXIT_LEAVE_GAMEPLAY: enter_screen(m, OM_SCREEN_HUB); break;
     case OM_EXIT_LEAVE_DISPLAY:                              /* SPEC_GUI 5.1: write, then the hub */
@@ -480,7 +489,12 @@ static void row_adjust(OptionsMenu *m, int dir) {
     const OmRow *r = &m->rows[m->list.focus];
     StGraphics *g = m->gfx;
     if (r->kind == OM_ROW_CHOICE || r->kind == OM_ROW_SLIDER) blink(m, dir);   /* the arrow blinks on any press */
-    if(r->id==OM_ID_MOUSE_LOOK){
+    if(r->id==OM_ID_TRANSMISSION){
+        if(m->cfg.transmission){
+            *m->cfg.transmission=*m->cfg.transmission==1?0:1;
+            push_event(m,OM_EV_PLAYER_CHANGED);
+        }
+    } else if(r->id==OM_ID_MOUSE_LOOK){
         if(m->cfg.mouse_look)*m->cfg.mouse_look=!*m->cfg.mouse_look;
     } else if (r->host) {
         int n = r->host->ntext;
@@ -509,7 +523,7 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK)row_adjust(m,1);
+    if(r->id==OM_ID_MOUSE_LOOK || r->id==OM_ID_TRANSMISSION)row_adjust(m,1);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
         changed(m, r);
@@ -547,8 +561,9 @@ static void hub_activate(OptionsMenu *m) {
     m->page = page;
     if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
     else if(page==2 && m->cfg.mouse_look)begin_exit(m,OM_EXIT_TO_GAMEPLAY);
+    else if(page==3 && m->cfg.transmission)begin_exit(m,OM_EXIT_TO_PLAYER);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
-    /* Audio and Player pages are not implemented. */
+    /* Audio is not implemented. Player currently offers Transmission only. */
 }
 
 static void hub_input(OptionsMenu *m, OmInput in) {
@@ -628,11 +643,11 @@ void om_input(OptionsMenu *m, OmInput in) {
     case OM_IN_RIGHT: row_adjust(m, 1); break;
     case OM_IN_ACCEPT: row_accept(m); break;
     case OM_IN_BACK:
-        begin_exit(m,m->screen==OM_SCREEN_GAMEPLAY?OM_EXIT_LEAVE_GAMEPLAY:
+        begin_exit(m,(m->screen==OM_SCREEN_GAMEPLAY || m->screen==OM_SCREEN_PLAYER)?OM_EXIT_LEAVE_GAMEPLAY:
                      m->screen == OM_SCREEN_DISPLAY ? OM_EXIT_LEAVE_DISPLAY : OM_EXIT_TO_DISPLAY);
         break;
     case OM_IN_START:                                       /* SPEC_GUI 5.2: in-game Display only, no write */
-        if (m->cfg.ctx == OM_CTX_INGAME && (m->screen == OM_SCREEN_DISPLAY || m->screen==OM_SCREEN_GAMEPLAY)) begin_exit(m, OM_EXIT_RESUME);
+        if (m->cfg.ctx == OM_CTX_INGAME && (m->screen == OM_SCREEN_DISPLAY || m->screen==OM_SCREEN_GAMEPLAY || m->screen==OM_SCREEN_PLAYER)) begin_exit(m, OM_EXIT_RESUME);
         break;
     default: break;
     }
