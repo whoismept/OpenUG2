@@ -206,7 +206,8 @@ static void load_bar(ShopUi *u) {
 /* The bar's button under a top-left virtual point (640 x 480), from the buttons' own placement: 0 Quit
    Game, 1 Continue, 2 Back; -1 none. */
 static int bar_button_at(const ShopUi *u, float x, float y) {
-    if (!u->bar.loaded || !shop_ui_inside(u)) return -1;
+    if (!shop_bar_visible(u->bar.loaded, shop_ui_inside(u),
+                          u->scr.loaded && uses_bottom_strip(u))) return -1;
     for (int i = 0; i < 3; i++) {
         int n = ug_scene_find_name(&u->bar.scene, hb_icon[i]);
         if (n < 0 || !u->bar.scene.nodes[n].visible) continue;
@@ -754,7 +755,7 @@ void shop_ui_draw(ShopUi *u, int width, int height) {
     /* ... except over a screen that fills the bottom strip itself (the car lot's price line and stat
        bars, the paint category's Total Cost) */
     int strip = u->scr.loaded && uses_bottom_strip(u);
-    if (u->bar.loaded && shop_ui_inside(u) && !strip && !gv_screen_draw(&u->bar, &u->ui, &u->canvas)) {
+    if (shop_bar_visible(u->bar.loaded, shop_ui_inside(u), strip) && !gv_screen_draw(&u->bar, &u->ui, &u->canvas)) {
         fprintf(stderr, "shop: help bar: %s\n", u->bar.status);
         drop_bar(u);
         ug_cv_clear(&u->canvas);
