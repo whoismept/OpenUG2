@@ -4871,7 +4871,7 @@ int main(int argc, char **argv) {
     RhiBuffer wall_debug_vbo = {0};
     RoadReflections road_reflections = {0};
     RearMirror rear_mirror = {0};
-    StProfile mirror_settings; st_profile_defaults(&mirror_settings, 0);
+    StGameplay mirror_settings = { .rearview_mirror = 1 };
     CarEnvironment car_environment={0};
     CarShadow player_shadow={0},opponent_shadow={0};
 
@@ -7677,7 +7677,7 @@ int main(int argc, char **argv) {
                 pause_frame = 1;
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
-                    pause_menu_set_gameplay(pause_menu, &mirror_settings.gameplay);
+                    pause_menu_set_gameplay(pause_menu, &mirror_settings);
                     pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
@@ -9180,7 +9180,7 @@ int main(int argc, char **argv) {
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
-                if (pause_menu) { pause_menu_set_gameplay(pause_menu, &mirror_settings.gameplay);
+                if (pause_menu) { pause_menu_set_gameplay(pause_menu, &mirror_settings);
                     pause_menu_set_mouse_look(pause_menu, &gc.settings.mouse_look); }
                 if (!pause_menu_open_options(pause_menu)) {
                     fprintf(stderr, "main menu: Options unavailable (%s)\n", pause_menu_status(pause_menu));
@@ -10928,7 +10928,7 @@ int main(int argc, char **argv) {
             (hud_opt || world.city.race.active || ai_race) && gcam_on &&
             !shot && !sshot && !sstatic && !poseshot && !raudit && !daudit &&
             !resident_route_audit && !resident_drive_audit && !drive_trace_path && !pause_shot &&
-            rear_mirror_visible(&mirror_settings.gameplay, gc.settings.opt[0],
+            rear_mirror_visible(&mirror_settings, gc.settings.opt[0],
                 pause_frame || pause_menu_is_open(pause_menu) || shop_ui_is_open(shop_ui) || main_menu_is_open(main_menu),
                 race_state==2 || race_state==3, free_active || orbit_active || mlook || follow_roam_ai,
                 passmode!=0 || g_debug_mode || g_dbg.show_uv_checker)) {
@@ -13954,7 +13954,7 @@ int main(int argc, char **argv) {
              * over the final engine scene, before framebuffer readback. */
             if (pause_shot) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
-                pause_menu_set_gameplay(pause_menu, &mirror_settings.gameplay);
+                pause_menu_set_gameplay(pause_menu, &mirror_settings);
                 pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look);
                 pause_menu_open(pause_menu);
                 if (!pause_reference && !pause_menu_visual_available(pause_menu)) {

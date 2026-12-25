@@ -33,12 +33,10 @@ typedef struct RearMirrorActor {
     float pos[3], heading, ride, color[3], bounds[6];
 } RearMirrorActor;
 
-/* The original tests camera OPTIONS 0/1 (bumper/hood), not view enum 0/1.
- * Option gate: executable 0x60047c-0x6004a7; unidentified player-byte gate
- * at 0x600487-0x60048f has no host equivalent. */
 static inline int rear_mirror_supported(RhiBackend backend) {
     return backend == RHI_BACKEND_GL;
 }
+/* Camera options are distinct from the camera view enum. */
 static inline int rear_mirror_camera_allowed(int camera_option) {
     return camera_option == CAM_OPT_BUMPER || camera_option == CAM_OPT_HOOD;
 }

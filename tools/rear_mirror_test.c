@@ -63,6 +63,7 @@ static void check_state(const RhiStateSnapshot *before) {
     assert(glGetError()==GL_NO_ERROR);
 }
 static void gpu_checks(void) {
+    SDL_SetMainReady();
     assert(SDL_Init(SDL_INIT_VIDEO)==0);
     assert(rhi_prepare_window(RHI_BACKEND_GL)==RHI_OK);
     SDL_Window *win=SDL_CreateWindow("rear mirror test",0,0,1170,643,
@@ -105,6 +106,11 @@ static void gpu_checks(void) {
         assert(pixels[(110*1170+480)*4+1]<10);
         assert(pixels[(118*1170+453)*4+1]>240);
         assert(pixels[(140*1170+480)*4+1]>240);
+        /* Every pixel outside the panel must retain the caller's scene. */
+        for(int y=0;y<643;y++)for(int x=0;x<1170;x++)if(x<452 || x>=717 || y<75 || y>=120) {
+            const unsigned char *p=pixels+(y*1170+x)*4;
+            assert(p[0]==0 && p[1]==255 && p[2]==0);
+        }
         assert(rhi_frame_end()==RHI_OK);
     }
     /* Real world draw through the shared renderer. One rear triangle, one
@@ -152,7 +158,13 @@ static void gpu_checks(void) {
     rhi_texture_destroy(white);
     /* Actor bodies have their own rear-frustum test. Wheels/glass are omitted,
      * as are actors in front of the player or outside the 120 m actor range. */
-    GpuMesh actor_gpu[3];actor_gpu[0]=make_quad();actor_gpu[1]=actor_gpu[0];actor_gpu[2]=actor_gpu[0];
+    const float actor_vertices[]={0,-2,-1,0,0, 0,2,-1,1,0, 0,0,2,0,1};
+    const float actor_normals[]={1,0,0, 1,0,0, 1,0,0};
+    GpuMesh actor_gpu[3];memset(actor_gpu,0,sizeof actor_gpu);
+    actor_gpu[0].vbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof actor_vertices,actor_vertices});
+    actor_gpu[0].nbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof actor_normals,actor_normals});
+    actor_gpu[0].ibo=ib;actor_gpu[0].nidx=3;
+    actor_gpu[1]=actor_gpu[0];actor_gpu[2]=actor_gpu[0];
     actor_gpu[2].cat=N2_CAR_GLASS;
     N2Mesh meshes[3];memset(meshes,0,sizeof meshes);meshes[1].car_mount=N2_MOUNT_WHEEL;
     N2Scene scene={0};scene.meshes=meshes;scene.count=3;
@@ -168,8 +180,11 @@ static void gpu_checks(void) {
     assert(!memcmp(&params,rp.p,sizeof params));check_state(&before);
     assert(rear_mirror_draw(&m,1170,643)==1 && m.scene_draws==2 && m.panel_draws==1);
     assert(backend_draws==draws_before+m.scene_draws+m.panel_draws);
+    assert(rhi_read_pixels(0,0,1170,643,RHI_READ_RGBA8,pixels,0)==RHI_OK);
+    center=pixels+(100*1170+585)*4;
+    assert(center[0]>center[1]+20 && center[0]>center[2]+20); /* red rear body occludes grey scenery */
     rhi_buffer_destroy(actor_gpu[0].vbo);rhi_buffer_destroy(actor_gpu[0].nbo);
-    rhi_buffer_destroy(actor_gpu[0].cbo);rhi_buffer_destroy(actor_gpu[0].ibo);
+    rhi_buffer_destroy(actor_gpu[0].cbo);
     rear_mirror_reset(&m);rhi_cmd_save_state(&before);draws_before=backend_draws;
     assert(!rear_mirror_draw(&m,1170,643));check_state(&before);
     assert(!m.scene_draws && !m.panel_draws && backend_draws==draws_before);
@@ -183,6 +198,14 @@ static void gpu_checks(void) {
     assert(m.failed && !m.color.id && !m.depth.id && !m.shader.id);
     assert(!rear_mirror_begin(&m,(float[]){0,0,0}));check_state(&before);
     assert(!rear_mirror_draw(&m,1170,643) && backend_draws==draws_before);
+    /* A fresh lifetime must not retain an actor or a failed target. */
+    rear_mirror_destroy(&m);
+    assert(rear_mirror_render(&m,&rp,&wp,&cp,NULL,0,NULL,0,NULL,0,(float[]){100,200,0},1,2,1,0)==0);
+    assert(m.ready && !m.failed && !m.scene_draws);
+    assert(rear_mirror_draw(&m,1170,643)==1);
+    assert(rhi_read_pixels(0,0,1170,643,RHI_READ_RGBA8,pixels,0)==RHI_OK);
+    center=pixels+(100*1170+585)*4;
+    for(int c=0;c<3;c++)assert(abs(center[c]-(int)lroundf(params.uFogColor[c]*255))<=1);
     assert(rhi_frame_end()==RHI_OK);
     rhi_buffer_destroy(vb);rhi_buffer_destroy(ib);rear_mirror_destroy(&m);
     assert(!m.color.id && !m.depth.id && !m.shader.id);

@@ -83,22 +83,6 @@ shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	./build/shop_bar_test
 .PHONY: shop-bar-test
 
-# Synthetic rear-view policy and framebuffer checks; no game data.
-rear-mirror-test: tools/rear_mirror_test.c src/rear_mirror.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_test.c -o build/rear_mirror_test -lm
-	./build/rear_mirror_test
-
-rear-mirror-gl-test: tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/rhi_gl.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DREAR_MIRROR_GL_TEST -Isrc tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl_state.c src/tex_override.c -o build/rear_mirror_gl_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
-	SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,offscreen) ./build/rear_mirror_gl_test
-# Both unsupported backends still compile this module without a target/shader adapter.
-rear-mirror-backend-check: src/rear_mirror.c src/rear_mirror.h src/generated_shaders.h
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_GLES -fsyntax-only src/rear_mirror.c
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_VULKAN -fsyntax-only src/rear_mirror.c
-.PHONY: rear-mirror-test rear-mirror-gl-test rear-mirror-backend-check
-
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
@@ -109,6 +93,22 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
 	./build/hud_race_test
 .PHONY: hud-race-test
+
+# Synthetic rear-view policy and framebuffer checks; no game data.
+rear-mirror-test: tools/rear_mirror_test.c $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_test.c -o build/rear_mirror_test -lm
+	./build/rear_mirror_test
+
+rear-mirror-gl-test: tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/rhi_gl.c $(HDRS) src/generated_shaders.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -DREAR_MIRROR_GL_TEST -Isrc tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl_state.c src/tex_override.c -o build/rear_mirror_gl_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
+	$(if $(WINDOWS),,SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,offscreen)) ./build/rear_mirror_gl_test
+# Both unsupported backends still compile this module without a target/shader adapter.
+rear-mirror-backend-check: src/rear_mirror.c $(HDRS) src/generated_shaders.h
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_GLES -fsyntax-only src/rear_mirror.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_VULKAN -fsyntax-only src/rear_mirror.c
+.PHONY: rear-mirror-test rear-mirror-gl-test rear-mirror-backend-check
 
 .DEFAULT_GOAL := $(GAME)   # keep `make` building the binary, not the generated header
 
