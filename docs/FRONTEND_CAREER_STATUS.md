@@ -161,6 +161,15 @@ The PC language files have a 16-byte string-table header; the reader accepted on
 the 32-byte form, so every authored screen showed its English fallback texts. Both
 forms are read now.
 
+The minimum payload is checked against the selected form: 532 bytes for the PC
+16-byte header, or 548 for the named 32-byte header, including the code-map
+length and all 256 map entries. Small valid PC tables must not be rejected by
+the named form's larger minimum. `test_compact_pc_string_table` covers a
+one-entry table and an empty table using synthetic bytes. Local read-only
+inspection of `/opt/nfsu2/LANGUAGES/English.bin` confirmed header `0x10` and
+3,925 entries; the current loader resolves all 3,925. This is local validation,
+separate from the sandbox collector's gameplay checks.
+
 ## Title, main menu and career start
 
 The game opens on the front end (`src/main_menu.c`), built from the authored
@@ -185,8 +194,12 @@ button bar sits under both menus (Continue and Quit Game; Back on the Career
 screen). Behind the menus the car stands on its turntable in the retail
 `FRONTEND/PLATFORMS/Showroom.BIN` room, framed by the whole-car shop preset.
 
-Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRTrackSelect.fng` and
-`UI_QRCarSelect.fng` (PROVENANCE FE-02). The tracks are the named race events of
+Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRModeOptions.fng` (opponents,
+difficulty, catch up), `UI_QRTrackSelect.fng`, `UI_QRTrackOptions.fng` (laps on a
+circuit, traffic level where the mode has traffic; passed over when neither applies)
+and `UI_QRCarSelect.fng` (PROVENANCE FE-02). The settings last until the game is
+closed and touch no career race. The list's Best Lap comes from `laps.sav`, kept
+beside `career.sav` for every finished lap or run except drifting. The tracks are the named race events of
 GLOBALB whose routes are installed, across all regions; each shows its own
 `TRACKS/TRACKMAP<id>.BIN` picture, type and length. The car under the cursor
 stands on the turntable, with its stored setup when it has one. A race in another
@@ -206,8 +219,8 @@ starts in free roam as before; captures skip the front end unless `--menu N`
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
-garage and the first races as authored events), Quick Race's options (laps,
-opponents, traffic; `UI_QRModeOptions`, `UI_QRTrackOptions`) and lap records, the
+garage and the first races as authored events), the reverse track direction
+of Quick Race, the
 Customize mode behind its Main Menu entry, profiles, and the
 retail front-end music and camera animation.
 
@@ -215,8 +228,15 @@ retail front-end music and camera animation.
 are not decoded unlock counters, and its opening-car/district information is not
 an implementation contract for these screen transitions.
 
-Runtime inspection requires an explicit, reviewed original-UI entry in the
-sandbox collector. The current collector's gameplay entries are not UI entries;
-keep their executable, scene names and result meanings intact. Synthetic parser
-and state tests can proceed locally without game data while that runtime
-contract remains unavailable.
+Local inspection can use the game's existing capture mode with a read-only
+installation, for example on ug2-ctl:
+
+```sh
+xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ./nfsu2 /opt/nfsu2 --no-career \
+  --menu 1 --resolution 640x480 --frames 60 --shot /tmp/frontend-main.png
+```
+
+`--menu 0` selects the title and `--menu 2` the career menu. Full sandbox
+comparisons still use the collector's reviewed entries. A frontend collector
+entry must be added explicitly; retain the game executable, gameplay scene
+names and result meanings of the current entries.

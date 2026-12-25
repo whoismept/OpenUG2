@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
@@ -70,6 +70,12 @@ shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
 	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
 	./build/shop_car_choice_test
 .PHONY: shop-car-choice-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
+	./build/lap_records_test build
+.PHONY: lap-records-test
 
 shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	@mkdir -p build
