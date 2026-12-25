@@ -66,6 +66,11 @@ static const Career *g_shop_career;   /* read by shop_owned while the shop scree
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
 static int g_profile_changed;
 static int g_fit_pending; static GarageFit g_fit_restore;
+/* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
+   reaches the career's cars. A car without one stands in the front end as the career has it. */
+static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
+static int g_customizing;        /* a shop is open from Customize */
+static int g_fit_custom;         /* the loaded car wears its g_custom setup */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
 static void shop_key_text(char *out, size_t cap, const char *s) {   /* career key characters only */
@@ -641,7 +646,12 @@ static int shop_owned(const ShopItem *it) {
     return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
 }
 static void shop_remember(const ShopItem *it) {
-    GarageFit *f = g_garage_on ? garage_fit(&g_garage, g_dbg.car_name) : NULL;
+    GarageFit *f = NULL;
+    if (g_customizing && !(f = garage_find(&g_custom, g_dbg.car_name)) && (f = garage_fit(&g_custom, g_dbg.car_name))) {
+        const GarageFit *from = garage_find(&g_garage, g_dbg.car_name);   /* starts from what it stands in now */
+        if (from) *f = *from;
+        g_fit_custom = 1;
+    } else if (!g_customizing && g_garage_on) f = garage_fit(&g_garage, g_dbg.car_name);
     if (!f) return;
     switch (it->action) {
     case SHOP_DO_KIT:      garage_set_kit(f, it->a); break;
@@ -656,8 +666,10 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
     default: return;
     }
-    cam_mkdir_parents(g_garage_file);
-    if (!garage_save(&g_garage, g_garage_file)) fprintf(stderr, "Garage: could not write %s\n", g_garage_file);
+    const char *file = g_customizing ? g_custom_file : g_garage_file;
+    if (g_customizing && !g_custom_on) return;   /* kept for this session only */
+    cam_mkdir_parents(file);
+    if (!garage_save(g_customizing ? &g_custom : &g_garage, file)) fprintf(stderr, "Garage: could not write %s\n", file);
 }
 /* Fit a Car Specialties option; the tint carries its colour and depth for the glass pass. */
 static void spec_set(int slot, int option) {
@@ -7234,6 +7246,9 @@ int main(int argc, char **argv) {
             snprintf(laps_file, sizeof laps_file, "%.*slaps.sav", (int)(slash + 1 - g_garage_file), g_garage_file);
             laps_writable = lap_records_load(&laps, laps_file) >= 0;
             if (!laps_writable) fprintf(stderr, "Laps: %s is unreadable; records are not saved over it.\n", laps_file);
+            snprintf(g_custom_file, sizeof g_custom_file, "%.*scustom.sav", (int)(slash + 1 - g_garage_file), g_garage_file);
+            g_custom_on = garage_load(&g_custom, g_custom_file) >= 0;
+            if (!g_custom_on) fprintf(stderr, "Garage: %s is unreadable; customized cars are not saved over it.\n", g_custom_file);
             int gl = garage_load(&g_garage, g_garage_file);
             g_garage_on = gl >= 0;
             if (gl < 0) fprintf(stderr, "Garage: %s is unreadable; installed parts are not saved over it.\n", g_garage_file);
@@ -8944,7 +8959,8 @@ int main(int argc, char **argv) {
         }
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
-        if (g_garage_on && g_dbg.car_name[0] && (!g_profile_changed || !strcmp(g_dbg.car_name, carname))) {
+        int front_car = quick_previewing || quick_ev || g_customizing;
+        if ((g_garage_on || front_car) && g_dbg.car_name[0] && (!g_profile_changed || !strcmp(g_dbg.car_name, carname))) {
             static int start_done; static char loaded_car[32];
             int profile_load = g_profile_changed;
             if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; }
@@ -8953,21 +8969,27 @@ int main(int argc, char **argv) {
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
                     if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
             }
-            if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
+            int custom = front_car && garage_find(&g_custom, g_dbg.car_name);
+            if (loaded_car[0] && !strcmp(loaded_car, g_dbg.car_name) && custom != g_fit_custom && pending_car < 0 && g_shop_want_car < 0 &&
+                fabsf(PHYS_KMH(speed)) <= 1.0f) {   /* the same car in its other setup: from stock again, dressed below next frame */
+                pending_car = selcar; car_reload_force = 1; snprintf(loaded_car, sizeof loaded_car, "?");
+            } else if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
+                g_fit_custom = custom;
                 int first_load = !loaded_car[0];
                 snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
                 if (!first_load) {   /* another car: its own look, not the previous car's paint and neon */
                     g_dbg.paint_override = 0; g_dbg.neon_on = 0;
                     for (int s = 0; s < SPEC_COUNT; s++) spec_set(s, 0);
                     g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
+                    g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                 }
                 char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
-                int previewing = quick_previewing || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
+                int previewing = front_car || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
                 if (!profile_load && !previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
                 }
-                const GarageFit *f = garage_find(&g_garage, g_dbg.car_name);
+                const GarageFit *f = garage_find(custom ? &g_custom : &g_garage, g_dbg.car_name);
                 if (f) {
                     g_fit_restore = *f; g_fit_pending = 12;   /* frames: let the car's archives settle first */
                     if (f->wheel_brand >= 0 && f->wheel_brand < g_dbg.wheel_brand_n && f->wheel_style > 0) {
@@ -8990,7 +9012,7 @@ int main(int argc, char **argv) {
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
         }
         {
-            int roam = race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
+            int roam = !g_customizing && race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
             race_near = -1;   /* a career race's start line within reach (SHOP-11) */
@@ -8999,7 +9021,7 @@ int main(int argc, char **argv) {
                 float dx = g_offer_pos[i][0] - ground_pos[0], dy = g_offer_pos[i][1] - ground_pos[1];
                 if (dx*dx + dy*dy < 15.0f*15.0f && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
             }
-            if (!roam && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
+            if (!roam && !g_customizing && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (career_on && !career_on_loan(&career)) loan_guided = 0;
             else if (career_on && roam && !loan_guided && shop_nsites > 0 && world.city.nav) {   /* the opening: guidance to the nearest car lot */
                 float best = 1e30f;
@@ -9104,6 +9126,12 @@ int main(int argc, char **argv) {
             } else { memcpy(carpos, quick_home_pos, sizeof carpos); heading = quick_home_heading; g_ride_ready = 0; }
             printf("Quick Race: over\n");
         }
+        if (g_customizing && !shop_ui_is_open(shop_ui)) {   /* out of a shop of Customize: choose another */
+            if (g_shop_txn && g_shop_txn_result > 0) shop_remember(&g_shop_txn_item);   /* a part fitted as the shop was left */
+            g_shop_txn = g_shop_txn_result = 0;
+            g_customizing = 0;
+            if (menu_reopen < 0) menu_reopen = MM_CUST_SHOP;
+        }
         /* The front end: opened at start and by Quit to Main Menu; Resume Career goes back to the
            city where the car stands, Start New Career begins again from an empty career and garage
            with the stock car at the start of the city. */
@@ -9120,7 +9148,7 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "main menu: %s; starting in free roam\n", main_menu_status(main_menu));
                 } else {
                     if (shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
-                    int first = menu_reopen > MM_QR_CAR ? MM_MAIN : menu_reopen;
+                    int first = menu_reopen > MM_CUST_SHOP ? MM_MAIN : menu_reopen;
                     if (nquick_track < 0) {   /* the tracks of every installed region, and the player's cars */
                         nquick_track = 0;
                         shop_prices_load(dataroot);
@@ -9161,7 +9189,7 @@ int main(int argc, char **argv) {
             }
             menu_reopen = -1;
             static int menu_key_wait = 10;
-            if (menu_keys_opt && *menu_keys_opt && main_menu_is_open(main_menu) && --menu_key_wait <= 0) {
+            if (menu_keys_opt && *menu_keys_opt && (main_menu_is_open(main_menu) || g_customizing) && --menu_key_wait <= 0) {
                 char c = *menu_keys_opt++; menu_key_wait = 10;
                 static const char names[] = "lrudeb";
                 static const int mm[6] = { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
@@ -9172,7 +9200,8 @@ int main(int argc, char **argv) {
                     ke.type = SDL_KEYDOWN; ke.key.state = SDL_PRESSED; ke.key.keysym.sym = sym[at - names];
                     ke.key.keysym.scancode = SDL_GetScancodeFromKey(sym[at - names]);
                     pause_menu_event(pause_menu, &ke, win);
-                } else if (at) main_menu_key(main_menu, mm[at - names]);
+                } else if (at && g_customizing) shop_ui_key(shop_ui, mm[at - names]);   /* the same six keys, in the same order */
+                else if (at) main_menu_key(main_menu, mm[at - names]);
             }
             MmAction act = main_menu_update(main_menu, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1));
             /* Quick Race's car select: the car under the cursor stands on the turntable; leaving it without a race
@@ -9182,11 +9211,13 @@ int main(int argc, char **argv) {
             if (shown_car >= 0) {
                 if (!quick_previewing) { quick_previewing = 1; quick_home_car = selcar; }
                 if (shown_car != selcar) pending_car = shown_car;
-            } else if (quick_previewing && !quick_ev && act != MM_QUICK_RACE) {
+            } else if (quick_previewing && !quick_ev && !g_customizing && act != MM_QUICK_RACE && act != MM_CUSTOMIZE) {
                 if (quick_home_car >= 0 && quick_home_car != selcar) pending_car = quick_home_car;
                 else quick_previewing = 0;
             }
-            int want_cursor = main_menu_is_open(main_menu);
+            if (main_menu_shop(main_menu) == SHOP_GRAPHICS && main_menu_is_open(main_menu) && shown_car == selcar && !g_dbg.vinyl_catalog_ready)
+                g_dbg.vinyl_catalog_request = 1;   /* the Graphics Shop lists this car's vinyls */
+            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
             if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
                 if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
                 else SDL_ShowCursor(menu_cursor_before);
@@ -9228,6 +9259,16 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "main menu: Options unavailable (%s)\n", pause_menu_status(pause_menu));
                     main_menu_options_done(main_menu);
                 }
+            }
+            else if (act == MM_CUSTOMIZE) {   /* the shop's own screens and room, with everything open and free */
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                spec_tint_load(dataroot); shop_prices_load(dataroot);
+                g_customizing = 1; g_shop_career = NULL;
+                shop_build(&shop_menu, -1, main_menu_shop(main_menu), &career, 0);
+                shop_menu.free = 1;
+                if (shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
+                shop_ui_open(shop_ui, &shop_menu); shop_ui_key(shop_ui, SHOP_UI_ACCEPT);   /* no engage dialog: it was just chosen */
+                printf("Customize: %s in %s\n", carname, shop_kinds[shop_menu.kind].label);
             }
             else if (act == MM_QUICK_RACE) {
                 char region[64] = ""; int ti = -1;
@@ -9279,21 +9320,21 @@ int main(int argc, char **argv) {
             }
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
-            g_shop_career = &career;
+            g_shop_career = g_customizing ? NULL : &career;
             if (shop_click_pending > 0) {
                 --shop_click_pending;
                 if (shop_click_pending == 0) shop_ui_pointer(shop_ui, shop_click_opt[0], shop_click_opt[1], 1);
                 if (shop_click_pending == 0 && shop_click_opt[2] >= 0) {   /* the second click 20 frames later */
                     shop_click_opt[0] = shop_click_opt[2]; shop_click_opt[1] = shop_click_opt[3]; shop_click_opt[2] = -1; shop_click_pending = 20; }
             }
-            int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, shop_owned, shop_item_fitted);
+            int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, g_customizing ? NULL : shop_owned, shop_item_fitted);
             if (shop_ui_take_quit(shop_ui)) {   /* "Quit to Main Menu?" OK: the main menu, or the end without one */
                 printf("SHOP: Quit Game confirmed\n");
                 if (menu_opt && !menu_failed) { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
                 else running = 0;
             }
             {   /* the pointer is shown while a shop screen is up */
-                static int cursor_shown, cursor_before; int want = shop_ui_inside(shop_ui);
+                static int cursor_shown, cursor_before; int want = shop_ui_inside(shop_ui) && !g_customizing;
                 if (want != cursor_shown) {
                     if (want) { cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
                     else SDL_ShowCursor(cursor_before);
@@ -9318,7 +9359,7 @@ int main(int argc, char **argv) {
             }
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
-                shop_choose(&shop_menu, pick, &career, career_on, career_writable, career_file);
+                shop_choose(&shop_menu, pick, &career, career_on && !g_customizing, career_writable, career_file);
                 const ShopItem *chosen = &shop_menu.item[pick];
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {

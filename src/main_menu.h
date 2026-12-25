@@ -15,6 +15,9 @@
  *   UI_QRTrackSelect.fng   its tracks, each with its own map (TRACKS/TRACKMAP<id>.BIN), type and length, then
  *   UI_QRTrackOptions.fng  the laps of a circuit and the traffic level, where the track has either, then
  *   UI_QRCarSelect.fng     the car, with its logo and stat bars; Accept starts the race
+ *   Customize              the car in UI_QRCarSelect.fng ("Customize Car Select"), then the shop to put it in on
+ *                          UI_ChooseCustomizeCategory.fng (SHOP_ICON_*); the host opens that shop's screens on
+ *                          MM_CUSTOMIZE and comes back to MM_CUST_SHOP
  * Escape goes back one screen; on the main menu it asks the quit confirmation. Starting a new career
  * over a saved one asks "Overwrite Existing Save Game?" first (GenericDialog_SMALL, Yes / No). The PC
  * button bar (UI_PC_Help_Bar) sits under the menu screens: Back, Continue, Quit Game.
@@ -32,8 +35,9 @@
 typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_TEXT_ACCEPT };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
-               MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
-typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE } MmAction;
+               MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
+typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE,
+               MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
 typedef struct {
@@ -68,7 +72,8 @@ void main_menu_open(MainMenu *m, MmScreen first, int saved_career);
  * car screen opens on. Call before main_menu_open. */
 void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car);
 void main_menu_set_race(MainMenu *m, MmRace *race);   /* lent by the host, edited in place; without it the option screens are left out */
-int  main_menu_car(const MainMenu *m);              /* car select: the car shown, else -1 */
+int  main_menu_car(const MainMenu *m);              /* the car screens and Customize: the car shown, else -1 */
+int  main_menu_shop(const MainMenu *m);             /* Customize: the shop (shop.h's kind) chosen or in focus, else -1 */
 int  main_menu_track(const MainMenu *m);            /* the chosen track's id, 0 before one was chosen */
 int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */

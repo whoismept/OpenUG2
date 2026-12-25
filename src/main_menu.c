@@ -51,16 +51,16 @@ static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8
 static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };
 
 /* One carousel entry: its icon (stored texture name), label and what it does. */
-typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_PROFILES, DO_SELECT, DO_CREATE, DO_DELETE } MmDo;
+typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_CUSTOMIZE, DO_PROFILES, DO_SELECT, DO_CREATE, DO_DELETE } MmDo;
 typedef struct { const char *icon; uint32_t key; const char *en; MmDo act; } MmEntry;
 
-/* Career, Quick Race, Profile Manager and Options work; other modes stay disabled. */
+/* Career, Quick Race, Customize, Profile Manager and Options work; other modes stay disabled. */
 static const MmEntry main_entries[] = {
     { "MAIN_ICON_CAREER",        K_CAREER,    "Career",          DO_CAREER },
     { "MAIN_ICON_QUICK_RACE",    0x24909FD7u, "Quick Race",      DO_QUICK },
     { "MAIN_ICON_GO_ONLINE",     0x7B63FF85u, "Online",          DO_NONE },
     { "MAIN_ICON_LAN",           0x84E79DFFu, "Online LAN",      DO_NONE },
-    { "MAIN_ICON_CUSTOMIZE_CAR", 0xA53039A3u, "Customize",       DO_NONE },
+    { "MAIN_ICON_CUSTOMIZE_CAR", 0xA53039A3u, "Customize",       DO_CUSTOMIZE },
     { "MAIN_ICON_PROFILE_MANAG", 0xBCB18F38u, "Profile Manager", DO_PROFILES },
     { "MAIN_ICON_OPTIONS",       0xED1F0B2Cu, "Options",         DO_OPTIONS },
 };
@@ -68,6 +68,16 @@ static const MmEntry main_entries[] = {
 static const MmEntry career_resume = { "MAIN_ICON_CAREER", K_RESUME, "Resume Career", DO_RESUME };
 static const MmEntry career_new_e  = { "MAIN_ICON_NEW_CAREER", K_NEW, "Start New Career", DO_NEW };
 static const MmEntry career_load   = { "MAIN_ICON_LOAD_CAREER", K_LOAD, "Load Career", DO_SELECT };
+
+/* Customize: the shops, in shop.h's order, with their icons and names. */
+static const MmEntry cust_shop[] = {
+    { "SHOP_ICON_BODY",        0x0B9253E9u, "Body Shop",            DO_CUSTOMIZE },
+    { "SHOP_ICON_INTERIORS",   0x1CBFA047u, "Car Specialties Shop", DO_CUSTOMIZE },
+    { "SHOP_ICON_GRAPHIC",     0x373DAD1Au, "Graphics Shop",        DO_CUSTOMIZE },
+    { "SHOP_ICON_PERFORMANCE", 0x35B4E6B3u, "Performance Shop",     DO_CUSTOMIZE },
+};
+#define K_CUST_CAR    0x61032CE5u    /* "Customize Car Select" */
+#define K_CUST        0x059710BDu    /* "Customize Car" */
 
 /* Quick Race modes: icon, "Race Mode" label and race.h's kind. */
 static const struct { const char *icon; uint32_t key; const char *en; int kind; } qr_mode[] = {
@@ -136,6 +146,7 @@ struct MainMenu {
     int mode;                     /* index into qr_mode */
     int track, shown_track;       /* index into tracks; the one whose map is up */
     int qcar;
+    int shop;                     /* Customize: the shop last chosen */
     int list[256], nlist, off;    /* the mode's tracks, and the carousel's window over them */
     MmRace *race;                 /* lent by the host */
     OptionsMenu opt; GvList opt_v;
@@ -220,6 +231,8 @@ static void build_entries(MainMenu *m, MmScreen s) {
         int first = m->profile_selected / GC_MAX * GC_MAX;
         for (int i = first; i < m->profiles->count && m->n < GC_MAX; i++)
             m->entry[m->n++] = (MmEntry){ "MAIN_ICON_PROFILE_MANAG", 0, m->profiles->names[i], DO_SELECT };
+    } else if (s == MM_CUST_SHOP) {
+        for (size_t i = 0; i < sizeof cust_shop / sizeof *cust_shop; i++) m->entry[m->n++] = cust_shop[i];
     } else if (s == MM_QR_MODE) {
         for (int k = 0; k < QR_MODES; k++) {   /* a mode none of whose tracks is installed cannot be chosen */
             int any = 0;
@@ -252,6 +265,8 @@ static int qr_rows(MainMenu *m, MmScreen s) {
 }
 static int qr_options(const MainMenu *m) { return m->shown == MM_QR_MODE_OPT || m->shown == MM_QR_TRACK_OPT; }
 static const char *qr_track_name(const MainMenu *m, int track);
+static int cars_available(const MainMenu *m) { return m->cars && m->ncars > 0; }
+static int car_screen(const MainMenu *m) { return m->shown == MM_QR_CAR || m->shown == MM_CUST_CAR; }
 static int qr_available(const MainMenu *m) { return m->tracks && m->ntracks > 0 && m->cars && m->ncars > 0; }
 static void qr_list(MainMenu *m) {
     m->nlist = 0;
@@ -304,6 +319,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     int disabled_logic[GC_MAX] = {0};
     for (int i = 0; i < m->n; i++) disabled_logic[i] = m->entry[i].act == DO_NONE ||
         (m->entry[i].act == DO_QUICK && !qr_available(m)) ||
+        (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m)) ||
         ((m->entry[i].act == DO_PROFILES || m->entry[i].act == DO_SELECT) && !m->profiles);
     gc_set_entries(&m->car, m->n, disabled_logic);
     if (focus >= 0 && focus < m->n) gc_snap_to(&m->car, focus);
@@ -311,7 +327,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
     const char *name = s == MM_SPLASH ? "UG_LS_Splash.fng" : s == MM_MAIN ? "UI_Main.fng" :
                        s == MM_QR_MODE ? "UI_QRModeSelect.fng" : s == MM_QR_TRACK ? "UI_QRTrackSelect.fng" :
-                       s == MM_QR_CAR ? "UI_QRCarSelect.fng" :
+                       s == MM_QR_CAR || s == MM_CUST_CAR ? "UI_QRCarSelect.fng" : s == MM_CUST_SHOP ? "UI_ChooseCustomizeCategory.fng" :
                        s == MM_PROFILE_NAME ? "UI_VirtualKeyboard.fng" :
                        s == MM_PROFILE || s == MM_PROFILE_PICK ? "UI_ProfileManager.fng" :
                        s == MM_QR_MODE_OPT ? "UI_QRModeOptions.fng" : s == MM_QR_TRACK_OPT ? "UI_QRTrackOptions.fng" : "UI_StartCareer.fng";
@@ -343,7 +359,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     } else if (ok && (s == MM_QR_MODE_OPT || s == MM_QR_TRACK_OPT)) {
         om_open_host(&m->opt, s == MM_QR_MODE_OPT ? OM_SCREEN_QR_MODE : OM_SCREEN_QR_TRACK, m->row, qr_rows(m, s));
         ok = gv_list_bind(&m->opt_v, &m->scr, &m->opt);
-    } else if (ok && s == MM_QR_CAR) {                   /* one car at a time between the two arrows */
+    } else if (ok && (s == MM_QR_CAR || s == MM_CUST_CAR)) {   /* one car at a time between the two arrows */
         gv_set_hidden(&m->scr, N_QC_BADGE, 1);
         gv_set_hidden(&m->scr, 0x687FDA31u, 1);          /* empty icon backing and its highlight */
         gv_set_hidden(&m->scr, 0xDF422345u, 1);
@@ -355,7 +371,8 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         gv_set_hidden(&m->scr, 0xABA93D3Fu, 1);          /* the filter's two arrows */
         gv_set_hidden(&m->scr, 0xCF6F0439u, 1);
         int mode = ug_scene_find_guid(&m->scr.scene, 925526);   /* the Race Mode box */
-        if (mode >= 0) ug_scene_start_script(&m->scr.scene, mode, S_FADE_IN);
+        if (mode >= 0 && s == MM_CUST_CAR) m->scr.scene.nodes[mode].app_hidden = 1;
+        else if (mode >= 0) ug_scene_start_script(&m->scr.scene, mode, S_FADE_IN);
         int line = ug_scene_find_name(&m->scr.scene, N_QC_NAME);
         if (line >= 0) ug_scene_start_script(&m->scr.scene, line, S_SHOW);
         memset(m->bars, 0, sizeof m->bars);
@@ -365,7 +382,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         ok = gv_carousel_bind(&m->cv, &m->scr, &m->car);
         if (ok) {
             int disabled[GC_MAX] = { 0 };
-            for (int i = 0; i < m->n; i++) disabled[i] = disabled_logic[i] || (m->entry[i].act == DO_QUICK && !qr_available(m));
+            for (int i = 0; i < m->n; i++) disabled[i] = disabled_logic[i];
             gc_set_entries(&m->car, m->n, disabled);
             if (focus >= 0 && focus < m->n && !disabled[focus]) gc_snap_to(&m->car, focus);
             for (int k = m->n; k < m->cv.nslots; k++) m->scr.scene.nodes[m->cv.slot[k]].app_hidden = 1;
@@ -428,7 +445,9 @@ void main_menu_open(MainMenu *m, MmScreen first, int saved_career) {
     m->dlg.open = 0;
     m->ui_ms = 0;
     int focus = 0;
-    if (first >= MM_QR_TRACK) {   /* back from a race: its track again */
+    if (first == MM_CUST_CAR || first == MM_CUST_SHOP) {   /* back from a shop */
+        if (!cars_available(m)) first = MM_MAIN; else if (first == MM_CUST_SHOP) focus = m->shop;
+    } else if (first >= MM_QR_TRACK) {   /* back from a race: its track again */
         first = MM_QR_TRACK;
         if (qr_available(m)) qr_list(m); else m->nlist = 0;
         for (int i = 0; i < m->nlist; i++) if (m->list[i] == m->track) focus = i;
@@ -465,10 +484,12 @@ void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, c
     m->qcar = car >= 0 && car < m->ncars ? car : 0;
 }
 void main_menu_set_race(MainMenu *m, MmRace *race) { if (m) m->race = race; }
-int main_menu_car(const MainMenu *m) { return main_menu_is_open(m) && m->shown == MM_QR_CAR ? m->qcar : -1; }
+int main_menu_car(const MainMenu *m) { return main_menu_is_open(m) && (car_screen(m) || m->shown == MM_CUST_SHOP) ? m->qcar : -1; }
 int main_menu_track(const MainMenu *m) { return m && m->track >= 0 && m->track < m->ntracks ? m->tracks[m->track].id : 0; }
 
 static int focused(const MainMenu *m) { return m->car.cur >= 0 && m->car.cur < m->n ? m->car.cur : -1; }
+
+int main_menu_shop(const MainMenu *m) { return !m ? -1 : !m->open ? m->shop : m->shown == MM_CUST_SHOP ? focused(m) : -1; }
 
 static void to_track(MainMenu *m) {   /* the track list, on the chosen track */
     int at = 0;
@@ -559,7 +580,7 @@ void main_menu_key(MainMenu *m, int key) {
     }
     if (key == MM_LEFT || key == MM_RIGHT) {
         int dir = key == MM_RIGHT ? 1 : -1;
-        if (m->shown == MM_QR_CAR) {
+        if (car_screen(m)) {
             if (m->qcar + dir >= 0 && m->qcar + dir < m->ncars) m->qcar += dir;
             return;
         }
@@ -569,6 +590,8 @@ void main_menu_key(MainMenu *m, int key) {
     }
     if (key == MM_BACK) {
         if (m->shown == MM_CAREER) load_screen(m, MM_MAIN, 0);
+        else if (m->shown == MM_CUST_SHOP) load_screen(m, MM_CUST_CAR, 0);
+        else if (m->shown == MM_CUST_CAR) load_screen(m, MM_MAIN, 4);
         else if (m->shown == MM_QR_MODE) load_screen(m, MM_MAIN, 1);
         else if (m->shown == MM_QR_MODE_OPT || (m->shown == MM_QR_TRACK && !m->race)) load_screen(m, MM_QR_MODE, m->mode);
         else if (m->shown == MM_QR_TRACK) load_screen(m, MM_QR_MODE_OPT, 0);
@@ -587,6 +610,7 @@ void main_menu_key(MainMenu *m, int key) {
     if (m->shown == MM_QR_MODE_OPT) { to_track(m); return; }
     if (m->shown == MM_QR_TRACK_OPT) { load_screen(m, MM_QR_CAR, 0); return; }
     if (m->shown == MM_QR_CAR) { finish(m, MM_QUICK_RACE); return; }
+    if (m->shown == MM_CUST_CAR) { load_screen(m, MM_CUST_SHOP, m->shop); return; }
     int f = focused(m);
     if (f < 0) return;
     if (m->entry[f].act == DO_QUICK && !qr_available(m)) return;
@@ -596,12 +620,14 @@ void main_menu_key(MainMenu *m, int key) {
         if (m->race) load_screen(m, MM_QR_MODE_OPT, 0); else to_track(m);
         return;
     }
+    if (m->shown == MM_CUST_SHOP) { m->shop = f; finish(m, MM_CUSTOMIZE); return; }
     switch (m->entry[f].act) {
     case DO_PROFILES: load_screen(m, MM_PROFILE, 0); break;
     case DO_SELECT: profile_pick(m, DO_SELECT); break;
     case DO_DELETE: profile_pick(m, DO_DELETE); break;
     case DO_CREATE:
         m->edit_name[0] = 0; load_screen(m, MM_PROFILE_NAME, 0); SDL_StartTextInput(); break;
+    case DO_CUSTOMIZE: if (cars_available(m)) load_screen(m, MM_CUST_CAR, 0); break;
     case DO_QUICK: load_screen(m, MM_QR_MODE, m->mode); break;
     case DO_CAREER: load_screen(m, MM_CAREER, 0); break;
     case DO_OPTIONS: load_screen(m, MM_OPTIONS, 0); m->pending = MM_OPEN_OPTIONS; break;
@@ -674,7 +700,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         return done;
     }
     if (qr_options(m)) { gv_list_sync(&m->opt_v, &m->opt, ms); return done; }
-    if (m->shown == MM_QR_CAR) {
+    if (car_screen(m)) {
         const MmCar *c = &m->cars[m->qcar];
         char logo[32], up[9]; size_t k = 0;
         for (; c->name[k] && k < 8; k++) up[k] = (char)(c->name[k] >= 'a' && c->name[k] <= 'z' ? c->name[k] - 32 : c->name[k]);
@@ -682,7 +708,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         int ln = ug_scene_find_name(&m->scr.scene, N_QC_LOGO);
         if (ln >= 0) m->scr.scene.nodes[ln].tex_override = gv_texture_named(&m->assets, logo);
         if (c->has_stat) gv_stat_bars(&m->scr, m->bars, c->stat);
-        gv_set_text(&m->scr, 0x42ADB44Cu, gv_text(&m->assets, K_QR_CAR, "Quick Race Car Select"));
+        gv_set_text(&m->scr, 0x42ADB44Cu, m->shown == MM_CUST_CAR ? gv_text(&m->assets, K_CUST_CAR, "Customize Car Select") : gv_text(&m->assets, K_QR_CAR, "Quick Race Car Select"));
         gv_set_text(&m->scr, N_QC_MODE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
         show_text(m, N_QC_NAME, c->name);
         GuiCarousel all; gc_init(&all, GC_RAIL_HUB); all.n = m->ncars; all.cur = m->qcar;   /* the rail over all the cars */
@@ -719,7 +745,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         snprintf(m->label[i], sizeof m->label[i], "%s", gv_text(&m->assets, m->entry[i].key, m->entry[i].en));
         e[i].label = m->label[i];
     }
-    const char *header = m->shown == MM_QR_MODE ? gv_text(&m->assets, K_QR_MODE, "Quick Race Mode Select") : m->shown == MM_MAIN ? gv_text(&m->assets, K_MAIN_MENU, "Main Menu") : gv_text(&m->assets, K_CAREER, "Career");
+    const char *header = m->shown == MM_CUST_SHOP ? gv_text(&m->assets, K_CUST, "Customize Car") : m->shown == MM_QR_MODE ? gv_text(&m->assets, K_QR_MODE, "Quick Race Mode Select") : m->shown == MM_MAIN ? gv_text(&m->assets, K_MAIN_MENU, "Main Menu") : gv_text(&m->assets, K_CAREER, "Career");
     if (m->shown == MM_PROFILE || m->shown == MM_PROFILE_PICK) header = "Profile Manager";
     gv_carousel_apply(&m->cv, &m->car, e, m->n, header, m->move_serial, m->move_dir);
     if (m->profiles && (m->shown == MM_MAIN || m->shown == MM_CAREER || m->shown == MM_PROFILE)) {

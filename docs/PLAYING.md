@@ -47,7 +47,8 @@ Career** begins again with an empty bank and garage (it asks before it overwrite
 saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
 and choose your first car there, free. **Quick Race** races any of the game's tracks in any
 car: choose the mode, the opponents and their difficulty, the track, its laps and traffic, and the car. It leaves the career alone, and the
-track list comes back after the result. **Options** opens the same Display, Gameplay
+track list comes back after the result. **Customize** fits any car out in the four shops for free;
+Quick Race then uses that car, and the career's cars stay as they are. **Options** opens the same Display, Gameplay
 and Controls screens as the pause menu (Audio and Player do nothing yet);
 Full Screen Anti-Aliasing works at once (4 samples per pixel by default, `--msaa N`
 for one run). The other
