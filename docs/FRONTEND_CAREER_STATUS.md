@@ -207,6 +207,11 @@ region loads that region's scene first. Nothing is recorded or paid; after the
 result has shown for 5 s, or on Quit to Main Menu, the career's car and place come
 back.
 
+Customize (PROVENANCE FE-03) picks a car, then a shop, and opens that shop's own
+screens with every part open and free. What is fitted is kept in `custom.sav` and
+worn in the front end and in Quick Race only; the career's car, cash and
+`garage.sav` are not touched.
+
 Resume Career goes to the city where the car stands. Start New Career empties
 `career.sav` and `garage.sav` and starts the opening at the start of the city:
 Rachel's 350Z is borrowed, the GPS leads to the nearest car lot, and that lot
@@ -220,8 +225,7 @@ presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
 garage and the first races as authored events), the reverse track direction
-of Quick Race, the
-Customize mode behind its Main Menu entry, profiles, and the
+of Quick Race, the car filters of the car screens, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
