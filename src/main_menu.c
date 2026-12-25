@@ -501,8 +501,6 @@ void main_menu_key(MainMenu *m, int key) {
         if (m->entry[f].act != DO_QUICK) return;
         m->mode = f; qr_list(m);
         if (!m->nlist) return;
-        load_screen(m, MM_QR_TRACK, 0);
-
         if (m->race) load_screen(m, MM_QR_MODE_OPT, 0); else to_track(m);
         return;
     }
