@@ -5,6 +5,8 @@ static int cursor = SDL_DISABLE;
 static int relative;
 static int menu_cursor_shown, menu_cursor_before;
 static int menu_open, shop_inside;
+static int act, g_customizing;            /* Customize: the frame it is chosen, then its shop */
+enum { MM_CUSTOMIZE = 1 };
 #define main_menu_is_open(menu) menu_open
 #define shop_ui_inside(shop) shop_inside
 int SDLCALL SDL_ShowCursor(int toggle) {
@@ -55,6 +57,17 @@ int main(void) {
         frame(0, 0);
         assert(cursor == initial);
         frame(0, 1);
+        assert(cursor == SDL_ENABLE);
+        frame(0, 0);
+        assert(cursor == initial);
+        frame(1, 0);                      /* menu -> Customize shop -> menu, without a gap */
+        act = MM_CUSTOMIZE; frame(0, 0); act = 0;
+        assert(cursor == SDL_ENABLE);
+        g_customizing = 1; frame(0, 1);
+        assert(cursor == SDL_ENABLE);
+        frame(0, 0);
+        assert(cursor == SDL_ENABLE);
+        g_customizing = 0; frame(1, 0);
         assert(cursor == SDL_ENABLE);
         frame(0, 0);
         assert(cursor == initial);

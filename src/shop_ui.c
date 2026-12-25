@@ -97,6 +97,7 @@ struct ShopUi {
     float lot_base[3][3];         /* each bar's left edge and height in world units, once sampled */
     unsigned move_serial; int move_dir;
     int pick;                     /* chosen item, delivered by update */
+    char price_only[16];
     char cash[32], price[48], total_text[32], notice[64], header[48];
     char caption[GC_MAX][72];     /* screens without a price field: label and price in the caption */
     char pc_name[4][64], pc_price[4][16];   /* a performance package's contents */
@@ -322,6 +323,11 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         gv_set_text(&u->scr, N_TOTAL, u->total_text);
         gv_set_text(&u->scr, N_PRICE, u->price);
     }
+    if (ok && u->menu && u->menu->free) {                 /* nothing is sold: no cost box */
+        int cost = ug_scene_find_name(&u->scr.scene, N_PAINT_TOTAL);
+        if (cost >= 0) u->scr.scene.nodes[cost].app_hidden = 1;
+        gv_set_hidden(&u->scr, 0x89CA4FDBu, 1);           /* "Total Cost:" of the performance packages */
+    }
     if (ok && s == SU_ITEMS && perf_packages(u)) {
         static const uint32_t groups[2] = { 0x000E0F41u, 0x000E1240u };   /* package contents, stat bars */
         for (int g = 0; g < 2; g++) {
@@ -529,6 +535,11 @@ void shop_ui_key(ShopUi *u, int key) {
     }
 }
 
+/* "$price", or nothing where nothing is sold. */
+static const char *price_text(const ShopUi *u, char *out, size_t cap, int price) {
+    if (u->menu && u->menu->free) out[0] = 0; else snprintf(out, cap, "$%d", price);
+    return out;
+}
 static int item_texture(const ShopUi *u, const ShopItem *it, const ShopCategory *c) {
     int t = it && it->icon[0] ? gv_texture_named(&u->assets, it->icon) : 0;
     if (!t && c && c->icon[0]) t = gv_texture_named(&u->assets, c->icon);
@@ -542,7 +553,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     float ms = seconds > 0 ? seconds * 1000.0f : 0.0f;
     u->ui_ms += ms;
     u->ui.time_ms = u->ui_ms;
-    snprintf(u->cash, sizeof u->cash, "$%lld", (long long)bank);
+    if (u->menu && u->menu->free) u->cash[0] = 0; else snprintf(u->cash, sizeof u->cash, "$%lld", (long long)bank);
     int pick = u->pick; u->pick = -1;
     if (!u->visual || !u->scr.loaded) return pick;
     gv_screen_update(&u->scr, ms);
@@ -579,10 +590,10 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
         else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
         else if (it->locked) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_LOCKED, "LOCKED"));
-        else snprintf(u->price, sizeof u->price, "$%d", it->price);
+        else price_text(u, u->price, sizeof u->price, it->price);
         snprintf(u->swatch_name_text, sizeof u->swatch_name_text, "%s", u->notice[0] ? u->notice : it->label);
         gv_set_text(&u->scr, N_PAINT_NAME, u->swatch_name_text);
-        snprintf(u->total_text, sizeof u->total_text, "%d", it->price);
+        snprintf(u->total_text, sizeof u->total_text, "%s", price_text(u, u->price_only, sizeof u->price_only, it->price) + (u->price_only[0] == '$'));
         int sw = ug_scene_find_name(&u->scr.scene, swatch_name(u->lot + 1));
         if (sw >= 0 && u->lot_hl != u->lot) {               /* the swatches' own Highlight / UnHighlight */
             if (u->lot_hl >= 0) { int old = ug_scene_find_name(&u->scr.scene, swatch_name(u->lot_hl + 1)); if (old >= 0) ug_scene_start_script(&u->scr.scene, old, S_UNHIGHLIGHT); }
@@ -640,6 +651,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
                                   : it->locked ? gv_text(&u->assets, K_LOCKED, "LOCKED") : NULL;
                 if (u->notice[0] && u->off + i == focused(u)) snprintf(u->caption[i], sizeof u->caption[i], "%s", u->notice);
                 else if (state) snprintf(u->caption[i], sizeof u->caption[i], "%s - %s", it->label, state);
+                else if (u->menu->free) snprintf(u->caption[i], sizeof u->caption[i], "%s", it->label);
                 else snprintf(u->caption[i], sizeof u->caption[i], "%s - $%d", it->label, it->price);
                 e[i].label = u->caption[i];
             }
@@ -650,8 +662,8 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (fitted && fitted(it)) snprintf(u->price, sizeof u->price, "Installed");
         else if (owned && owned(it)) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_PURCHASED, "Purchased"));
         else if (it->locked) snprintf(u->price, sizeof u->price, "%s", gv_text(&u->assets, K_LOCKED, "LOCKED"));
-        else snprintf(u->price, sizeof u->price, "$%d", it->price);
-        snprintf(u->total_text, sizeof u->total_text, "%d", it->price);
+        else price_text(u, u->price, sizeof u->price, it->price);
+        snprintf(u->total_text, sizeof u->total_text, "%s", price_text(u, u->price_only, sizeof u->price_only, it->price) + (u->price_only[0] == '$'));
         gv_set_text(&u->scr, N_PART_NAME, u->notice[0] ? u->notice : it->label);
     }
     gv_carousel_apply(&u->cv, &u->car, e, n, header, u->move_serial, u->move_dir);
@@ -693,7 +705,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
                 gv_set_hidden(&u->scr, line[k], !on); gv_set_hidden(&u->scr, cost[k], !on);
                 if (!on) continue;
                 snprintf(u->pc_name[k], sizeof u->pc_name[k], "%s", gv_text(&u->assets, it->part_name[k], "Performance Part"));
-                snprintf(u->pc_price[k], sizeof u->pc_price[k], "$%d", it->part_price[k]);
+                price_text(u, u->pc_price[k], sizeof u->pc_price[k], it->part_price[k]);
                 gv_set_text(&u->scr, line[k], u->pc_name[k]); gv_set_text(&u->scr, cost[k], u->pc_price[k]);
             }
         } else {   /* stock: no parts */
