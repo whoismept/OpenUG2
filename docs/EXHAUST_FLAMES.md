@@ -28,8 +28,8 @@ Bindings and Particle System are available in Options.
 For a fixed pose comparison, run each command with Particle System enabled:
 
 ```sh
-./nfsu2 --path "$DATA" --world2 --track STREAML4RA --car 350Z --no-career --heading 0 --shot-yaw 25 --shot-pitch 12 --chase 6,1.3 --resolution 1280x720 --shot-empty --dev-flame 0 --shot-static build/scratch/flame-before.png
-./nfsu2 --path "$DATA" --world2 --track STREAML4RA --car 350Z --no-career --heading 0 --shot-yaw 25 --shot-pitch 12 --chase 6,1.3 --resolution 1280x720 --shot-empty --dev-flame 1 --shot-static build/scratch/flame-after.png
+./nfsu2 --path "$DATA" --world2 --track STREAML4RA --car 350Z --no-career --heading 0 --shot-yaw 25 --shot-pitch 12 --chase 6,1.3 --resolution 1280x720 --shot-empty --dev-flame 0 --shot-static build/flame-before.png
+./nfsu2 --path "$DATA" --world2 --track STREAML4RA --car 350Z --no-career --heading 0 --shot-yaw 25 --shot-pitch 12 --chase 6,1.3 --resolution 1280x720 --shot-empty --dev-flame 1 --shot-static build/flame-after.png
 ```
 
 `--dev-flame` is an unsaved diagnostic override. Ordinary static captures do
