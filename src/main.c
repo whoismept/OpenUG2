@@ -10373,8 +10373,8 @@ int main(int argc, char **argv) {
         float chase=car_chase_distance(carbb,g_dbg.chase_distance);
         if (showroom) {   /* inside the shop: the retail preview camera of the part in focus (SHOP-12); the
                              room faces it, so the car turns on its turntable as the presets turn it */
-            /* the category carousel and the front end show the whole car, as the retail body shop frame
-               does with a category highlighted; a category's part preset once its items are open */
+            /* the category carousel and the front end show the whole car (a choice, SHOP-12); a category's
+               part preset once its items are open */
             int fc = menu_room ? -1 : shop_ui_open_cat(shop_ui);
             int row = fc >= 0 && shop_menu.kind != SHOP_PERFORMANCE ? shop_menu.cat[fc].cam : SCAM_STATIC;
             const ShopCamPreset *to = shop_cam_preset(row, g_dbg.car_name);
