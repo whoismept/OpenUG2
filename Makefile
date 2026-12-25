@@ -55,7 +55,8 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c
+SRC += src/hud_race.c src/speed_blur.c
+HDRS += src/speed_blur.h
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
@@ -506,6 +507,19 @@ rhi-pass-test: tools/rhi_pass_test.c src/rhi_gl.c src/rhi_gl_state.c $(HDRS)
 .PHONY: rhi-pass-test
 
 .PHONY: traffic-heatmap-test
+
+SPEED_BLUR_TEST_SRC := tools/speed_blur_test.c src/speed_blur.c src/rhi_gl.c src/rhi_gl_state.c
+speed-blur-test: $(SPEED_BLUR_TEST_SRC) src/speed_blur.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc $(SPEED_BLUR_TEST_SRC) -o build/speed_blur_test $(SDL_LIBS) $(GL_LIBS) -lm
+	SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy ./build/speed_blur_test
+.PHONY: speed-blur-test
+
+speed-blur-gles-test: $(SPEED_BLUR_TEST_SRC) src/speed_blur.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DN2_GLES $(SDL_CFLAGS) -Isrc $(SPEED_BLUR_TEST_SRC) -o build/speed_blur_gles_test $(SDL_LIBS) -lGLESv2 -lm
+	SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy ./build/speed_blur_gles_test
+.PHONY: speed-blur-gles-test
 
 weather-render-test: tools/weather_render_test.c tools/legacy_draw.h src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/render.h src/nfsu2.h src/generated_shaders.h
 	@mkdir -p build

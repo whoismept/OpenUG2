@@ -472,7 +472,8 @@ void rhi_viewport(int32_t viewport[4]);
  * equation, the array-buffer and element-buffer bindings, which vertex
  * attribute arrays are enabled, and the pointer description (size, type,
  * normalization, stride, offset, source buffer) of attributes
- * 0..RHI_MAX_VERTEX_ATTRIBS-1. Helpers
+ * 0..RHI_MAX_VERTEX_ATTRIBS-1. GL also preserves logical vertex/index
+ * buffers and vertex offsets used by the next draw. Helpers
  * that bind their own pipelines save it on entry and restore it on exit, so
  * callers that still draw with ambient state (HUD, frontend, debug UI) get
  * theirs back. Restore sends only what differs. Not included: stencil
@@ -481,7 +482,7 @@ void rhi_viewport(int32_t viewport[4]);
  * Current helpers do not change the scissor rectangle or wireframe mode;
  * a helper that does must preserve those explicitly. */
 #define RHI_STATE_TEXTURE_SLOTS 8
-typedef struct RhiStateSnapshot { uint32_t opaque[112]; } RhiStateSnapshot;
+typedef struct RhiStateSnapshot { uint32_t opaque[128]; } RhiStateSnapshot;
 void rhi_cmd_save_state(RhiStateSnapshot *out);
 void rhi_cmd_restore_state(const RhiStateSnapshot *state);
 /* Makes `state` restore `texture` (2D) on `slot` instead of what was there:
