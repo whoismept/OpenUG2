@@ -296,6 +296,7 @@ typedef struct { char title[40]; int first, count; char icon[24]; int cam; } Sho
 
 typedef struct {
     int open, site, kind;
+    int free;            /* the front end's Customize: nothing is sold, so no prices */
     int first_car;       /* car lot of the career's opening: a free first car, and no leaving without one */
     int ncat, nitem;
     ShopCategory cat[SHOP_MAX_CATS];

@@ -11,7 +11,9 @@ static struct {
     int body_kit_request, mod_request_slot;
     char body_kit_status[128];
 } g_dbg;
-static Garage g_garage;
+static Garage g_garage, g_custom;
+static int g_custom_on = 1, g_customizing, g_fit_custom;
+static char g_custom_file[512];
 static int g_garage_on = 1, g_shop_car_chosen;
 static char g_garage_file[512];
 static int shop_ui_is_open(ShopUi *ui) { return ui && ui->open; }
@@ -56,6 +58,7 @@ int main(int argc, char **argv) {
     if (argc != 2) return 2;
     snprintf(career_file, sizeof career_file, "%s/txn-career.sav", argv[1]);
     snprintf(g_garage_file, sizeof g_garage_file, "%s/txn-garage.sav", argv[1]);
+    snprintf(g_custom_file, sizeof g_custom_file, "%s/txn-custom.sav", argv[1]);
     for (int kit = 0; kit < 2; kit++) {
         begin(kit, 600, "TEST/PART");
         CHECK(!test_car_can_change(1), "car transition waits for requesting car's installation");
@@ -104,9 +107,17 @@ int main(int argc, char **argv) {
     begin(0, 600, "TEST/OPEN"); g_shop_txn_result = 1; ui.open = 1;
     settle(&career); settle(&career);
     CHECK(career.money == 9400 && ui.notices == 1, "open shop receives one purchase notice");
+    /* Customize: free, into its own setup, also when the shop is left before the part is on the car. */
+    g_customizing = 1; garage_new(&g_custom);
+    begin(0, 0, ""); g_customizing = 0; settle(&career);
+    CHECK(g_shop_txn && !g_custom.n, "a Customize part still on its way is kept after leaving");
+    g_shop_txn_result = 1; settle(&career);
+    CHECK(garage_find(&g_custom, "CAR_A") && garage_find(&g_custom, "CAR_A")->parts[1] == 7 && !g_garage.n, "it lands in the Customize setup, not the career's");
+    CHECK(career.money == 10000 && !g_shop_txn, "and costs nothing");
+    { Garage disk; CHECK(garage_load(&disk, g_custom_file) == 1 && garage_find(&disk, "CAR_A"), "Customize setup saved to disk"); }
     CHECK(test_settles_before_menu, "completed install settles before New Career or menu action");
     CHECK(test_settles_at_shutdown && test_cancels_at_shutdown, "quit settles completed work and discards unresolved work");
-    remove(career_file); remove(g_garage_file);
+    remove(career_file); remove(g_garage_file); remove(g_custom_file);
     printf("shop transactions: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
