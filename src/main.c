@@ -445,6 +445,11 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 for (; g_dbg.car_list[i][k] && k < 8; k++) up[k] = (char)toupper((unsigned char)g_dbg.car_list[i][k]);
                 up[k] = 0; snprintf(it->icon, sizeof it->icon, "SECONDARY_LOGO_%s", up); }
         }
+        if (kind == SHOP_GARAGE) {
+            shop_menu_category(m, "Dyno");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "SHOP_ICON_PERFORMANCE");
+            shop_menu_item(m, "Dyno", "", SHOP_DO_DYNO, 0, 0, 0);
+        }
         if (m->first_car && !m->nitem) m->first_car = 0;   /* none of them installed: an ordinary lot, which can be left */
     }
 }
@@ -9043,6 +9048,10 @@ int main(int argc, char **argv) {
                 shop_notice = notice;
             }
         }
+        if (shop_ui_inside(shop_ui) && shop_menu.kind == SHOP_GARAGE)
+            shop_ui_dyno_car(shop_ui, g_dbg.car_name, g_vehicle_source_valid ? g_vehicle_source.torque : NULL,
+                             g_vehicle_source.torque_gain, g_vehicle_source.idle_rpm,
+                             g_vehicle_source.limiter_rpm, g_dbg.perf_power_level);
         /* Car lot and safe house: the car under the cursor is the car on the turntable. Leaving
            without buying or selecting it brings back the car you came in with. */
         {

@@ -252,7 +252,7 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 
 /* What buying an item does; main.c applies it. */
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
-       SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL };
+       SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL, SHOP_DO_DYNO };
 /* Car Specialties beyond trunk audio and neon: item.a is the SPEC_* slot, item.b its option (0 stock). */
 enum { SPEC_HEADLIGHT, SPEC_HYDRAULICS, SPEC_DOORS, SPEC_PURGE, SPEC_TINT, SPEC_COUNT };
 
