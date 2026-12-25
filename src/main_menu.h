@@ -11,7 +11,9 @@
  *                          host on MM_OPEN_OPTIONS; here MM_OPTIONS only keeps the PC button bar under
  *                          them, until main_menu_options_done
  *   UI_QRModeSelect.fng    Quick Race: the race mode (MODE_ICON_*), then
+ *   UI_QRModeOptions.fng   opponents, difficulty and catch up, then
  *   UI_QRTrackSelect.fng   its tracks, each with its own map (TRACKS/TRACKMAP<id>.BIN), type and length, then
+ *   UI_QRTrackOptions.fng  the laps of a circuit and the traffic level, where the track has either, then
  *   UI_QRCarSelect.fng     the car, with its logo and stat bars; Accept starts the race
  * Escape goes back one screen; on the main menu it asks the quit confirmation. Starting a new career
  * over a saved one asks "Overwrite Existing Save Game?" first (GenericDialog_SMALL, Yes / No). The PC
@@ -30,12 +32,27 @@ static inline int mm_track_eligible(int kind, int mode, const char *name) {
 
 typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
-typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR } MmScreen;
+typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
+               MM_QR_MODE_OPT, MM_QR_TRACK_OPT } MmScreen;
 typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
-typedef struct { int id, kind, metres; } MmTrack;
+typedef struct {
+    int id, kind, metres;
+    int circuit, traffic;   /* driven in laps; its races have traffic */
+    char best[16];          /* the player's best lap, empty when there is none */
+} MmTrack;
 typedef struct { char name[32]; float stat[3]; int has_stat; } MmCar;   /* stat: acceleration, top speed, handling, 0..1 */
+
+/* Quick Race's settings, each an index into the texts its row shows. */
+#define MM_MAX_LAPS 10
+typedef struct {
+    int opponents[2];       /* count - 1, of up to 3; [1] of up to 5 in the Underground Racing League */
+    int difficulty;         /* easy, medium, hard */
+    int catch_up;           /* off, on */
+    int laps;               /* count - 1, of up to MM_MAX_LAPS */
+    int traffic;            /* none, low, medium, high */
+} MmRace;
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */
 void main_menu_destroy(MainMenu *m);
@@ -46,6 +63,7 @@ void main_menu_open(MainMenu *m, MmScreen first, int saved_career);
 /* The tracks and cars of Quick Race (borrowed); without both its entry stays disabled. `car` is the car the
  * car screen opens on. Call before main_menu_open. */
 void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car);
+void main_menu_set_race(MainMenu *m, MmRace *race);   /* lent by the host, edited in place; without it the option screens are left out */
 int  main_menu_car(const MainMenu *m);              /* car select: the car shown, else -1 */
 int  main_menu_track(const MainMenu *m);            /* the chosen track's id, 0 before one was chosen */
 int  main_menu_is_open(const MainMenu *m);

@@ -850,6 +850,30 @@ static void test_mouse_look_setting(void) {
     fx_close(&f);
 }
 
+static void test_host_rows(void) {   /* Quick Race's option screens */
+    static const OmText word[3] = { { 0x1A84D5E7u, "Easy" }, { 0x632B8DA7u, "Medium" }, { 0xDBBCF37Cu, "Hard" } }, num[2] = { { 0, "1" }, { 0, "2" } };
+    int a = 1, b = 7;
+    const OmHostRow rows[2] = { { 1, "Difficulty", word, 3, &a }, { 2, "Laps", num, 2, &b } };
+    OptionsMenu m; memset(&m, 0, sizeof m);
+    uint32_t key;
+    om_open_host(&m, OM_SCREEN_QR_MODE, rows, 2);
+    CHECK(om_row_count(&m) == 2 && om_focus(&m) == 0 && !strcmp(om_package_name(OM_CTX_FRONTEND, OM_SCREEN_QR_MODE), "UI_QRModeOptions.fng"), "host rows open on row 1");
+    CHECK(!strcmp(om_row_value_text(&m, 0, &key), "Medium") && key == 0x632B8DA7u, "value text and key");
+    CHECK(!strcmp(om_row_value_text(&m, 1, &key), "2") && key == 0, "a value outside its range shows the nearest one");
+    om_input(&m, OM_IN_RIGHT); om_input(&m, OM_IN_RIGHT);
+    CHECK(a == 0, "past the last value comes the first");
+    om_input(&m, OM_IN_LEFT);
+    CHECK(a == 2, "and back");
+    om_input(&m, OM_IN_DOWN); om_input(&m, OM_IN_LEFT);
+    CHECK(om_focus(&m) == 1 && b == 0 && a == 2, "only the focused row changes");
+    GlAnchors g = om_anchors(OM_CTX_FRONTEND, OM_SCREEN_QR_MODE);
+    GlPt r = gl_right_arrow_tl(&g, 1);
+    om_pointer_click(&m, r.x + 3, r.y + 3);
+    CHECK(b == 1, "a click on the arrow steps");
+    om_input(&m, OM_IN_ACCEPT); om_input(&m, OM_IN_BACK); om_input(&m, OM_IN_START); om_update(&m, 1.0f);
+    CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
     test_tvg01();
@@ -862,6 +886,7 @@ int main(int argc, char **argv) {
     test_hub();
     test_frontend_hub();
     test_mouse_look_setting();
+    test_host_rows();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }
