@@ -483,6 +483,7 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
  * 6 unlocked from the start. */
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
+#define SHOP_CAREER_CARS 64
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
 typedef struct {
     uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
@@ -491,8 +492,11 @@ typedef struct {
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
+/* Optional 0x34A1F: car hash followed by two event-reference columns. */
+typedef struct { uint32_t car, event[2]; } ShopCarUnlock;
 typedef struct {
-    int nev, nshop;
+    int nev, nshop, ncar;
+    ShopCarUnlock car[SHOP_CAREER_CARS];
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
     uint32_t last[8];                 /* each stage's last event (0 none) */
@@ -510,7 +514,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
         if (tag == 0x80034A10u) {
-            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL, *st = NULL, *sms = NULL; long npool = 0, nev = 0, nsh = 0, nst = 0, nsms = 0;
+            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL, *st = NULL, *sms = NULL, *cars = NULL; long ncars = 0, npool = 0, nev = 0, nsh = 0, nst = 0, nsms = 0;
             for (long q = s; q + 8 <= e;) {
                 uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
                 if (q + 8 + (long)z2 > e) break;
@@ -519,6 +523,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 if (t2 == 0x34A12u) { sh = d + q + 8; nsh = z2; }
                 if (t2 == 0x34A18u) { st = d + q + 8; nst = z2; }
                 if (t2 == 0x34A17u) { sms = d + q + 8; nsms = z2; }
+                if (t2 == 0x34A1Fu) { cars = d + q + 8; ncars = z2; }
                 q += 8 + (long)z2;
             }
             if (!pool || !ev || !sh || nev % 136 || nsh % 160) { p = e; continue; }   /* not the main career */
@@ -552,11 +557,41 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 int stage = b[10] | b[11] << 8;
                 if (stage >= 0 && stage < 8) { c->region_kind[stage] = b[2] == 10 ? SHOP_RACE_URL : SHOP_RACE_REGULAR; c->region_count[stage] = b[8] | b[9] << 8; }
             }
+            /* An absent, partial or oversized optional table preserves the old catalogue. */
+            if (cars && ncars % 12 == 0 && ncars / 12 <= SHOP_CAREER_CARS)
+                for (long r = 0; r < ncars; r += 12) {
+                    ShopCarUnlock *u = &c->car[c->ncar++];
+                    u->car = shop_rd_u32(cars + r);
+                    u->event[0] = shop_rd_u32(cars + r + 4);
+                    u->event[1] = shop_rd_u32(cars + r + 8);
+                }
             return c->nev > 0;
         }
         p = e;
     }
     return 0;
+}
+
+/* Application policy: either reference column can open a car; zero means no
+ * prerequisite. Cars absent from the optional table keep their old availability.
+ * A prerequisite must be offerable by the current forward-only race system;
+ * otherwise keep the old availability. Ownership and the first-car choice
+ * are handled by the existing menu caller. */
+static int shop_car_unlocked(const ShopCareer *c, uint32_t car,
+                             int (*won)(uint32_t, void *), void *ctx) {
+    for (int i = 0; c && i < c->ncar; i++) {
+        const ShopCarUnlock *u = &c->car[i];
+        if (u->car != car) continue;
+        if (!u->event[0] || !u->event[1] ||
+            (won && (won(u->event[0], ctx) || won(u->event[1], ctx)))) return 1;
+        for (int j = 0; j < c->nev; j++) {
+            const ShopCareerEvent *x = &c->ev[j];
+            if ((x->hash == u->event[0] || x->hash == u->event[1]) && x->ntrack &&
+                !x->backward[0] && x->mode >= 0 && x->mode <= 5 && x->mode != 3) return 0;
+        }
+        return 1;   /* no supported prerequisite can be offered */
+    }
+    return 1;
 }
 
 /* Has an event opened? Stage 0 (the opening GPS errands, not in OpenUG2) counts as done. */

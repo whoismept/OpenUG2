@@ -10,6 +10,10 @@ static int checks, failed;
 
 static uint32_t won_set[8]; static int nwon;
 static int test_won(uint32_t h, void *x) { (void)x; for (int i = 0; i < nwon; i++) if (won_set[i] == h) return 1; return 0; }
+static int saved_won(uint32_t h, void *ctx) {
+    char key[24]; snprintf(key, sizeof key, "CEV/%08x", h);
+    return career_owns((const Career *)ctx, key);
+}
 
 int main(int argc, char **argv) {
     {   /* shop preview cameras (SHOP-12): car at the origin facing +x */
@@ -206,7 +210,7 @@ int main(int argc, char **argv) {
     }
     /* career progress and unlocks */
     {
-        static unsigned char d[8 + 8 + 32 + 8 + 136 * 3 + 8 + 160];
+        static unsigned char d[8 + 8 + 32 + 8 + 136 * 3 + 8 + 160 + 8 + 12 * 3];
         uint32_t w; long o = 0;
         w = 0x80034A10u; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4); o = 8;
         w = 0x34A1Du; memcpy(d + o, &w, 4); w = 32; memcpy(d + o + 4, &w, 4);
@@ -221,11 +225,64 @@ int main(int argc, char **argv) {
         o += 8 + 136 * 3;
         w = 0x34A12u; memcpy(d + o, &w, 4); w = 160; memcpy(d + o + 4, &w, 4);
         memcpy(d + o + 8, "UC_BODYSHOP", 12); d[o + 8 + 80] = 2; d[o + 8 + 157] = 2;
+        o += 8 + 160;
+        w = 0x34A1Fu; memcpy(d + o, &w, 4); w = 12 * 3; memcpy(d + o + 4, &w, 4);
+        const uint32_t unlock[9] = { shop_hash("CAR_A"), 0x1000u, 0x1001u,
+                                      shop_hash("CAR_B"), 0, 0x1002u,
+                                      shop_hash("CAR_C"), 0x1002u, 0 };
+        for (int k = 0; k < 9; k++) {
+            uint32_t v = unlock[k];
+            for (int j = 0; j < 4; j++) d[o + 8 + k*4 + j] = (unsigned char)(v >> (8*j));
+        }
         static ShopCareer c;
         CHECK(shop_career_read(d, (long)sizeof d, &c) && c.nev == 3 && c.nshop == 1, "career events and shops read");
         CHECK(c.ev[0].kind == SHOP_RACE_SPONSOR && c.ev[1].kind == SHOP_RACE_URL && c.ev[2].kind == SHOP_RACE_REGULAR &&
               c.ev[2].stage == 2 && c.ev[2].track[0] == 4003 && c.shop[0].hash == shop_hash("UC_BODYSHOP") && c.shop[0].type == 2,
               "kind from the name, stage, tracks, shop hash and type");
+        CHECK(c.ncar == 3 && c.car[0].car == shop_hash("CAR_A") && c.car[0].event[1] == 0x1001u,
+              "optional car references read in file order");
+        nwon = 0;
+        CHECK(!shop_car_unlocked(&c, shop_hash("CAR_A"), test_won, NULL), "referenced car starts locked");
+        CHECK(!shop_car_unlocked(&c, shop_hash("CAR_A"), NULL, NULL), "no results cannot open a referenced car");
+        c.ev[0].backward[0] = c.ev[1].backward[0] = 1;
+        CHECK(shop_car_unlocked(&c, shop_hash("CAR_A"), NULL, NULL), "unsupported backward prerequisites keep availability");
+        c.ev[1].backward[0] = 0;
+        CHECK(!shop_car_unlocked(&c, shop_hash("CAR_A"), NULL, NULL), "one forward prerequisite still gates the car");
+        c.ev[0].backward[0] = 0;
+        won_set[nwon++] = 0x9999u;
+        CHECK(!shop_car_unlocked(&c, shop_hash("CAR_A"), test_won, NULL), "unrelated event cannot open a car");
+        won_set[nwon++] = 0x1000u;
+        CHECK(shop_car_unlocked(&c, shop_hash("CAR_A"), test_won, NULL), "first reference opens the car");
+        won_set[1] = 0x1001u;
+        CHECK(shop_car_unlocked(&c, shop_hash("CAR_A"), test_won, NULL), "second reference also opens the car");
+        CHECK(shop_car_unlocked(&c, shop_hash("CAR_B"), NULL, NULL) &&
+              shop_car_unlocked(&c, shop_hash("CAR_C"), NULL, NULL), "zero in either column needs no win");
+        CHECK(shop_car_unlocked(&c, shop_hash("OTHER"), NULL, NULL) &&
+              shop_car_unlocked(NULL, shop_hash("OTHER"), NULL, NULL), "unlisted cars and absent data keep availability");
+        static Career old;
+        char old_path[512]; snprintf(old_path, sizeof old_path, "%s/car_unlock_old.sav", dir);
+        FILE *old_file = fopen(old_path, "w");
+        if (old_file) { fputs("openug2-career 1\nmoney 123\nown CAR/CAR_A\nown CEV/00001000\n", old_file); fclose(old_file); }
+        CHECK(career_load(&old, old_path) == 1 && old.money == 123 && career_owns(&old, "CAR/CAR_A") &&
+              shop_car_unlocked(&c, shop_hash("CAR_A"), saved_won, &old), "old save opens car through existing event key");
+        remove(old_path);
+        static ShopCareer fallback;
+        /* The container size must match a deliberately omitted optional table. */
+        uint32_t full_size = (uint32_t)sizeof d - 8;
+        w = (uint32_t)o - 8; memcpy(d + 4, &w, 4);
+        CHECK(shop_career_read(d, o, &fallback) && !fallback.ncar, "career without optional table still reads");
+        memcpy(d + 4, &full_size, 4);
+        w = 35; memcpy(d + o + 4, &w, 4);
+        CHECK(shop_career_read(d, (long)sizeof d, &fallback) && !fallback.ncar &&
+              shop_car_unlocked(&fallback, shop_hash("CAR_A"), NULL, NULL), "partial car row ignored without locking catalogue");
+        w = 36; memcpy(d + o + 4, &w, 4);
+        static unsigned char large[sizeof d + 12 * SHOP_CAREER_CARS];
+        memcpy(large, d, (size_t)o + 8);
+        w = (uint32_t)o + 12 * (SHOP_CAREER_CARS + 1); memcpy(large + 4, &w, 4);
+        w = 12 * (SHOP_CAREER_CARS + 1); memcpy(large + o + 4, &w, 4);
+        CHECK(shop_career_read(large, (long)o + 8 + w, &fallback) && !fallback.ncar,
+              "oversized optional table keeps old availability");
+        nwon = 0;
         ShopProgress g; memset(&g, 0, sizeof g); for (int k = 0; k < 8; k++) g.found[k] = -1;
         shop_progress(&c, NULL, NULL, &g);
         CHECK(g.stage == 1, "nothing won: stage 1");

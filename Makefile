@@ -65,6 +65,10 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
+career-car-check: tools/career_car_check.py
+	python3 tools/career_car_check.py
+.PHONY: career-car-check
+
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm

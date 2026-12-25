@@ -441,6 +441,11 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             if (kind == SHOP_GARAGE && !owned) continue;
             ShopItem *it = shop_menu_item(m, g_dbg.car_list[i], key, SHOP_DO_CAR, i, 0,
                                           kind == SHOP_GARAGE || m->first_car ? 0 : shop_retail(shop_car_cost(g_dbg.car_list[i]), shop_price(SHOP_DO_CAR, 0)));
+            if (it && kind == SHOP_CARLOT && !m->first_car && !owned && !g_unlock_all && g_career_data_ok &&
+                !shop_car_unlocked(&g_career_data, shop_hash(g_dbg.car_list[i]), shop_event_won, (void *)career)) {
+                it->locked = 1;
+                snprintf(it->why, sizeof it->why, "Win this car's career unlock event");
+            }
             if (it) { char up[24]; size_t k = 0;
                 for (; g_dbg.car_list[i][k] && k < 8; k++) up[k] = (char)toupper((unsigned char)g_dbg.car_list[i][k]);
                 up[k] = 0; snprintf(it->icon, sizeof it->icon, "SECONDARY_LOGO_%s", up); }
