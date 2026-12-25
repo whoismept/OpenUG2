@@ -717,6 +717,25 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
            result == CAREER_BUY_DONE ? "bought" : "fitted");
     if (it->action == SHOP_DO_CAR) g_shop_car_chosen = 1;
 }
+/* A kit or part request came back from the engine: charge it, save it and say so. Called every frame: the
+ * player may have left the shop before the part was on the car. */
+static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, const char *file) {
+    if (!g_shop_txn || !g_shop_txn_result) return;
+    const ShopItem *it = &g_shop_txn_item;
+    if (g_shop_txn_result > 0) {
+        int bought = g_shop_txn_buy && career_buy(career, it->key, it->price) == CAREER_BUY_DONE;
+        if (bought && writable) { cam_mkdir_parents(file); career_save(career, file); }
+        shop_remember(it);
+        if (bought) snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
+        else snprintf(m->message, sizeof m->message, "Installed");
+        printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label, bought ? "bought" : "fitted");
+    } else {
+        snprintf(m->message, sizeof m->message, "%.63s", g_dbg.body_kit_status);
+        printf("SHOP: %s %s refused: %s\n", shop_kinds[m->kind].label, it->label, g_dbg.body_kit_status);
+    }
+    if (shop_ui_is_open(ui)) shop_ui_notice(ui, m->message);
+    g_shop_txn = g_shop_txn_result = 0;
+}
 #include <sys/stat.h>
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
 #include "world_capture_policy.h"
@@ -9192,6 +9211,7 @@ int main(int argc, char **argv) {
                 pending_car = loan_car >= 0 ? loan_car : selcar; car_reload_force = 1;
             }
         }
+        shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;
             if (shop_click_pending > 0) {
@@ -9213,22 +9233,6 @@ int main(int argc, char **argv) {
                     else SDL_ShowCursor(cursor_before);
                     cursor_shown = want;
                 }
-            }
-            if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
-                const ShopItem *it = &g_shop_txn_item;
-                if (g_shop_txn_result > 0) {
-                    int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
-                    if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
-                    shop_remember(it);
-                    if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
-                    else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
-                    printf("SHOP: %s %s (%s)\n", shop_kinds[shop_menu.kind].label, it->label, bought ? "bought" : "fitted");
-                } else {
-                    snprintf(shop_menu.message, sizeof shop_menu.message, "%.63s", g_dbg.body_kit_status);
-                    printf("SHOP: %s %s refused: %s\n", shop_kinds[shop_menu.kind].label, it->label, g_dbg.body_kit_status);
-                }
-                shop_ui_notice(shop_ui, shop_menu.message);
-                g_shop_txn = g_shop_txn_result = 0;
             }
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
