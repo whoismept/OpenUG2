@@ -242,6 +242,14 @@ int ug_texpack_parse(UgTexLib *l, const UgChunkRef *c, char *err, size_t errlen)
     return fail(err, errlen, "texpack: pack has neither records nor slots");
 }
 
+/* Stream palette offsets are relative to the image origin. */
+static const uint8_t *slot_palette(const uint8_t *data, size_t size, const uint8_t *rec) {
+    uint32_t image = rd32(rec + 48), palette = rd32(rec + 52);
+    if (palette == UINT32_MAX || palette < image || rd32(rec + 60) < 1024) return NULL;
+    size_t offset = palette - image;
+    return offset <= size && 1024 <= size - offset ? data + offset : NULL;
+}
+
 /* Slot blobs are decoded on first use; the record at decoded_size - 156 supplies the size. */
 static int slot_decode(UgTexture *t) {
     uint8_t *dec = NULL;
@@ -258,10 +266,7 @@ static int slot_decode(UgTexture *t) {
     if (lvl0 && lvl0 <= dl - (REC_SIZE + DESC_SIZE)) {
         rgba = (uint8_t *)malloc((size_t)t->w * (size_t)t->h * 4);
         const uint8_t *pal = NULL;
-        if (t->fmt == UG_PF_P8) {
-            uint32_t po = rd32(rec + 52);
-            if (po <= dl && 1024 <= dl - po) pal = dec + po;
-        }
+        if (t->fmt == UG_PF_P8) pal = slot_palette(dec, dl - (REC_SIZE + DESC_SIZE), rec);
         if (rgba && !ug_tex_decode(t->fmt, t->w, t->h, dec, dl - (REC_SIZE + DESC_SIZE), pal, rgba)) {
             free(rgba);
             rgba = NULL;
