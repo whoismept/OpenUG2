@@ -251,9 +251,9 @@ typedef struct {
     int   ndist;                         /* fused districts (area codes) */
     char  dist_tok[8][4];                /* their 2-letter codes, for the legend */
     char  dist_name[8][24];              /* canonical UI names (external truth) */
-    /* GPS: panel writes gps_want_x/y on right-click, main.c solves and fills
-       gps_path/gps_n/gps_dist/gps_ms for the panel to draw. */
+    /* Destination mailbox and borrowed route view, owned by the guide. */
     float gps_want_x, gps_want_y; int gps_request;
+    const float *gps_xy; /* route coordinates; NULL uses nav */
     const int *gps_path; int gps_n; float gps_dist; int gps_ms;
     float navbb[4];                      /* x0,x1,y0,y1 */
 
