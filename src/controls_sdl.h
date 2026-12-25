@@ -24,6 +24,7 @@ typedef struct CxInput {
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
+    uint32_t virt_held;                /* touch overlay: bit a holds action a */
     int ready;
 } CxInput;
 
