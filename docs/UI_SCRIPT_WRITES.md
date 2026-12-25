@@ -44,5 +44,6 @@ The fixtures contain made-up animation values, not copied package tracks.
 installation without drawing it: `OPTION_1` reaches its authored endpoint,
 receives the steady colour, and retains the right alpha through later updates
 and carousel movement. An unavailable installation skips this optional check.
-These are state checks; running-game appearance still needs comparison with
-the same installation, profile, resolution, timing and input before and after.
+These are state checks. The running game was also compared before and after on
+Linux with the same input: main menu, one step to the right, the career screen
+and back. The icons were faint before and reach full brightness after the change.
