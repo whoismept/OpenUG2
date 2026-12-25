@@ -2849,6 +2849,8 @@ static CtGround stage5_world_query(void *user,const float q[3],int wheel) {
     return result;
 }
 
+#include "tyre_fx_draw.h"
+
 /* Tire marks (docs/cleanroom-driving-physics/tire-marks/, src/tire_marks.*).
  * The store is fixed-capacity and lives for the whole session (TM-10.1). */
 static TmStore g_tm;
@@ -7401,6 +7403,7 @@ int main(int argc, char **argv) {
         g_tm_mesh.nbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof normals,normals});
         g_tm_mesh.ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,sizeof indices,indices});
     }
+    static TyreFxDraw tyre_fx;
     #define MAXSMOKE 512
     static struct { float p[3], v[3], life, size; } smoke[MAXSMOKE]; int smoken = 0;
     /* Contact-forensics accumulators. Audit-only reads; no production state is
@@ -9365,6 +9368,8 @@ int main(int argc, char **argv) {
         /* Loads, grid placement and debug moves can happen outside ticks. */
         int pose_snap=!pose_ready || sim_reset || presentation_snap || memcmp(live_pose.pos,pose_now.pos,sizeof live_pose.pos) ||
            live_pose.head!=pose_now.head || live_pose.ride_ready!=pose_now.ride_ready;
+        if(pose_snap || !stage1_active || race_state!=1 || shop_ui_is_open(shop_ui) || main_menu_is_open(main_menu))
+            tyre_fx_reset(&tyre_fx.fx);
         if(pose_snap) {
             pose_before=live_pose;shake_before=shake_now=landing_offset;
             gc.have_prev=0;cam_request_snap(&gc.cam);
@@ -10184,6 +10189,9 @@ int main(int argc, char **argv) {
             }
         }
 
+        tyre_fx_tick(&tyre_fx,dataroot,&g_stage1,stage1_active && player_motion_allowed &&
+            race_state==1 && driving_keys && !sstatic && !capture_policy.freeze_motion);
+
         /* drifting? extend the tyre ribbons + puff smoke at the rear wheels */
         int drifting = (dmag > PHYS_MAXSPD*0.2f && speed > PHYS_MAXSPD*0.22f);
         /* tyre screech scales with how hard the back is sliding */
@@ -10220,7 +10228,7 @@ int main(int argc, char **argv) {
             memcpy(prevL,curL,sizeof curL); memcpy(prevR,curR,sizeof curR); skidpen=!stage1_active;
             /* dense puffs at both wheels every frame; soft = many low-alpha billboards */
             float wheels[2][2] = {{curL[0],curL[1]},{curR[0],curR[1]}};
-            for (int wi = 0; wi < 2; wi++)
+            for (int wi = 0; !(stage1_active && tyre_fx.texture.id) && wi < 2; wi++)
                 for (int pc = 0; pc < 3 && smoken < MAXSMOKE; pc++) {
                     int si = smoken++;
                     smoke[si].p[0]=wheels[wi][0]+(rand()%100-50)*0.012f;
@@ -12527,8 +12535,11 @@ int main(int argc, char **argv) {
             }
         }
 
+        if(stage1_active && !showroom && g_dbg.show_track && (passmode==0 || passmode==2))
+            g_dbg.drawn += tyre_fx_draw(&tyre_fx,&rp,cam,V,MVP);
+
         /* drift smoke: camera-facing billboards, light + fading, additive-ish */
-        if (smoken > 0) {
+        if (!(stage1_active && tyre_fx.texture.id) && smoken > 0) {
             float lz = sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
             float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz};
             float rt[3];                                   /* look x up(0,0,1) */
@@ -14246,6 +14257,7 @@ int main(int argc, char **argv) {
     shop_ui_destroy(shop_ui);
     shop_platform_free(&shop_room);
     clear_car_vinyl();
+    tyre_fx_destroy(&tyre_fx);
     tex_override_shutdown();   /* frees the index only; no-op when off */
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
     return final_status;
