@@ -94,7 +94,7 @@ void cb_pad_defaults(StInputDevice *d, const CbPadInfo *info);
 typedef struct CbPadSample {            /* one frame of a device */
     uint32_t buttons;                   /* bit i = button i is down (0..15) */
     int pov[CB_BIND_POVS];              /* centidegrees clockwise from up, -1 = centred */
-    int axis[CB_AXIS_COUNT];            /* raw axis values */
+    int axis[CB_AXIS_COUNT];            /* joystick slots; mapped stick values for standard pads */
 } CbPadSample;
 
 typedef struct CbPadCapture {
