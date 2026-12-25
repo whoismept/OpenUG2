@@ -365,7 +365,8 @@ void ug_scene_app_write(UgScene *s, int node, int prop, int ncomp, const float *
             }
     }
     for (int c = 0; c < ncomp; c++) n->props.w[prop + c] = v[c];
-    /* keep the evaluated state consistent with the new base (authored deltas stay relative to it) */
+    /* A running script stays relative to the new base. A stopped player already
+     * evaluated its final key; the later application write now owns the value. */
     if (n->pl.cur && n->pl.running) ug_script_apply(n->pl.cur, n->pl.t, &n->props);
 }
 

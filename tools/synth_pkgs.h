@@ -206,7 +206,12 @@ static void build_carousel_pkg(Pkg *p, int rail_w, int blink_scripts) {
         const int t[2] = { 40, 220 };
         const float dv[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, 0 } };
         track(p, fi, UG_VT_COLOR, UG_P_COLOR, cb, 2, t, dv);
+        UgScript *fo = script(p, o, hn("FadeOut"), 100);
+        const int ot[2] = { 0, 100 };
+        const float ov[2][4] = { { 0, 0, 0, 0 }, { 0, 0, 0, -255 } };
+        track(p, fo, UG_VT_COLOR, UG_P_COLOR, cb, 2, ot, ov);
         respond(p, o, GT_MSG_ENTER, UG_CMD_START_SCRIPT, hn("FadeIn"));
+        respond(p, o, GT_MSG_EXIT, UG_CMD_START_SCRIPT, hn("FadeOut"));
     }
     handler(p, "Forward", 320, 320);
     finish(p);
