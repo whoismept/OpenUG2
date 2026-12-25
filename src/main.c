@@ -51,11 +51,14 @@
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
+#include "input_script.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
 #include "camera.h"
+
+static InputScript g_input_script;
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
@@ -3107,6 +3110,7 @@ int main(int argc, char **argv) {
                           game; default) or modern (per-pixel beams with shadows)
          --no-career      do not keep a bank balance or write career.sav
          --no-menu        start in free roam, without the title and main menu
+         --input-script SPEC  optional frame input: F:key=NAME, F:pad=BUTTON, F:click=X:Y, F:quit; @FILE
          --menu N         capture front-end screen N (0 title, 1 main menu, 2 career);
                           --menu-keys KEYS then presses l r e(nter) b(ack), one every 10 frames
          --shop-open N    capture with the nearest shop's menu open on category N
@@ -3164,6 +3168,7 @@ int main(int argc, char **argv) {
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
+    const char *script_spec = NULL; /* --input-script: explicit test input */
     int menu_screen_opt = -1;   /* --menu N [--menu-keys KEYS]: capture front-end screen N (0 title, 1 main, 2 career) */
     const char *menu_keys_opt = NULL;   /* then these presses, one every 10 frames: l r e(nter) b(ack) */
     int msaa_opt = -1;       /* --msaa N: samples per pixel, 0 off; without it the saved setting */
@@ -3504,6 +3509,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-menu")) menu_opt = 0;
         else if (!strcmp(argv[i], "--msaa") && i+1 < argc) msaa_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--menu") && i+1 < argc) menu_screen_opt = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--input-script")) {
+            if (i + 1 >= argc) { fprintf(stderr, "--input-script requires SPEC or @FILE\n"); return 2; }
+            script_spec = argv[++i];
+        }
         else if (!strcmp(argv[i], "--menu-keys") && i+1 < argc) menu_keys_opt = argv[++i];
         else if (!strcmp(argv[i], "--shop-pick") && i+1 < argc) shop_pick_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--unlock-all")) g_unlock_all = 1;
@@ -3673,6 +3682,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             printf("Usage: nfsu2 [DATA_DIR | --path DATA_DIR] [options]\n"
                    "DATA_DIR is your NFSU2 data folder (contains TRACKS/, CARS/, GLOBAL/).\n"
+                   "--input-script SPEC: frame-based test taps (key, pad, click, quit); @FILE reads commands.\n"
                    "Options are described in README.md (\"Run\") and docs/DEVELOPER_GUIDE.md.\n");
             return 0;
         }
@@ -3683,6 +3693,12 @@ int main(int argc, char **argv) {
             return 2;
         }
         else dataroot = argv[i];
+    }
+    if (script_spec) {
+        char err[160];
+        if (!is_parse(&g_input_script, script_spec, err, sizeof err)) {
+            fprintf(stderr, "--input-script: %s\n", err); return 2;
+        }
     }
     if (chase_d > 0.0f) { g_dbg.chase_distance = chase_d; g_dbg.chase_height = chase_h; }
     /* Closed-circuit loading still uses the verified route/world path. Keep an
@@ -7502,7 +7518,7 @@ int main(int argc, char **argv) {
     PhysClock sim_clock={0};
     Uint64 sim_counter=SDL_GetPerformanceCounter();
     const double sim_frequency=(double)SDL_GetPerformanceFrequency();
-    const int deterministic_sim=shot || raudit || daudit || resident_route_audit || resident_drive_audit;
+    const int deterministic_sim=script_spec || shot || raudit || daudit || resident_route_audit || resident_drive_audit;
     float throttle=0,player_wheel_angle=0;int handbrake=0,nitro_active=0;
     /* One-tick display delay: interpolate only copies, never gameplay state. */
     AiCar pose_before={0},pose_now={0};
@@ -7531,6 +7547,7 @@ int main(int argc, char **argv) {
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
         double frame_seconds=(resident_frame_counter-sim_counter)/sim_frequency;
         sim_counter=resident_frame_counter;
+        if (script_spec) frame_seconds = 1.0 / 60.0;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
         int pause_frame = pause_menu_is_open(pause_menu);
@@ -7571,7 +7588,7 @@ int main(int argc, char **argv) {
         /* Quick Race's Traffic Level: none, the usual number, twice that, all there are */
         traffic_world.traffic_target=quick_ev?(const int[4]){0,N_AI,2*N_AI,N_TRAFFIC_MAX}[quick_race.traffic]:g_dbg.traffic_target;
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        while (is_poll(script_spec ? &g_input_script : NULL, pf_frame, &e, win)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
@@ -8038,7 +8055,7 @@ int main(int argc, char **argv) {
 
 #ifdef OPENUG2_MENU
         if (frontend_open) {
-            const Uint8 *fks = SDL_GetKeyboardState(NULL);
+            const Uint8 *fks = is_keyboard(script_spec ? &g_input_script : NULL, pf_frame, SDL_GetKeyboardState(NULL));
             int held = fks[SDL_SCANCODE_DOWN] ? 1 : fks[SDL_SCANCODE_UP] ? -1 : 0;
             fe_held(&frontend, held, frame_scale/PHYS_TICKRATE);
             fe_update(&frontend, frame_scale/PHYS_TICKRATE);
@@ -8744,7 +8761,7 @@ int main(int argc, char **argv) {
             }
             resident_route_pending = 0;
         }
-        const Uint8 *ks = SDL_GetKeyboardState(NULL);
+        const Uint8 *ks = is_keyboard(script_spec ? &g_input_script : NULL, pf_frame, SDL_GetKeyboardState(NULL));
         /* driving inputs -> Physics module (velocity-vector arcade kinematics:
            throttle along the heading, steering rotates it, tyres scrub the
            sideways component so hard cornering at speed slides/drifts). */
