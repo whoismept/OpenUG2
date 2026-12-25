@@ -1,5 +1,6 @@
 /* Exercise the movie host against a recording renderer and SDL dummy audio. */
 #include "boot_sequence.h"
+#include "career_movie.h"
 #include "movie_screen.h"
 #include "audio.h"
 #include "rhi.h"
@@ -110,9 +111,21 @@ int main(int argc, char **argv) {
     fail_gpu = 1; ms_draw(m); assert(ms_finished(m)); ms_close(m); fail_gpu = 0;
     assert(created == released);
     quit_on_draw = 1; assert(boot_sequence_play(root, test_device) == 0); assert(created == released);
+    quit_on_draw = 0;
+    static Career career;
+    career_new(&career);
+    unsigned career_before = draws;
+    assert(career_movie_play(&career, root, "THX_logo", test_device, NULL));
+    assert(draws > career_before && created == released);
+    career_before = draws;
+    assert(career_movie_play(&career, root, "THX_LOGO", test_device, NULL));
+    assert(draws == career_before);
+    assert(career_movie_play(&career, root, "Absent", 0, NULL));
+    assert(career_owns(&career, "MOVIE/ABSENT"));
+    SDL_LockAudioDevice(test_device); assert(!active_sink.fill); SDL_UnlockAudioDevice(test_device);
     SDL_CloseAudioDevice(test_device); SDL_Quit();
     assert(!unlink(path)); snprintf(path, sizeof path, "%s/THX_logo.VP6", movies); assert(!unlink(path));
     assert(!rmdir(movies) && !rmdir(root));
-    puts("boot movies: sound, silent fallback, missing/corrupt files, skip inputs, GPU failure and quit passed");
+    puts("boot movies: sound, silent fallback, missing/corrupt files, skip inputs, GPU failure quit and career one-shot playback passed");
     return 0;
 }

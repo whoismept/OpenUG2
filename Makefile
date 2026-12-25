@@ -59,11 +59,26 @@ SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
+# Intro playback uses the game's renderer and audio device.
+MOVIE_SRC := src/movie_player.c src/vp6.c src/ea_movie.c src/ea_adpcm.c
+MOVIE_HDR := src/movie_player.h src/vp6.h src/ea_movie.h src/ea_adpcm.h src/data_path.h
+SRC += $(MOVIE_SRC) src/movie_screen.c src/boot_sequence.c src/career_movie.c
+HDRS += $(MOVIE_HDR) src/movie_screen.h src/movie_pcm.h src/boot_sequence.h src/career_movie.h
+
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
+
+career-movie-test: tools/career_movie_test.c src/career_movie.c src/career_movie.h src/career.h src/shop.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/career_movie_test.c src/career_movie.c -o build/career_movie_test -lm
+	./build/career_movie_test build
+.PHONY: career-movie-test career-movie-data-check
+
+career-movie-data-check:
+	python3 tools/career_movie_data_check.py "$(DATA)"
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
@@ -711,12 +726,6 @@ gui-frames-test: build/gui_frames_test
 gui-test: gui-art-test gui-view-test gui-frames-test options-menu-test pause-menu-test
 .PHONY: gui-test
 
-# Intro playback uses the game's renderer and audio device.
-MOVIE_SRC := src/movie_player.c src/vp6.c src/ea_movie.c src/ea_adpcm.c
-MOVIE_HDR := src/movie_player.h src/vp6.h src/ea_movie.h src/ea_adpcm.h src/data_path.h
-SRC += $(MOVIE_SRC) src/movie_screen.c src/boot_sequence.c
-HDRS += $(MOVIE_HDR) src/movie_screen.h src/movie_pcm.h src/boot_sequence.h
-
 build/vp6_test: tools/vp6_test.c src/vp6.c src/ea_movie.c $(MOVIE_HDR)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/vp6_test.c src/vp6.c src/ea_movie.c -o $@ -lm
@@ -739,9 +748,9 @@ movie-path-test: tools/movie_path_test.c src/data_path.h
 	$(CC) $(CFLAGS) -Isrc tools/movie_path_test.c -o build/movie_path_test
 	./build/movie_path_test
 
-boot-sequence-test: tools/boot_sequence_test.c tools/synth_movie.h src/boot_sequence.c src/movie_screen.c src/movie_pcm.h $(MOVIE_SRC) $(MOVIE_HDR) src/boot_sequence.h src/movie_screen.h
+boot-sequence-test: src/career_movie.c src/career_movie.h src/career.h src/shop.h tools/boot_sequence_test.c tools/synth_movie.h src/boot_sequence.c src/movie_screen.c src/movie_pcm.h $(MOVIE_SRC) $(MOVIE_HDR) src/boot_sequence.h src/movie_screen.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/boot_sequence_test.c src/boot_sequence.c src/movie_screen.c $(MOVIE_SRC) -o build/boot_sequence_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/boot_sequence_test.c src/boot_sequence.c src/career_movie.c src/movie_screen.c $(MOVIE_SRC) -o build/boot_sequence_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/boot_sequence_test build
 
 movie-input-test: tools/synth_movie.h tools/movie_input_test.c $(MOVIE_SRC) $(MOVIE_HDR)
@@ -765,7 +774,7 @@ audio-sink-test: tools/audio_sink_test.c src/audio.c src/audio.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/audio_sink_test.c -o build/audio_sink_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/audio_sink_test
 
-movie-test: audio-sink-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test
+movie-test: career-movie-test audio-sink-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test
 .PHONY: audio-sink-test movie-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test
 
 # Approved Stage-2 synthetic vectors and full-vector boundary checks (no assets/GL).
