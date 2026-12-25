@@ -29,6 +29,7 @@
 #include "car_mod.h"
 #include "render.h"
 #include "rhi.h"
+#include "platform_ios.h"
 #include "touch_controls.h"
 #include "physics.h"
 #include "drive_stage1.h"
@@ -3024,6 +3025,7 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
 }
 
 int main(int argc, char **argv) {
+    N2_IOS_STARTUP_OR_FAIL(&argc, &argv)
     collide_walls_selftest();
     phys_selftest();
     world_ground_selftest();
@@ -3135,7 +3137,11 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
-    int touch_opt = 0;       /* --touch: on-screen driving controls */
+#ifdef N2_IOS
+    int touch_opt = 1;
+#else
+    int touch_opt = 0;
+#endif
     TouchControls touch;
     TcDraw *touch_draw = NULL;
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
@@ -4787,13 +4793,14 @@ int main(int argc, char **argv) {
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
-        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE));
+        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | N2_IOS_WINDOW_FLAGS);
     if (!win) { fprintf(stderr,"window: %s\n",SDL_GetError()); return 1; }
     /* The device also sets tightly packed readback rows (odd-width captures)
        and the swap interval: audits pace explicitly, so no vsync for them. */
     { RhiDeviceDesc dev = { RHI_BACKEND_DEFAULT,
                             (shot || ai_drive_audit) ? 0u : (uint32_t)RHI_DEVICE_VSYNC, win };
       if (rhi_device_create(&dev) != RHI_OK) return 1; }
+    N2_IOS_AFTER_GL(win);
     const RhiCaps *caps = rhi_caps();
     printf("anti-aliasing: %d sample(s) per pixel (most %d)\n", samples > caps->max_samples ? caps->max_samples : samples > 1 ? samples : 1, caps->max_samples);
     { int32_t dw,dh; const int32_t *limit = caps->max_viewport;
@@ -7496,6 +7503,7 @@ int main(int argc, char **argv) {
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
     while (running) {
+        N2_IOS_FRAME_GATE();
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();

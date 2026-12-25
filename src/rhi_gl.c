@@ -69,7 +69,7 @@ static struct {
 } g_rhi;
 
 /* The multisampled main target: `ms` is drawn into, `rs` holds its resolved copy. Without multisampling the
- * window's own framebuffer (0) is the main target. */
+ * window's own framebuffer is the main target. */
 static struct {
     int      want, samples;       /* samples asked for; those of `ms`, 0 while it does not exist */
     int      failed;              /* the last `want` that could not be made */
@@ -78,7 +78,7 @@ static struct {
     void (*storage)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
     void (*blit)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
 } g_main;
-static GLuint main_fbo(void) { return g_main.samples ? g_main.ms : 0; }
+static GLuint main_fbo(void) { return g_main.samples ? g_main.ms : GLS_MAIN_FRAMEBUFFER; }
 void rhi_set_samples(int samples) { g_main.want = samples > 1 ? samples : 0; }
 
 static RhiBackend resolve(RhiBackend backend) {
@@ -297,10 +297,10 @@ static void main_present(void) {
     GLboolean scissor = gls_is_enabled(GL_SCISSOR_TEST);
     if (scissor) glDisable(GL_SCISSOR_TEST);
     glBindFramebuffer(RHI_GL_READ_FRAMEBUFFER, g_main.rs);
-    glBindFramebuffer(RHI_GL_DRAW_FRAMEBUFFER, 0);
+    glBindFramebuffer(RHI_GL_DRAW_FRAMEBUFFER, GLS_MAIN_FRAMEBUFFER);
     g_main.blit(0, 0, g_main.w, g_main.h, 0, 0, g_main.w, g_main.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (scissor) glEnable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, GLS_MAIN_FRAMEBUFFER);
 }
 #endif
 
@@ -310,6 +310,8 @@ RhiResult rhi_frame_begin(RhiFrameInfo *out) {
     g_rhi.in_frame = 1;
 #ifndef N2_GLES
     main_prepare(g_rhi.frame_w, g_rhi.frame_h);
+#endif
+#if !defined(N2_GLES) || defined(N2_IOS) || defined(GLS_TEST_MAIN)
     glBindFramebuffer(GL_FRAMEBUFFER, main_fbo());
 #endif
     if (out) {
@@ -324,6 +326,9 @@ RhiResult rhi_frame_end(void) {
     if (!g_rhi.context) return RHI_ERR_INVALID;
 #ifndef N2_GLES
     main_present();
+#endif
+#if defined(N2_IOS) || defined(GLS_TEST_MAIN)
+    glBindRenderbuffer(GL_RENDERBUFFER, gls_main_renderbuffer());
 #endif
     SDL_GL_SwapWindow(g_rhi.window);
     g_rhi.frame_index++;
@@ -347,14 +352,21 @@ RhiResult rhi_read_pixels(int32_t x, int32_t y, int32_t w, int32_t h,
         return RHI_ERR_INVALID;
     unsigned char *rgba = malloc((size_t)w * h * 4);
     if (!rgba) return RHI_ERR_INVALID;
-#ifndef N2_GLES
+#if defined(N2_IOS) || defined(GLS_TEST_MAIN)
+    GLint previous_fbo;
+    GLuint window_fbo = GLS_MAIN_FRAMEBUFFER;
+    gls_get_integerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
+    if ((GLuint)previous_fbo != window_fbo) glBindFramebuffer(GL_FRAMEBUFFER, window_fbo);
+#elif !defined(N2_GLES)
     GLint bound = 0;
     gls_get_integerv(GL_FRAMEBUFFER_BINDING, &bound);
     int resolved = g_main.samples && (GLuint)bound == g_main.ms;
     if (resolved) main_resolve(GL_COLOR_BUFFER_BIT);
 #endif
     glReadPixels(x, g_rhi.frame_h - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-#ifndef N2_GLES
+#if defined(N2_IOS) || defined(GLS_TEST_MAIN)
+    if ((GLuint)previous_fbo != window_fbo) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)previous_fbo);
+#elif !defined(N2_GLES)
     if (resolved) glBindFramebuffer(GL_FRAMEBUFFER, g_main.ms);
 #endif
     for (int32_t row = 0; row < h; row++) {
@@ -1624,7 +1636,7 @@ RhiResult rhi_cmd_copy_main_to_texture(RhiTexture texture, int32_t x, int32_t y,
     if (g_main.samples) main_resolve(t->format == RHI_FORMAT_DEPTH ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
     else
 #endif
-    if (framebuffer) glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if ((GLuint)framebuffer != GLS_MAIN_FRAMEBUFFER) glBindFramebuffer(GL_FRAMEBUFFER, GLS_MAIN_FRAMEBUFFER);
     GLint active = work_unit_bind(GL_TEXTURE_2D, t->name);
     if (t->copied_w != w || t->copied_h != h) {
         glCopyTexImage2D(GL_TEXTURE_2D, 0, t->format == RHI_FORMAT_DEPTH ? GL_DEPTH_COMPONENT : GL_RGBA,
@@ -1634,7 +1646,7 @@ RhiResult rhi_cmd_copy_main_to_texture(RhiTexture texture, int32_t x, int32_t y,
     } else glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x, y, w, h);
     RhiResult result = glGetError() == GL_NO_ERROR ? RHI_OK : RHI_ERR_UNSUPPORTED;
     work_unit_done(active);
-    if (framebuffer || g_main.samples) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
+    if ((GLuint)framebuffer != GLS_MAIN_FRAMEBUFFER || g_main.samples) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
     if (result != RHI_OK) return result;
     t->copied_w = w; t->copied_h = h;
     t->width = w; t->height = h;
