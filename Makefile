@@ -77,16 +77,22 @@ shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	./build/shop_test build
 .PHONY: shop-test
 
-menu-track-test: tools/menu_track_test.c src/main_menu.h
+shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
-	./build/menu_track_test
-.PHONY: menu-track-test
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
+	./build/shop_bar_test
+.PHONY: shop-bar-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
+
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
 
 hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
