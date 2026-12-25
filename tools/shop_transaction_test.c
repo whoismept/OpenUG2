@@ -1,0 +1,112 @@
+/* Exercise production purchase/settlement code with synthetic cars and no renderer. */
+#include <stdio.h>
+#include <string.h>
+#include "career.h"
+#include "garage.h"
+#include "shop.h"
+
+typedef struct { int open, notices; } ShopUi;
+static struct {
+    const char *car_name;
+    int body_kit_request, mod_request_slot;
+    char body_kit_status[128];
+} g_dbg;
+static Garage g_garage;
+static int g_garage_on = 1, g_shop_car_chosen;
+static char g_garage_file[512];
+static int shop_ui_is_open(ShopUi *ui) { return ui && ui->open; }
+static void shop_ui_notice(ShopUi *ui, const char *message) { (void)message; ui->notices++; }
+static void cam_mkdir_parents(const char *file) { (void)file; }
+static int shop_item_fitted(const ShopItem *it) { (void)it; return 0; }
+static void shop_apply(const ShopItem *it) {
+    if (it->action == SHOP_DO_KIT) g_dbg.body_kit_request = it->a;
+    else g_dbg.mod_request_slot = it->a;
+}
+#include "shop_transaction_impl.inc"
+
+static int failed, checks;
+#define CHECK(c, text) do { checks++; if (!(c)) { failed++; printf("FAIL: %s\n", text); } } while (0)
+static ShopMenu menu;
+static ShopUi ui;
+static Career career, other;
+static char career_file[512];
+
+static void begin(int kit, int price, const char *key) {
+    career_new(&career); career.money = 10000;
+    career_new(&other); other.money = 9000;
+    garage_new(&g_garage);
+    g_shop_txn = g_shop_txn_result = 0;
+    g_dbg.car_name = "CAR_A";
+    g_dbg.body_kit_request = g_dbg.mod_request_slot = -1;
+    shop_menu_begin(&menu, 0, SHOP_BODY);
+    shop_menu_category(&menu, "Body");
+    shop_menu_item(&menu, "Test part", key, kit ? SHOP_DO_KIT : SHOP_DO_PART, kit ? 2 : 1, 7, price);
+    ui.open = 1; ui.notices = 0;
+    shop_choose(&menu, 0, &career, 1, 1, career_file);
+    CHECK(g_shop_txn && !g_shop_txn_result && career.money == 10000, "request holds the money until installation");
+    menu.depth = 1;
+    shop_menu_input(&menu, SHOP_IN_BACK); shop_menu_input(&menu, SHOP_IN_BACK);
+    ui.open = 0;
+    CHECK(!menu.open, "Back closes the shop with a request pending");
+}
+
+static void settle(Career *owner) { shop_settle(&menu, &ui, owner, 1, career_file); }
+
+int main(int argc, char **argv) {
+    if (argc != 2) return 2;
+    snprintf(career_file, sizeof career_file, "%s/txn-career.sav", argv[1]);
+    snprintf(g_garage_file, sizeof g_garage_file, "%s/txn-garage.sav", argv[1]);
+    for (int kit = 0; kit < 2; kit++) {
+        begin(kit, 600, "TEST/PART");
+        CHECK(!test_car_can_change(1), "car transition waits for requesting car's installation");
+        CHECK(!test_track_can_change(1), "track transition waits for installation");
+        settle(&career);
+        CHECK(g_shop_txn && career.money == 10000, "unresolved request is not settled");
+        g_shop_txn_result = 1;
+        /* Even a different displayed car cannot redirect the saved part. */
+        g_dbg.car_name = "CAR_B";
+        settle(&career); settle(&career);
+        GarageFit *fit = garage_find(&g_garage, "CAR_A");
+        CHECK(fit && (kit ? fit->kit == 2 : fit->parts[1] == 7), "save belongs to the purchasing car");
+        CHECK(!garage_find(&g_garage, "CAR_B"), "displayed car has no purchased part");
+        CHECK(career.money == 9400 && career_owns(&career, "TEST/PART"), "charge exactly once after Back");
+        CHECK(!g_shop_txn && ui.notices == 0, "closed shop settles without a notice");
+        Garage disk; Career bank;
+        CHECK(garage_load(&disk, g_garage_file) == 1, "garage save reloads");
+        fit = garage_find(&disk, "CAR_A");
+        CHECK(fit && (kit ? fit->kit == 2 : fit->parts[1] == 7) && !garage_find(&disk, "CAR_B"), "intended car and part persisted to disk");
+        CHECK(career_load(&bank, career_file) == 1 && bank.money == 9400, "single charge persisted to disk");
+        CHECK(test_car_can_change(1) && test_track_can_change(1), "transitions resume after settlement");
+    }
+    begin(0, 600, "TEST/FAIL"); g_shop_txn_result = -1; settle(&career);
+    CHECK(career.money == 10000 && !g_garage.n && !g_shop_txn, "failed install neither charged nor saved");
+    begin(0, 600, "TEST/FOREIGN"); g_shop_txn_result = 1; settle(&other);
+    CHECK(other.money == 9000 && career.money == 10000 && !g_garage.n && !g_shop_txn, "foreign career cannot receive or pay for request");
+    begin(0, 600, "TEST/FOREIGN-PENDING"); settle(&other);
+    CHECK(other.money == 9000 && !g_garage.n && !g_shop_txn && g_dbg.mod_request_slot == -1, "foreign career discards unresolved engine request");
+    begin(0, 600, "TEST/RESET"); test_new_career(&career);
+    CHECK(!g_shop_txn && g_dbg.mod_request_slot == -1, "New Career clears request before replacing owner");
+    g_shop_txn_result = 1; settle(&career);
+    CHECK(career.money == 0 && !g_garage.n, "late result for removed owner has no effect");
+    begin(0, 0, ""); g_shop_txn_result = 1; settle(&career);
+    CHECK(career.money == 10000 && garage_find(&g_garage, "CAR_A"), "stock fit is saved without charge");
+    begin(0, 600, "TEST/OWNED"); career_grant(&career, "TEST/OWNED"); g_shop_txn_result = 1; settle(&career);
+    CHECK(career.money == 10000 && garage_find(&g_garage, "CAR_A"), "already owned item is not charged twice");
+    begin(0, 600, "TEST/FUNDS"); career.money = 0; g_shop_txn_result = 1; settle(&career);
+    CHECK(!g_garage.n && !g_shop_txn, "failed payment is not recorded as installed");
+    begin(0, 600, "TEST/QUIT"); g_shop_txn_result = 1;
+    test_shutdown(&menu, &ui, &career, career_file);
+    test_shutdown(&menu, &ui, &career, career_file);
+    CHECK(career.money == 9400 && garage_find(&g_garage, "CAR_A") && !g_shop_txn, "quit saves completed work once");
+    begin(0, 600, "TEST/QUIT-PENDING");
+    test_shutdown(&menu, &ui, &career, career_file);
+    CHECK(career.money == 10000 && !g_garage.n && !g_shop_txn && g_dbg.mod_request_slot == -1, "quit discards unresolved work");
+    begin(0, 600, "TEST/OPEN"); g_shop_txn_result = 1; ui.open = 1;
+    settle(&career); settle(&career);
+    CHECK(career.money == 9400 && ui.notices == 1, "open shop receives one purchase notice");
+    CHECK(test_settles_before_menu, "completed install settles before New Career or menu action");
+    CHECK(test_settles_at_shutdown && test_cancels_at_shutdown, "quit settles completed work and discards unresolved work");
+    remove(career_file); remove(g_garage_file);
+    printf("shop transactions: %d checks, %d failed\n", checks, failed);
+    return failed != 0;
+}
