@@ -45,8 +45,12 @@ The game opens on the original title picture. Press Enter for the Main Menu, the
 choose **Career**: **Resume Career** goes on with the saved career, **Start New
 Career** begins again with an empty bank and garage (it asks before it overwrites a
 saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
-and choose your first car there, free. **Options** opens the same Display, Gameplay
-and Controls screens as the pause menu (Audio and Player do nothing yet). The other
+and choose your first car there, free. **Quick Race** races any of the game's tracks in any
+car: choose the mode, the track and the car. It leaves the career alone, and the
+track list comes back after the result. **Options** opens the same Display, Gameplay
+and Controls screens as the pause menu (Audio and Player do nothing yet);
+Full Screen Anti-Aliasing works at once (4 samples per pixel by default, `--msaa N`
+for one run). The other
 Main Menu entries are shown dimmed until their modes exist. Escape goes back; on the Main Menu it asks to quit.
 **Quit to Main Menu** in the pause menu, and Quit Game in a shop, come back here.
 `--no-menu` starts straight in free roam.

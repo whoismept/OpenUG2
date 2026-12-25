@@ -28,6 +28,11 @@
 #  define RHI_GL_BUILD_BACKEND RHI_BACKEND_GL
 #endif
 
+#define RHI_GL_MAX_SAMPLES 0x8D57
+#define RHI_GL_READ_FRAMEBUFFER 0x8CA8
+#define RHI_GL_DRAW_FRAMEBUFFER 0x8CA9
+#define RHI_GL_DEPTH24_STENCIL8 0x88F0
+#define RHI_GL_RGBA8 0x8058
 #define RHI_GL_MAX_TEXTURE_MAX_ANISOTROPY 0x84FF   /* EXT_texture_filter_anisotropic */
 #define RHI_GL_TIME_ELAPSED 0x88BF                 /* EXT_timer_query */
 #define RHI_GL_QUERY_RESULT 0x8866
@@ -62,6 +67,19 @@ static struct {
     int32_t       frame_w, frame_h;   /* main target size of the open frame */
     int           in_frame;
 } g_rhi;
+
+/* The multisampled main target: `ms` is drawn into, `rs` holds its resolved copy. Without multisampling the
+ * window's own framebuffer (0) is the main target. */
+static struct {
+    int      want, samples;       /* samples asked for; those of `ms`, 0 while it does not exist */
+    int      failed;              /* the last `want` that could not be made */
+    int32_t  w, h;
+    GLuint   ms, rs, rb[4];       /* framebuffers; colour and depth-stencil of each */
+    void (*storage)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    void (*blit)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+} g_main;
+static GLuint main_fbo(void) { return g_main.samples ? g_main.ms : 0; }
+void rhi_set_samples(int samples) { g_main.want = samples > 1 ? samples : 0; }
 
 static RhiBackend resolve(RhiBackend backend) {
     return backend == RHI_BACKEND_DEFAULT ? RHI_GL_BUILD_BACKEND : backend;
@@ -124,6 +142,17 @@ static void query_caps(RhiCaps *c) {
     GLint max_texture = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture);
     c->max_texture_size = max_texture;
+    c->samples = c->max_samples = 1;
+#ifndef N2_GLES
+    GLint most = 0;                              /* GL 3.0 or ARB/EXT_framebuffer_object with multisample and blit */
+    g_main.storage = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei))SDL_GL_GetProcAddress("glRenderbufferStorageMultisample");
+    if (!g_main.storage) g_main.storage = (void (*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei))SDL_GL_GetProcAddress("glRenderbufferStorageMultisampleEXT");
+    g_main.blit = (void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum))SDL_GL_GetProcAddress("glBlitFramebuffer");
+    if (!g_main.blit) g_main.blit = (void (*)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum))SDL_GL_GetProcAddress("glBlitFramebufferEXT");
+    glGetIntegerv(RHI_GL_MAX_SAMPLES, &most);
+    while (glGetError() != GL_NO_ERROR && most) most = 0;
+    if (g_main.storage && g_main.blit && most > 1) c->max_samples = most;
+#endif
     memset(&g_timer_gl, 0, sizeof g_timer_gl);
     if (has_extension(ext, "GL_EXT_timer_query")) {
         g_timer_gl.gen = (void (*)(GLsizei, GLuint *))SDL_GL_GetProcAddress("glGenQueries");
@@ -196,6 +225,9 @@ void rhi_device_destroy(void) {
     SDL_GL_DeleteContext(g_rhi.context);
     memset(&g_rhi, 0, sizeof g_rhi);
     memset(&g_timers, 0, sizeof g_timers);
+    int want = g_main.want;
+    memset(&g_main, 0, sizeof g_main);
+    g_main.want = want;
 }
 
 void rhi_drawable_size(int32_t *width, int32_t *height) {
@@ -209,10 +241,77 @@ const RhiCaps *rhi_caps(void) {
     return &g_rhi.caps;
 }
 
+#ifndef N2_GLES
+static void main_free(void) {
+    if (g_main.ms) glDeleteFramebuffers(1, &g_main.ms);
+    if (g_main.rs) glDeleteFramebuffers(1, &g_main.rs);
+    for (int i = 0; i < 4; i++) if (g_main.rb[i]) glDeleteRenderbuffers(1, &g_main.rb[i]);
+    g_main.ms = g_main.rs = 0; memset(g_main.rb, 0, sizeof g_main.rb);
+    g_main.samples = 0;
+    g_rhi.caps.samples = 1;
+}
+/* Makes the multisampled target fit the frame; without one the frame goes straight to the window. */
+static void main_prepare(int32_t w, int32_t h) {
+    int want = g_main.want > g_rhi.caps.max_samples ? g_rhi.caps.max_samples : g_main.want;
+    if (want < 2) { if (g_main.samples) main_free(); g_main.failed = 0; return; }
+    if ((g_main.samples && g_main.samples == want && g_main.w == w && g_main.h == h) || w <= 0 || h <= 0 || g_main.failed == want) return;
+    main_free();
+    glGenFramebuffers(1, &g_main.ms); glGenFramebuffers(1, &g_main.rs);
+    glGenRenderbuffers(4, g_main.rb);
+    int ok = g_main.ms && g_main.rs;
+    for (int t = 0; ok && t < 2; t++) {
+        int samples = t ? 0 : want;
+        glBindRenderbuffer(GL_RENDERBUFFER, g_main.rb[2*t]);
+        g_main.storage(GL_RENDERBUFFER, samples, RHI_GL_RGBA8, w, h);
+        glBindRenderbuffer(GL_RENDERBUFFER, g_main.rb[2*t+1]);
+        g_main.storage(GL_RENDERBUFFER, samples, RHI_GL_DEPTH24_STENCIL8, w, h);
+        glBindFramebuffer(GL_FRAMEBUFFER, t ? g_main.rs : g_main.ms);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_main.rb[2*t]);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, g_main.rb[2*t+1]);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g_main.rb[2*t+1]);
+        ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    if (gl_take_error() != GL_NO_ERROR) ok = 0;
+    if (!ok) {
+        fprintf(stderr, "anti-aliasing: %d samples at %dx%d are not available; drawing without\n", want, w, h);
+        main_free(); g_main.failed = want;
+        return;
+    }
+    g_main.samples = want; g_main.w = w; g_main.h = h; g_main.failed = 0;
+    g_rhi.caps.samples = want;
+}
+/* Copies `bits` of the multisampled target into the resolved one. Leaves the resolved one bound. */
+static void main_resolve(GLbitfield bits) {
+    GLboolean scissor = gls_is_enabled(GL_SCISSOR_TEST);
+    if (scissor) glDisable(GL_SCISSOR_TEST);       /* it would clip the copy */
+    glBindFramebuffer(RHI_GL_READ_FRAMEBUFFER, g_main.ms);
+    glBindFramebuffer(RHI_GL_DRAW_FRAMEBUFFER, g_main.rs);
+    g_main.blit(0, 0, g_main.w, g_main.h, 0, 0, g_main.w, g_main.h, bits, GL_NEAREST);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_main.rs);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+}
+static void main_present(void) {
+    if (!g_main.samples) return;
+    main_resolve(GL_COLOR_BUFFER_BIT);
+    GLboolean scissor = gls_is_enabled(GL_SCISSOR_TEST);
+    if (scissor) glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(RHI_GL_READ_FRAMEBUFFER, g_main.rs);
+    glBindFramebuffer(RHI_GL_DRAW_FRAMEBUFFER, 0);
+    g_main.blit(0, 0, g_main.w, g_main.h, 0, 0, g_main.w, g_main.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+#endif
+
 RhiResult rhi_frame_begin(RhiFrameInfo *out) {
     if (!g_rhi.context) return RHI_ERR_INVALID;
     rhi_drawable_size(&g_rhi.frame_w, &g_rhi.frame_h);
     g_rhi.in_frame = 1;
+#ifndef N2_GLES
+    main_prepare(g_rhi.frame_w, g_rhi.frame_h);
+    glBindFramebuffer(GL_FRAMEBUFFER, main_fbo());
+#endif
     if (out) {
         out->width = g_rhi.frame_w;
         out->height = g_rhi.frame_h;
@@ -223,6 +322,9 @@ RhiResult rhi_frame_begin(RhiFrameInfo *out) {
 
 RhiResult rhi_frame_end(void) {
     if (!g_rhi.context) return RHI_ERR_INVALID;
+#ifndef N2_GLES
+    main_present();
+#endif
     SDL_GL_SwapWindow(g_rhi.window);
     g_rhi.frame_index++;
     g_rhi.in_frame = 0;
@@ -245,7 +347,16 @@ RhiResult rhi_read_pixels(int32_t x, int32_t y, int32_t w, int32_t h,
         return RHI_ERR_INVALID;
     unsigned char *rgba = malloc((size_t)w * h * 4);
     if (!rgba) return RHI_ERR_INVALID;
+#ifndef N2_GLES
+    GLint bound = 0;
+    gls_get_integerv(GL_FRAMEBUFFER_BINDING, &bound);
+    int resolved = g_main.samples && (GLuint)bound == g_main.ms;
+    if (resolved) main_resolve(GL_COLOR_BUFFER_BIT);
+#endif
     glReadPixels(x, g_rhi.frame_h - y - h, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+#ifndef N2_GLES
+    if (resolved) glBindFramebuffer(GL_FRAMEBUFFER, g_main.ms);
+#endif
     for (int32_t row = 0; row < h; row++) {
         const unsigned char *src = rgba + (size_t)(h - 1 - row) * w * 4;
         unsigned char *out = (unsigned char *)dst + (size_t)row * stride;
@@ -1481,7 +1592,7 @@ void rhi_viewport(int32_t viewport[4]) {
 
 RhiResult rhi_cmd_clear_main(const float color[4], float depth) {
     if (!color || !g_rhi.in_frame || g_in_pass) return RHI_ERR_INVALID;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, main_fbo());
     glViewport(0, 0, g_rhi.frame_w, g_rhi.frame_h);
     set_cap(GL_SCISSOR_TEST, 0);
     clear_target(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, color, depth);
@@ -1509,6 +1620,10 @@ RhiResult rhi_cmd_copy_main_to_texture(RhiTexture texture, int32_t x, int32_t y,
     if (w > frame_w - x || h > frame_h - y) return RHI_ERR_INVALID;
     GLint framebuffer;
     gls_get_integerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
+#ifndef N2_GLES
+    if (g_main.samples) main_resolve(t->format == RHI_FORMAT_DEPTH ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT);
+    else
+#endif
     if (framebuffer) glBindFramebuffer(GL_FRAMEBUFFER, 0);
     GLint active = work_unit_bind(GL_TEXTURE_2D, t->name);
     if (t->copied_w != w || t->copied_h != h) {
@@ -1519,7 +1634,7 @@ RhiResult rhi_cmd_copy_main_to_texture(RhiTexture texture, int32_t x, int32_t y,
     } else glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, x, y, w, h);
     RhiResult result = glGetError() == GL_NO_ERROR ? RHI_OK : RHI_ERR_UNSUPPORTED;
     work_unit_done(active);
-    if (framebuffer) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
+    if (framebuffer || g_main.samples) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)framebuffer);
     if (result != RHI_OK) return result;
     t->copied_w = w; t->copied_h = h;
     t->width = w; t->height = h;

@@ -85,19 +85,18 @@ AudioShop01, PaintShop01, PerfShop01, CarLot01, Crib01): its solid list and
 texture packs are loaded on entry, and every key those packs hold is passed to
 the scene loader so each material slice resolves its own texture (a backdrop
 alone lists 13). The car stands on the front turntable (DISC01). On the category
-carousel the camera shows the whole car with the retail whole-car preset (a
-choice: a console body shop photo looks like it, a PC Car Specialties frame
-shows the car from the rear instead); once a category is
+carousel the camera shows the whole car with the retail whole-car preset, as
+measured in an original PC frame; once a category is
 opened it is the retail preview preset of that category (PROVENANCE SHOP-12):
 the car turns on its turntable to show that part (front for the front bumper and
 headlights, rear for the exhaust and trunk audio, the steered wheel for rims),
 the lens narrows or widens, and the view eases from one preset to the next;
-SUVs use their own rows. The room stays square to the camera with its displays
-behind the car. Each shop brings its turntables some metres down the room
-toward its displays (none in the car lot, whose rope posts stand round the
-turntable); the Car Specialties room keeps its
-authored width (the backdrop's object scale, 0.46 across, is not applied: its
-floor and turntables only fit the unscaled room), the room's prelight is drawn at twice the street gain,
+SUVs use their own rows. The presets' eye and look-at points are places in the
+room itself, so the room stands still round its turntable and only the car turns
+(the meaning of the fields was solved from an original frame, PROVENANCE SHOP-12).
+The Car Specialties room keeps its authored width (the backdrop's object scale,
+0.46 across, is not applied: its floor and turntables only fit the unscaled
+room), the room's prelight is drawn at twice the street gain,
 and the turntable tops are drawn solid at their stored colour so the floor
 and its reflection do not show through them (PROVENANCE SHOP-07). The PC button bar (`UI_PC_Help_Bar`: cash, Back,
 Continue, Quit Game) sits under the shop screens except where a screen keeps the
@@ -171,7 +170,7 @@ and `UI_StartCareer.fng`. Both menus are the standard icon carousel
 (`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
 `gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
 Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
-language labels; only Career and Options work, so the others stay at the
+language labels; only Career, Quick Race and Options work, so the others stay at the
 carousel's disabled alpha and focus skips them. Options opens the pause menu's
 option screens through the front-end packages (`UI_OptionsMain.fng`, then
 `UI_Options.fng`, `UI_PC_Customize_Options.fng`, `UI_Options_PC_Controller.fng`)
@@ -186,6 +185,15 @@ button bar sits under both menus (Continue and Quit Game; Back on the Career
 screen). Behind the menus the car stands on its turntable in the retail
 `FRONTEND/PLATFORMS/Showroom.BIN` room, framed by the whole-car shop preset.
 
+Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRTrackSelect.fng` and
+`UI_QRCarSelect.fng` (PROVENANCE FE-02). The tracks are the named race events of
+GLOBALB whose routes are installed, across all regions; each shows its own
+`TRACKS/TRACKMAP<id>.BIN` picture, type and length. The car under the cursor
+stands on the turntable, with its stored setup when it has one. A race in another
+region loads that region's scene first. Nothing is recorded or paid; after the
+result has shown for 5 s, or on Quit to Main Menu, the career's car and place come
+back.
+
 Resume Career goes to the city where the car stands. Start New Career empties
 `career.sav` and `garage.sav` and starts the opening at the start of the city:
 Rachel's 350Z is borrowed, the GPS leads to the nearest car lot, and that lot
@@ -198,8 +206,9 @@ starts in free roam as before; captures skip the front end unless `--menu N`
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
-garage and the first races as authored events), the Quick
-Race and Customize modes behind their Main Menu entries, profiles, and the
+garage and the first races as authored events), Quick Race's options (laps,
+opponents, traffic; `UI_QRModeOptions`, `UI_QRTrackOptions`) and lap records, the
+Customize mode behind its Main Menu entry, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories

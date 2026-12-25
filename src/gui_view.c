@@ -347,6 +347,36 @@ void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *ent
     ug_scene_relayout(sc);
 }
 
+/* Rail, tab and arrows of a carousel for `c`'s place among its entries: for a list longer than the slots. */
+void gv_carousel_rail(GvScreen *s, const GuiCarousel *c) {
+    UgScene *sc = &s->scene;
+    int rail = ug_scene_find_name(sc, hn("ScrollBar_Backing")), tab = ug_scene_find_name(sc, hn("ScrollBar_Handle"));
+    hide(sc, rail, !gc_tab_visible(c));
+    hide(sc, tab, !gc_tab_visible(c));
+    hide(sc, ug_scene_find_name(sc, hn("ScrollBar_Arrow_1")), !gc_left_arrow_visible(c));
+    hide(sc, ug_scene_find_name(sc, hn("ScrollBar_Arrow_2")), !gc_right_arrow_visible(c));
+    if (tab >= 0 && gc_tab_visible(c)) ug_scene_app_set_world_pos(sc, tab, gc_tab_x(c), sc->nodes[tab].wf);
+}
+
+/* ACCELERATION, TOP SPEED and HANDLING of the car screens: fill and tab of each bar, 0..1. `base` keeps the
+ * bars' authored left edges (world units), sampled on the first call for a screen; zero it on load. */
+void gv_stat_bars(GvScreen *s, float base[3][3], const float stat[3]) {
+    static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tab[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };
+    UgScene *sc = &s->scene;
+    for (int k = 0; k < 3; k++) {
+        int f = ug_scene_find_name(sc, fill[k]), tb = ug_scene_find_name(sc, tab[k]);
+        if (f < 0) continue;
+        UgNode *fn = &sc->nodes[f];
+        float left = fn->obj->pos[0] - fn->obj->size[0] * .5f;
+        float ox = fn->we - fn->obj->pos[0], oy = fn->wf - fn->obj->pos[1];   /* parent offset, world units */
+        if (!base[k][2]) { base[k][0] = left + ox; base[k][1] = fn->obj->pos[1] + oy; base[k][2] = 1; }
+        float w = stat[k] * 180.0f < 4.0f ? 4.0f : stat[k] * 180.0f;
+        ug_scene_app_set_size(sc, f, w, fn->obj->size[1]);
+        ug_scene_app_set_world_pos(sc, f, base[k][0] + w * .5f, base[k][1]);
+        if (tb >= 0) ug_scene_app_set_world_pos(sc, tb, base[k][0] + w, sc->nodes[tb].wf);
+    }
+}
+
 /* ---- option list ------------------------------------------------------------------------------------ */
 
 static const char *const k_hidden_names[] = {            /* SPEC_GUI 3.2, 4.2: objects of the shared screens not used here */

@@ -6,19 +6,18 @@
  * presets). The fields keep the names of those notes: TurntableRot, FrontWheelRot, FoV, XEye, XLook,
  * YEye, XRot, Zoom, YRot.
  *
- * The notes do not say how the original turns the fields into a view; shop_cam_pose is OpenUG2's
- * reading, chosen because it lines every preset up with its part (SHOP-12):
- *   TurntableRot  the car's turn on the turntable (deg): 270 shows its front, 90 its rear, 0 its right
- *                 side, 180 its left (the door and quarter decal presets name their side)
- *   FrontWheelRot the front wheels' steer (deg, + to the left)
- *   FoV           horizontal lens (deg), through the engine's frontend projection
- *   XEye          sideways pan of eye and aim (m, + to the camera's right: the quarter decals pan
- *                 toward the car's rear on both sides)
- *   YEye          aim height above the car's base (m; the SUV rows are higher throughout)
- *   YRot          eye height above the car's base (m; high for the parts seen from above: trunk,
- *                 hood decal, audio, roof, engine)
- *   XLook - Zoom  the eye's distance from the aim, along the ground (m)
- *   XRot          not used (small, -0.4..0.3).
+ * What the fields mean was measured, not guessed: the camera of an original PC frame (Car Specialties, 640 x 480
+ * picture) was solved from 20 points of the room's own geometry (1.7 px rms, tools/ has no copy of the frame). It
+ * stands at depth -3.90 and 1.42 m over the floor, looks at about 1.31 m and has a 35.2 degree lens: the whole-car
+ * row's Zoom -4, YRot 1.3997, YEye 1.3 and FoV 32 x the main view's 1.1. So, despite their names, the fields are two
+ * points in the platform's own space (x to the camera's right, y down the room, z up from its floor):
+ *   XRot, Zoom, YRot    where the eye stands  (x, y, z)
+ *   XEye, XLook, YEye   the point it looks at (x, y, z)
+ *   FoV                 horizontal lens (deg), through the main view's projection
+ *   TurntableRot        the car's turn on the turntable (deg): 270 shows its front, 90 its rear, 0 its right side,
+ *                       180 its left (the door and quarter decal presets name their side)
+ *   FrontWheelRot       the front wheels' steer (deg, + to the left)
+ * The turntable (DISC01) stands at (0, 5.4), its top 0.16 over the floor, so the eye is 9.4 m from the car.
  */
 #ifndef OPENUG2_SHOP_CAM_H
 #define OPENUG2_SHOP_CAM_H
@@ -197,16 +196,19 @@ static void shop_cam_ease(ShopCamPreset *cur, const ShopCamPreset *to, float k) 
     cur->turn = fmodf(cur->turn + d * k + 360.0f, 360.0f);
 }
 
-/* The view of a preset on a car standing at `base` (its ground point) facing `head` (rad, z up):
- * eye and aim, and the heading of the view along the ground (rad), which is the way the room faces. */
+#define SHOP_TURNTABLE_Y 5.4f     /* DISC01's centre in the platform's space */
+#define SHOP_TURNTABLE_TOP 0.16f  /* its top over the floor */
+/* The view of a preset on a car standing at `base` (its ground point, on the turntable) facing `head` (rad, z up):
+ * eye and aim, and the heading of the room's +y along the ground (rad), which the turn sets against the car. */
 static void shop_cam_pose(const ShopCamPreset *p, const float base[3], float head, float eye[3], float aim[3], float *view) {
     float t = p->turn * 0.017453293f;
     float fx = cosf(head), fy = sinf(head), lx = -fy, ly = fx;       /* car forward and left */
-    float dx = -sinf(t) * fx - cosf(t) * lx, dy = -sinf(t) * fy - cosf(t) * ly;   /* car to camera */
-    float ux = -dx, uy = -dy, rx = uy, ry = -ux;                     /* view forward and right */
-    float dist = p->xlook - p->zoom;
-    aim[0] = base[0] + rx * p->xeye; aim[1] = base[1] + ry * p->xeye; aim[2] = base[2] + p->yeye;
-    eye[0] = aim[0] - ux * dist; eye[1] = aim[1] - uy * dist; eye[2] = base[2] + p->yrot;
+    float ux = sinf(t) * fx + cosf(t) * lx, uy = sinf(t) * fy + cosf(t) * ly;   /* down the room */
+    float rx = uy, ry = -ux;                                         /* to its right */
+    float floor = base[2] - SHOP_TURNTABLE_TOP;
+    float ey = p->zoom - SHOP_TURNTABLE_Y, ay = p->xlook - SHOP_TURNTABLE_Y;
+    eye[0] = base[0] + rx * p->xrot + ux * ey; eye[1] = base[1] + ry * p->xrot + uy * ey; eye[2] = floor + p->yrot;
+    aim[0] = base[0] + rx * p->xeye + ux * ay; aim[1] = base[1] + ry * p->xeye + uy * ay; aim[2] = floor + p->yeye;
     if (view) *view = atan2f(uy, ux);
 }
 #endif

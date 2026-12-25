@@ -184,6 +184,9 @@ int gv_controls_bind(GvControls *v, GvScreen *s, const ControlsMenu *m);
  * window, focus scripts, capture pulse, selector arrows, scrollbar. */
 void gv_controls_sync(GvControls *v, const ControlsMenu *m, float dt_ms);
 
+void gv_carousel_rail(GvScreen *s, const GuiCarousel *c);
+void gv_stat_bars(GvScreen *s, float base[3][3], const float stat[3]);   /* the car screens' three bars */
+
 /* ---- two-button dialog (UI_InGameDialog / GenericDialog_SMALL) ---------------------------- */
 typedef struct GvDialog {
     GvScreen scr;

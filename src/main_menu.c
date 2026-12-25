@@ -48,14 +48,14 @@ static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8
 static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };
 
 /* One carousel entry: its icon (stored texture name), label and what it does. */
-typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS } MmDo;
+typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK } MmDo;
 typedef struct { const char *icon; uint32_t key; const char *en; MmDo act; } MmEntry;
 
-/* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Career and Options work; the engine has no
-   mode for the others yet. */
+/* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Career, Quick Race and Options work; the
+   engine has no mode for the others yet. */
 static const MmEntry main_entries[] = {
     { "MAIN_ICON_CAREER",        K_CAREER,    "Career",          DO_CAREER },
-    { "MAIN_ICON_QUICK_RACE",    0x24909FD7u, "Quick Race",      DO_NONE },
+    { "MAIN_ICON_QUICK_RACE",    0x24909FD7u, "Quick Race",      DO_QUICK },
     { "MAIN_ICON_GO_ONLINE",     0x7B63FF85u, "Online",          DO_NONE },
     { "MAIN_ICON_LAN",           0x84E79DFFu, "Online LAN",      DO_NONE },
     { "MAIN_ICON_CUSTOMIZE_CAR", 0xA53039A3u, "Customize",       DO_NONE },
@@ -66,6 +66,38 @@ static const MmEntry main_entries[] = {
 static const MmEntry career_resume = { "MAIN_ICON_CAREER", K_RESUME, "Resume Career", DO_RESUME };
 static const MmEntry career_new_e  = { "MAIN_ICON_NEW_CAREER", K_NEW, "Start New Career", DO_NEW };
 static const MmEntry career_load   = { "MAIN_ICON_LOAD_CAREER", K_LOAD, "Load Career", DO_NONE };
+
+/* Quick Race modes: icon, "Race Mode" label and race.h's kind. */
+static const struct { const char *icon; uint32_t key; const char *en; int kind; } qr_mode[] = {
+    { "MODE_ICON_CIRCUIT",         0x268D063Cu, "Circuit",  1 },
+    { "MODE_ICON_SPRINT",          0x9EC5F82Fu, "Sprint",   2 },
+    { "MODE_ICON_STREET_CROSS",    0x0FDA6758u, "Street X", 5 },
+    { "MODE_ICON_DRAG",            0x35102EDFu, "Drag",     3 },
+    { "MODE_ICON_DRIFT",           0x3A10A7C2u, "Drift",    4 },
+    { "MODE_ICON_U_RACING_LEAGUE", 0xC786C4E7u, "Underground Racing League", 6 },
+};
+#define QR_MODES ((int)(sizeof qr_mode / sizeof qr_mode[0]))
+#define K_QR_MODE     0x679CE5E6u    /* "Quick Race Mode Select" */
+#define K_QR_TRACK    0x6AF70496u    /* "Quick Race Track Select" */
+#define K_QR_CAR      0x6563A4D7u    /* "Quick Race Car Select" */
+/* UI_QRTrackSelect */
+#define N_TR_MASTER   0x1CF6F873u    /* the carousel's master slot, its caption and its pool of slots */
+#define N_TR_TITLE    0xF601F2D4u
+#define N_TR_SLOT     0xF5FF3DBCu
+#define N_TR_MAP      0x90FE80F3u    /* the 261 x 261 map picture (Track4000_map) */
+#define N_TR_DEBUG    0x53C956C4u    /* "Track Number DEBUG" */
+#define N_TR_TYPE     0x15E1351Bu    /* values of Race Type, Distance and Best Lap */
+#define N_TR_LENGTH   0x080C9DAAu
+#define N_TR_BEST     0x0555EECAu
+/* UI_QRCarSelect; its bars are the car lot's */
+#define N_QC_LOGO     0xB05DD708u
+#define N_QC_BADGE    0x3E01AD1Du
+#define N_QC_NAME     0xEE61D7D3u    /* "DEFAULT STRING" line */
+#define N_QC_MODE     0xA9205BD8u    /* Race Mode value */
+#define N_QC_CUSTOM   0xA936C3A2u    /* "Customize" and its button: no such screen yet */
+#define N_QC_CUSTOM_B 0x89782734u
+#define N_QC_ACCEPT   0xAB9F2841u
+#define S_SHOW        0x001CA7C0u
 
 enum { DLG_NONE, DLG_QUIT, DLG_OVERWRITE };
 
@@ -93,6 +125,15 @@ struct MainMenu {
     GuiDialog dlg; int dlg_kind;
     GvDialog dlg_v; int dlg_loaded, dlg_failed, dlg_dimmed;
     MmAction pending;
+    /* Quick Race */
+    const MmTrack *tracks; int ntracks;
+    const MmCar *cars; int ncars;
+    int mode;                     /* index into qr_mode */
+    int track, shown_track;       /* index into tracks; the one whose map is up */
+    int qcar;
+    int list[256], nlist, off;    /* the mode's tracks, and the carousel's window over them */
+    float bars[3][3];
+    char length[32];
     char status[256];
 };
 
@@ -158,7 +199,56 @@ static void build_entries(MainMenu *m, MmScreen s) {
         if (m->saved) m->entry[m->n++] = career_resume;
         m->entry[m->n++] = career_new_e;
         m->entry[m->n++] = career_load;
+    } else if (s == MM_QR_MODE) {
+        for (int k = 0; k < QR_MODES; k++) {   /* a mode none of whose tracks is installed cannot be chosen */
+            int any = 0;
+            for (int i = 0; i < m->ntracks && !any; i++) any = m->tracks[i].kind == qr_mode[k].kind;
+            m->entry[m->n++] = (MmEntry){ qr_mode[k].icon, qr_mode[k].key, qr_mode[k].en, any ? DO_QUICK : DO_NONE };
+        }
     }
+}
+
+/* ---- Quick Race ---- */
+static const char *qr_track_name(const MainMenu *m, int track);
+static int qr_available(const MainMenu *m) { return m->tracks && m->ntracks > 0 && m->cars && m->ncars > 0; }
+static void qr_list(MainMenu *m) {
+    m->nlist = 0;
+    for (int i = 0; i < m->ntracks && m->nlist < (int)(sizeof m->list / sizeof m->list[0]); i++)
+        if (m->tracks[i].kind == qr_mode[m->mode].kind && qr_track_name(m, i)[0]) m->list[m->nlist++] = i;   /* the few without a name are test tracks */
+}
+static int qr_pos(const MainMenu *m) { return m->off + m->car.cur; }   /* focused place in the list */
+/* The carousel has ten slots: they show the part of the list around place `pos`. */
+static void qr_window(MainMenu *m, int pos) {
+    int n = m->nlist < GC_MAX ? m->nlist : GC_MAX;
+    m->off = pos - n / 2;
+    if (m->off > m->nlist - n) m->off = m->nlist - n;
+    if (m->off < 0) m->off = 0;
+    gc_set_entries(&m->car, n, NULL);
+    gc_snap_to(&m->car, pos - m->off);
+}
+static const char *qr_track_name(const MainMenu *m, int track) {
+    char key[24]; snprintf(key, sizeof key, "TRACK_NAME_%d", m->tracks[track].id);
+    return gv_text(&m->assets, ug_hash_upper(key), "");
+}
+/* Library index + 1 of a track's own map, loaded from its file the first time; 0 when it has none. */
+static int qr_map(MainMenu *m, int track) {
+    char name[24]; snprintf(name, sizeof name, "TRACKMAP%d", m->tracks[track].id);
+    int t = gv_texture_named(&m->assets, name);
+    if (!t) {
+        char rel[40]; snprintf(rel, sizeof rel, "TRACKS/%s.BIN", name);
+        if (ug_assets_add_textures(&m->assets, rel)) t = gv_texture_named(&m->assets, name);
+        const UgTexture *tx = t ? &m->assets.tex.t[t - 1] : NULL;
+        uint8_t *px = t ? (uint8_t *)ug_texlib_pixels(&m->assets.tex, t - 1) : NULL;
+        size_t n = px ? (size_t)tx->w * (size_t)tx->h : 0, k = 0;
+        while (k < n && !px[4 * k + 3]) k++;
+        if (k == n) for (k = 0; k < n; k++) px[4 * k + 3] = 255;   /* the maps are opaque pictures stored with an all-zero alpha */
+    }
+    return t;
+}
+static void show_text(MainMenu *m, uint32_t name, const char *text) {   /* lines whose Init leaves them faint */
+    gv_set_text(&m->scr, name, text);
+    int n = ug_scene_find_name(&m->scr.scene, name);
+    if (n >= 0) { float white[4] = { 255, 255, 255, 255 }; ug_scene_app_write(&m->scr.scene, n, UG_P_COLOR, 4, white); }
 }
 
 static void load_screen(MainMenu *m, MmScreen s, int focus) {
@@ -168,20 +258,49 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     build_entries(m, s);
     if (!m->assets_open || !m->compatible) return;
     if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
-    const char *name = s == MM_SPLASH ? "UG_LS_Splash.fng" : s == MM_MAIN ? "UI_Main.fng" : "UI_StartCareer.fng";
+    const char *name = s == MM_SPLASH ? "UG_LS_Splash.fng" : s == MM_MAIN ? "UI_Main.fng" :
+                       s == MM_QR_MODE ? "UI_QRModeSelect.fng" : s == MM_QR_TRACK ? "UI_QRTrackSelect.fng" :
+                       s == MM_QR_CAR ? "UI_QRCarSelect.fng" : "UI_StartCareer.fng";
     int ok = gv_screen_load(&m->scr, &m->assets, name);
     if (ok && s == MM_SPLASH) {
         gv_set_text(&m->scr, N_PRESS, gv_text(&m->assets, K_PRESS_ENTER, "Press Enter Key"));
         gv_set_hidden(&m->scr, N_LICENSED, 1);
         int g = ug_scene_find_guid(&m->scr.scene, G_PRESS_GROUP);
         if (g >= 0) ug_scene_start_script(&m->scr.scene, g, S_FADE_IN);
+    } else if (ok && s == MM_QR_TRACK) {
+        gc_init(&m->car, GC_RAIL_HUB);
+        gc_enable_fade(&m->car, 1);
+        ok = gv_carousel_bind_pool(&m->cv, &m->scr, &m->car, N_TR_MASTER, N_TR_TITLE, N_TR_SLOT);
+        for (int i = 0; ok && i < m->scr.scene.n; i++)   /* the pool holds more slots than the carousel uses */
+            if (m->scr.scene.nodes[i].obj->name_hash == N_TR_SLOT) m->scr.scene.nodes[i].app_hidden = 1;
+        if (ok) qr_window(m, focus);
+        gv_set_hidden(&m->scr, N_TR_DEBUG, 1);
+        int box = ug_scene_find_guid(&m->scr.scene, 937702);   /* a loose black box over the button bar */
+        if (box >= 0) m->scr.scene.nodes[box].app_hidden = 1;
+        m->shown_track = -1;
+    } else if (ok && s == MM_QR_CAR) {                   /* one car at a time between the two arrows */
+        gv_set_hidden(&m->scr, N_QC_BADGE, 1);
+        gv_set_hidden(&m->scr, 0x687FDA31u, 1);          /* empty icon backing and its highlight */
+        gv_set_hidden(&m->scr, 0xDF422345u, 1);
+        gv_set_hidden(&m->scr, N_QC_CUSTOM, 1);
+        gv_set_hidden(&m->scr, N_QC_CUSTOM_B, 1);
+        gv_set_hidden(&m->scr, N_QC_ACCEPT, 1);
+        gv_set_hidden(&m->scr, 0x3E81DE59u, 1);          /* "Filter type goes here", twice */
+        gv_set_hidden(&m->scr, 0xD999B6E7u, 1);
+        gv_set_hidden(&m->scr, 0xABA93D3Fu, 1);          /* the filter's two arrows */
+        gv_set_hidden(&m->scr, 0xCF6F0439u, 1);
+        int mode = ug_scene_find_guid(&m->scr.scene, 925526);   /* the Race Mode box */
+        if (mode >= 0) ug_scene_start_script(&m->scr.scene, mode, S_FADE_IN);
+        int line = ug_scene_find_name(&m->scr.scene, N_QC_NAME);
+        if (line >= 0) ug_scene_start_script(&m->scr.scene, line, S_SHOW);
+        memset(m->bars, 0, sizeof m->bars);
     } else if (ok) {
         gc_init(&m->car, GC_RAIL_HUB);
         gc_enable_fade(&m->car, 1);
         ok = gv_carousel_bind(&m->cv, &m->scr, &m->car);
         if (ok) {
             int disabled[GC_MAX] = { 0 };
-            for (int i = 0; i < m->n; i++) disabled[i] = m->entry[i].act == DO_NONE;
+            for (int i = 0; i < m->n; i++) disabled[i] = m->entry[i].act == DO_NONE || (m->entry[i].act == DO_QUICK && !qr_available(m));
             gc_set_entries(&m->car, m->n, disabled);
             if (focus >= 0 && focus < m->n && !disabled[focus]) gc_snap_to(&m->car, focus);
             for (int k = m->n; k < m->cv.nslots; k++) m->scr.scene.nodes[m->cv.slot[k]].app_hidden = 1;
@@ -190,6 +309,10 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
             gv_set_hidden(&m->scr, N_PLAYER, 1);
             gv_set_hidden(&m->scr, N_CASH, 1);
         }
+    }
+    if (ok && (s == MM_QR_TRACK || s == MM_QR_CAR)) {
+        static const uint32_t unused[4] = { N_HELP, N_HELP_KEY, N_PLAYER, N_CASH };
+        for (int i = 0; i < 4; i++) gv_set_hidden(&m->scr, unused[i], 1);
     }
     m->visual = ok;
     if (!ok) {
@@ -239,7 +362,15 @@ void main_menu_open(MainMenu *m, MmScreen first, int saved_career) {
     m->pending = MM_NONE;
     m->dlg.open = 0;
     m->ui_ms = 0;
-    load_screen(m, first, 0);
+    int focus = 0;
+    if (first == MM_QR_TRACK || first == MM_QR_CAR) {   /* back from a race: its track again */
+        first = MM_QR_TRACK;
+        if (qr_available(m)) qr_list(m); else m->nlist = 0;
+        for (int i = 0; i < m->nlist; i++) if (m->list[i] == m->track) focus = i;
+        if (!m->nlist) first = MM_MAIN;
+    } else if (first == MM_QR_MODE && !qr_available(m)) first = MM_MAIN;
+    else if (first == MM_OPTIONS) first = MM_MAIN;      /* opened from the main menu only */
+    load_screen(m, first, focus);
 }
 int main_menu_is_open(const MainMenu *m) { return m && m->open; }
 int main_menu_screen(const MainMenu *m) { return main_menu_is_open(m) ? (int)m->shown : -1; }
@@ -260,6 +391,15 @@ void main_menu_options_done(MainMenu *m) {
     for (size_t i = 0; i < sizeof main_entries / sizeof *main_entries; i++) if (main_entries[i].act == DO_OPTIONS) f = (int)i;
     load_screen(m, MM_MAIN, f);
 }
+
+void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car) {
+    if (!m) return;
+    m->tracks = tracks; m->ntracks = tracks ? ntracks : 0;
+    m->cars = cars; m->ncars = cars ? ncars : 0;
+    m->qcar = car >= 0 && car < m->ncars ? car : 0;
+}
+int main_menu_car(const MainMenu *m) { return main_menu_is_open(m) && m->shown == MM_QR_CAR ? m->qcar : -1; }
+int main_menu_track(const MainMenu *m) { return m && m->track >= 0 && m->track < m->ntracks ? m->tracks[m->track].id : 0; }
 
 static int focused(const MainMenu *m) { return m->car.cur >= 0 && m->car.cur < m->n ? m->car.cur : -1; }
 
@@ -283,18 +423,45 @@ void main_menu_key(MainMenu *m, int key) {
     }
     if (key == MM_LEFT || key == MM_RIGHT) {
         int dir = key == MM_RIGHT ? 1 : -1;
+        if (m->shown == MM_QR_CAR) {
+            if (m->qcar + dir >= 0 && m->qcar + dir < m->ncars) m->qcar += dir;
+            return;
+        }
+        if (m->shown == MM_QR_TRACK) qr_window(m, qr_pos(m));   /* keep the focus amid the ten slots */
         if (gc_step(&m->car, dir)) { m->move_serial++; m->move_dir = dir; }
         return;
     }
     if (key == MM_BACK) {
         if (m->shown == MM_CAREER) load_screen(m, MM_MAIN, 0);
+        else if (m->shown == MM_QR_MODE) load_screen(m, MM_MAIN, 1);
+        else if (m->shown == MM_QR_TRACK) load_screen(m, MM_QR_MODE, m->mode);
+        else if (m->shown == MM_QR_CAR) {
+            int at = 0;
+            for (int i = 0; i < m->nlist; i++) if (m->list[i] == m->track) at = i;
+            load_screen(m, MM_QR_TRACK, at);
+        }
         else open_dialog(m, DLG_QUIT);
         return;
     }
     if (key != MM_ACCEPT) return;
+    if (m->shown == MM_QR_TRACK) {
+        if (qr_pos(m) >= m->nlist) return;
+        m->track = m->list[qr_pos(m)];
+        load_screen(m, MM_QR_CAR, 0);
+        return;
+    }
+    if (m->shown == MM_QR_CAR) { finish(m, MM_QUICK_RACE); return; }
     int f = focused(m);
     if (f < 0) return;
+    if (m->entry[f].act == DO_QUICK && !qr_available(m)) return;
+    if (m->shown == MM_QR_MODE) {
+        if (m->entry[f].act != DO_QUICK) return;
+        m->mode = f; qr_list(m);
+        load_screen(m, MM_QR_TRACK, 0);
+        return;
+    }
     switch (m->entry[f].act) {
+    case DO_QUICK: load_screen(m, MM_QR_MODE, m->mode); break;
     case DO_CAREER: load_screen(m, MM_CAREER, 0); break;
     case DO_OPTIONS: load_screen(m, MM_OPTIONS, 0); m->pending = MM_OPEN_OPTIONS; break;
     case DO_RESUME: finish(m, MM_RESUME_CAREER); break;
@@ -346,14 +513,52 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
     load_bar(m);
     if (m->bar.loaded) gv_screen_update(&m->bar, ms);
     if (m->shown == MM_SPLASH || m->shown == MM_OPTIONS) return done;
+    if (m->shown == MM_QR_CAR) {
+        const MmCar *c = &m->cars[m->qcar];
+        char logo[32], up[9]; size_t k = 0;
+        for (; c->name[k] && k < 8; k++) up[k] = (char)(c->name[k] >= 'a' && c->name[k] <= 'z' ? c->name[k] - 32 : c->name[k]);
+        up[k] = 0; snprintf(logo, sizeof logo, "SECONDARY_LOGO_%s", up);
+        int ln = ug_scene_find_name(&m->scr.scene, N_QC_LOGO);
+        if (ln >= 0) m->scr.scene.nodes[ln].tex_override = gv_texture_named(&m->assets, logo);
+        if (c->has_stat) gv_stat_bars(&m->scr, m->bars, c->stat);
+        gv_set_text(&m->scr, 0x42ADB44Cu, gv_text(&m->assets, K_QR_CAR, "Quick Race Car Select"));
+        gv_set_text(&m->scr, N_QC_MODE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
+        show_text(m, N_QC_NAME, c->name);
+        GuiCarousel all; gc_init(&all, GC_RAIL_HUB); all.n = m->ncars; all.cur = m->qcar;   /* the rail over all the cars */
+        gv_carousel_rail(&m->scr, &all);
+        ug_scene_relayout(&m->scr.scene);
+        return done;
+    }
     gc_update(&m->car, seconds);
     GvEntry e[GC_MAX];
+    if (m->shown == MM_QR_TRACK) {
+        for (int i = 0; i < m->car.n; i++) {
+            e[i].tex = gv_texture_named(&m->assets, qr_mode[m->mode].icon);
+            snprintf(m->label[i], sizeof m->label[i], "%s", qr_track_name(m, m->list[m->off + i]));
+            e[i].label = m->label[i];
+        }
+        gv_carousel_apply(&m->cv, &m->car, e, m->car.n, gv_text(&m->assets, K_QR_TRACK, "Quick Race Track Select"), m->move_serial, m->move_dir);
+        GuiCarousel all = m->car; all.n = m->nlist; all.cur = qr_pos(m);
+        gv_carousel_rail(&m->scr, &all);
+        int track = m->list[qr_pos(m)];
+        if (track != m->shown_track) {
+            m->shown_track = track;
+            int node = ug_scene_find_name(&m->scr.scene, N_TR_MAP), t = qr_map(m, track);
+            if (node >= 0) { m->scr.scene.nodes[node].tex_override = t; m->scr.scene.nodes[node].app_hidden = !t; }
+            snprintf(m->length, sizeof m->length, "%.1f %s", m->tracks[track].metres / 1000.0, gv_text(&m->assets, 0xB5D640B1u, "km"));
+            gv_set_text(&m->scr, N_TR_TYPE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
+            gv_set_text(&m->scr, N_TR_LENGTH, m->length);
+            gv_set_text(&m->scr, N_TR_BEST, "--");       /* no lap records are kept */
+        }
+        ug_scene_relayout(&m->scr.scene);
+        return done;
+    }
     for (int i = 0; i < m->n; i++) {
         e[i].tex = gv_texture_named(&m->assets, m->entry[i].icon);
         snprintf(m->label[i], sizeof m->label[i], "%s", gv_text(&m->assets, m->entry[i].key, m->entry[i].en));
         e[i].label = m->label[i];
     }
-    const char *header = m->shown == MM_MAIN ? gv_text(&m->assets, K_MAIN_MENU, "Main Menu") : gv_text(&m->assets, K_CAREER, "Career");
+    const char *header = m->shown == MM_QR_MODE ? gv_text(&m->assets, K_QR_MODE, "Quick Race Mode Select") : m->shown == MM_MAIN ? gv_text(&m->assets, K_MAIN_MENU, "Main Menu") : gv_text(&m->assets, K_CAREER, "Career");
     gv_carousel_apply(&m->cv, &m->car, e, m->n, header, m->move_serial, m->move_dir);
     return done;
 }

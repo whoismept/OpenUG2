@@ -865,6 +865,8 @@ void rhi_vk_test_force_stream_arena(size_t bytes) {
 /* -------------------------------------------------------------------------- */
 /* Window setup                                                               */
 /* -------------------------------------------------------------------------- */
+void rhi_set_samples(int samples) { (void)samples; }   /* this backend draws one sample per pixel */
+
 RhiResult rhi_prepare_window(RhiBackend backend) {
     if (backend != RHI_BACKEND_DEFAULT && backend != RHI_BACKEND_VULKAN) return RHI_ERR_UNSUPPORTED;
     return RHI_OK;   /* Vulkan needs no SDL_GL_* context attributes */

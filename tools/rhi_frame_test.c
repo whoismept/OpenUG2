@@ -240,6 +240,29 @@ int main(void) {
     }
     assert(glGetError()==GL_NO_ERROR);
     assert(rhi_frame_end()==RHI_OK);
+    /* Multisampled main target: passes, readbacks and copies as before, resolved; it comes and goes at run time. */
+    if (rhi_caps()->max_samples >= 4) {
+        rhi_set_samples(4);
+        assert(rhi_frame_begin(NULL)==RHI_OK && rhi_caps()->samples==4);
+        GLint ms=0;glGetIntegerv(GL_FRAMEBUFFER_BINDING,&ms);assert(ms);
+        assert(rhi_cmd_clear_main(green,.25f)==RHI_OK);
+        glEnable(GL_SCISSOR_TEST);glScissor(0,0,8,8);         /* must not clip the resolve */
+        unsigned char ap[64*64*3];
+        assert(rhi_read_pixels(0,0,64,64,RHI_READ_RGB8,ap,0)==RHI_OK);
+        for(int i=0;i<64*64;i++)assert(ap[i*3]==0 && ap[i*3+1]==255 && ap[i*3+2]==0);
+        RhiTexture color=rhi_texture_create(&(RhiTextureDesc){RHI_TEXTURE_2D,RHI_FORMAT_RGBA8,64,64,RHI_TEXTURE_SAMPLED|RHI_TEXTURE_COPY_DST});
+        RhiTexture depth=rhi_texture_create(&(RhiTextureDesc){RHI_TEXTURE_2D,RHI_FORMAT_DEPTH,64,64,RHI_TEXTURE_SAMPLED|RHI_TEXTURE_COPY_DST});
+        assert(rhi_cmd_copy_main_to_texture(color,0,0,64,64)==RHI_OK);
+        assert(rhi_cmd_copy_main_to_texture(depth,0,0,64,64)==RHI_OK);
+        GLint again=0;glGetIntegerv(GL_FRAMEBUFFER_BINDING,&again);assert(again==ms && gls_is_enabled(GL_SCISSOR_TEST));
+        glDisable(GL_SCISSOR_TEST);
+        rhi_texture_destroy(color);rhi_texture_destroy(depth);
+        assert(rhi_frame_end()==RHI_OK && glGetError()==GL_NO_ERROR);
+        rhi_set_samples(0);
+        assert(rhi_frame_begin(NULL)==RHI_OK && rhi_caps()->samples==1);
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING,&again);assert(again==0);
+        assert(rhi_frame_end()==RHI_OK && glGetError()==GL_NO_ERROR);
+    }
     rhi_device_destroy();SDL_DestroyWindow(window);SDL_Quit();
     printf("rhi_frame_test: PASS (main clear, upload results, texture limit, state snapshots, gpu timer %s)\n",
            gpu_timer?"on":"unavailable");

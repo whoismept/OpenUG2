@@ -110,6 +110,12 @@ static int shop_car_cost(const char *car) {
     int c; memcpy(&c, g_gdata + at + 0x87C, 4);
     return c > 0 && c < 10000000 ? c : -1;
 }
+/* A car to drive rather than traffic: its 0x34600 record's +0x844 is 0 on the 31 racing cars and 2 on the 15
+   traffic ones. Without the table every car counts. */
+static int car_is_player(const char *car) {
+    long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
+    return at < 0 || at + 0x848 > g_glen || n2_u32(g_gdata + at + 0x844) == 0;
+}
 /* Career progress (SHOP-03): won career events and found shops are kept as owned keys. */
 static int shop_event_won(uint32_t hash, void *ctx) {
     char key[24]; snprintf(key, sizeof key, "CEV/%08x", hash);
@@ -427,7 +433,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             if (m->first_car) {   /* the opening: the starting cars, in GLOBALB's order */
                 for (i = 0; i < g_dbg.n_cars && strcmp(g_dbg.car_list[i], career_starters[q]); i++) {}
                 if (i >= g_dbg.n_cars) continue;
-            }
+            } else if (!car_is_player(g_dbg.car_list[i])) continue;
             char name[32]; shop_key_text(name, sizeof name, g_dbg.car_list[i]);
             snprintf(key, sizeof key, "CAR/%s", name);
             int owned = !career_on || career_owns(career, key) || i == g_dbg.sel_car;
@@ -503,23 +509,7 @@ static int shop_item_fitted(const ShopItem *it) {
     default:               return 0;
     }
 }
-/* Each shop's room placement: how far down its room the turntables are brought toward the displays (m),
-   the room's turn (deg) and whether its walls are one-sided. Body, specialties, graphics, performance,
-   car lot, safe house. The car lot's rope posts stand round the turntable where it is (SHOP-07). The
-   camera itself is the retail preset of the part in focus (shop_cam.h, SHOP-12). */
-typedef struct { float advance, yaw; int one_sided; } ShopFraming;
 #define SHOP_PLATFORM_SHOWROOM SHOP_KINDS   /* the front end's showroom, after the shops */
-static const ShopFraming shop_framing[SHOP_KINDS + 1] = {
-    { 10.0f, 0.0f, 0 },
-    {  4.0f, 0.0f, 0 },
-    { 18.0f, 0.0f, 0 },   /* graphics: up to the paint shop's back wall */
-    {  0.0f, 0.0f, 0 },   /* performance: further and the NOS carts cut the disc */
-    {  0.0f, 0.0f, 0 },
-    {  8.0f, 0.0f, 0 },
-    {  0.0f, 0.0f, 0 },   /* the front end's showroom */
-};
-#define SHOP_FRAMING (&shop_framing[shop_room.kind >= 0 && shop_room.kind <= SHOP_KINDS ? shop_room.kind : 0])
-#define SHOP_PLATFORM_ADVANCE (SHOP_FRAMING->advance)
 /* The shop's interior: the retail platform scene the shop screens are shown over
    (FRONTEND/PLATFORMS/<name>.BIN, a solid list plus its texture packs). */
 static const char *const shop_platform_file[SHOP_KINDS + 1] = {
@@ -2962,6 +2952,22 @@ static StGraphics graphics_from_store(void) {
     return gfx;
 }
 
+/* Full Screen Anti-Aliasing: level 0 off, 1 = 4 samples, 2 = 8. Until the option worked every saved file held 0
+ * without anyone having chosen it, so 0 counts only beside FSAA_CHOSEN; before that, and with nothing saved, the
+ * detected preset's level 1. */
+#define FSAA_CHOSEN "OpenUG2_FSAA"
+static int fsaa_samples(int level) { return level <= 0 ? 0 : level == 1 ? 4 : 8; }
+static int fsaa_saved_level(StRegStore *s) {
+    uint32_t v;
+    if (!st_reg_exists(s, FSAA_CHOSEN) || !st_reg_exists(s, "g_PerformanceLevel") || !st_reg_get_dword(s, "g_FSAALevel", &v)) return 1;
+    return v > 2 ? 2 : (int)v;
+}
+static int fsaa_startup_samples(void) {
+    StRegStore store; int level = 1;
+    if (st_reg_open_default(&store) == ST_OK) { level = fsaa_saved_level(&store); st_reg_close(&store); }
+    return fsaa_samples(level);
+}
+
 /* Car reflection, car shadow and road reflection from the settings. A command-line
  * --vehicle-quality or --[no-]road-reflections keeps its value. */
 static void apply_detail_policy(DetailPolicy p, int vehicle_explicit, int road_explicit) {
@@ -2976,17 +2982,36 @@ static void apply_detail_policy(DetailPolicy p, int vehicle_explicit, int road_e
     g_dbg.room_reflections = p.room_reflections;
 }
 
+/* The installed region scene ("STREAM<region>") whose routes hold race event `id`; 0 when none does. */
+static int event_region(const char *troot, char (*tracks)[64], int ntrack, int id, char *out, size_t cap) {
+    for (int k = 0; k < ntrack; k++) {
+        if (strncmp(tracks[k], "STREAM", 6)) continue;
+        char path[1200]; snprintf(path, sizeof path, "%s/ROUTES%s/Paths%d.bin", troot, tracks[k] + 6, id);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fclose(f); snprintf(out, cap, "%s", tracks[k]);
+        return 1;
+    }
+    return 0;
+}
+
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
     if (!pm) return NULL;
     st_gfx_defaults(gfx);
-    st_gfx_caps_full(caps, 1);                           /* FSAA levels unknown until the renderer reports them */
+    const RhiCaps *rc = rhi_caps();
+    st_gfx_caps_full(caps, 1 + (rc->max_samples >= 4) + (rc->max_samples >= 8));   /* off, 4x, 8x */
     *store_open = st_reg_open_default(store) == ST_OK;
     if (*store_open && st_reg_exists(store, "g_PerformanceLevel")) st_gfx_load(store, gfx);
     else {   /* nothing saved: the first run's detected values (settings SPEC 4.5), not zeros that switch effects off */
         OmConfig hw; om_config_default(&hw, OM_CTX_INGAME);
         st_gfx_autodetect(gfx, caps, st_perf_level(hw.cpu_mhz, hw.gpu_score), hw.gpu_score);
+    }
+    if (*store_open && !st_reg_exists(store, FSAA_CHOSEN)) {   /* from here on the saved level is the player's */
+        gfx->v[ST_GFX_FSAA] = 1;
+        if (st_reg_exists(store, "g_PerformanceLevel")) st_reg_set_dword(store, "g_FSAALevel", 1);
+        st_reg_set_dword(store, FSAA_CHOSEN, 1);
     }
     st_gfx_clamp(gfx, caps);
     pause_menu_set_options(pm, gfx, caps, *store_open ? store : NULL);
@@ -3111,6 +3136,7 @@ int main(int argc, char **argv) {
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
     int menu_screen_opt = -1;   /* --menu N [--menu-keys KEYS]: capture front-end screen N (0 title, 1 main, 2 career) */
     const char *menu_keys_opt = NULL;   /* then these presses, one every 10 frames: l r e(nter) b(ack) */
+    int msaa_opt = -1;       /* --msaa N: samples per pixel, 0 off; without it the saved setting */
     int shop_open_opt = -3;  /* --shop-open N: capture with the nearest shop open (see the frame loop) */
     int shop_pick_opt = -1;  /* --shop-pick N: then buy or fit item N of that category */
     float shop_click_opt[4] = { -1, -1, -1, -1 };   /* --shop-click X,Y[:X,Y]: then clicks at those 640x480 points */
@@ -3446,6 +3472,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-menu")) menu_opt = 0;
+        else if (!strcmp(argv[i], "--msaa") && i+1 < argc) msaa_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--menu") && i+1 < argc) menu_screen_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--menu-keys") && i+1 < argc) menu_keys_opt = argv[++i];
         else if (!strcmp(argv[i], "--shop-pick") && i+1 < argc) shop_pick_opt = atoi(argv[++i]);
@@ -4734,6 +4761,9 @@ int main(int argc, char **argv) {
                        g_engine.gin.accel_sweep.rpm_min, g_engine.gin.accel_sweep.rpm_max);
     else if (nloops) printf("engine bank: CAR_%02d for %s (%d loops incl idle)\n",
                             engbank, carname, nloops);
+    /* Captures stay single-sampled unless --msaa asks: the reference images were made that way. */
+    int samples = msaa_opt >= 0 ? msaa_opt : shot || sshot || raudit || resident_route_audit ? 0 : fsaa_startup_samples();
+    rhi_set_samples(samples);
     if (rhi_prepare_window(RHI_BACKEND_DEFAULT) != RHI_OK) {
         fprintf(stderr, "render backend: not available in this build\n"); return 1;
     }
@@ -4758,6 +4788,7 @@ int main(int argc, char **argv) {
                             (shot || ai_drive_audit) ? 0u : (uint32_t)RHI_DEVICE_VSYNC, win };
       if (rhi_device_create(&dev) != RHI_OK) return 1; }
     const RhiCaps *caps = rhi_caps();
+    printf("anti-aliasing: %d sample(s) per pixel (most %d)\n", samples > caps->max_samples ? caps->max_samples : samples > 1 ? samples : 1, caps->max_samples);
     { int32_t dw,dh; const int32_t *limit = caps->max_viewport;
       rhi_drawable_size(&dw,&dh);
       printf("render size: requested %dx%d, drawable %dx%d (%s)\n",
@@ -7150,6 +7181,11 @@ int main(int argc, char **argv) {
     /* The front end (main_menu.h): title, main menu and career screens over the showroom, at start and
        after Quit to Main Menu. Captures and audits skip it unless --menu asks for a screen. */
     MainMenu *main_menu = NULL; int menu_failed = 0, career_saved = 0;
+    /* Quick Race: the event being raced (0: none), its start still waiting for the region's scene, and where
+       the career's car stood. race_over_pending ends a career or quick race's result screen. */
+    static MmTrack quick_track[160]; static MmCar quick_car[256]; static int quick_car_index[256]; int nquick_track = -1, nquick_car = 0;
+    int quick_ev = 0, quick_wait = 0, quick_start = 0, quick_end = 0, quick_home_car = -1, quick_previewing = 0, career_race_live = 0;
+    float quick_home_pos[3] = { 0, 0, 0 }, quick_home_heading = 0.0f; char quick_home_track[64] = "";
     int loan_car = -1, loan_guided = 0;   /* a new career's borrowed car; its way to the car lot is shown */
     int menu_wanted = menu_opt && (menu_screen_opt >= 0 ||
         (!shot && !sshot && !raudit && !daudit && !resident_route_audit && !resident_drive_audit && !pause_shot && !drive_trace_path));
@@ -7913,6 +7949,7 @@ int main(int argc, char **argv) {
             OptionsMenu *om = pause_menu_options(pause_menu);
             if (om_take_reinit_request(om)) {
                 om_take_apply_request(om);
+                if (msaa_opt < 0) rhi_set_samples(fsaa_samples(opt_gfx.v[ST_GFX_FSAA]));
                 lighting = lighting_policy(&opt_gfx);
                 apply_detail_policy(detail_policy(&opt_gfx), vehicle_quality_explicit, road_reflections_explicit);
                 fprintf(stderr, "options: display re-init requested (resolution %d, vsync %d, filtering %d); renderer hook not wired\n",
@@ -7934,12 +7971,13 @@ int main(int argc, char **argv) {
                 if (ai_race || world.city.race.active || race_state != 1) {
                     ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
                 }
-                g_career_race_ev = -1;
+                g_career_race_ev = -1; career_race_live = 0;
+                if (quick_ev) quick_end = 2;
                 if (g_career_away) {   /* back to the city the race was offered in */
                     for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], g_career_home)) pending_track = k;
                     g_career_return_pending = 1; g_career_away = 0;
                 }
-                menu_reopen = MM_MAIN;
+                if (!quick_ev) menu_reopen = MM_MAIN;
                 printf("pause: Quit to Main Menu\n");
             }
             /* The adapter returns RESUME when the screen's exit script has finished (SPEC_GUI_ART 2.4:
@@ -8209,7 +8247,8 @@ int main(int argc, char **argv) {
                     nsd = world_scripted_defs(&world, troot, sdefs, 256);
                     printf("track switched in process: %s (generation %lu)\n",
                            trackname, active_resident->generation);
-                    if (g_career_switch_ev >= 0) {   /* the career race this switch was for (SHOP-11) */
+                    if (quick_wait) { quick_wait = 0; quick_start = 1; }
+                    else if (g_career_switch_ev >= 0) {   /* the career race this switch was for (SHOP-11) */
                         const ShopCareerEvent *x = &g_career_data.ev[g_career_switch_ev];
                         int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == x->track[0]) wi = k;
                         int laps = x->laps[0] > 0 ? x->laps[0] : 2;
@@ -8873,7 +8912,7 @@ int main(int argc, char **argv) {
                     g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
                 }
                 char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
-                int previewing = shop_ui_is_open(shop_ui) && !career_owns(&career, key);
+                int previewing = quick_previewing || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
                 if (!previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
@@ -8986,6 +9025,35 @@ int main(int argc, char **argv) {
             if (!open && was_open) g_shop_car_chosen = 0;
             was_open = open;
         }
+        /* Quick Race: start once its region is loaded; after the result, or a quit, put the career's car back
+           where it stood and show the track list again. Nothing is recorded in the career. */
+        if (quick_wait && pending_track < 0) { quick_wait = 0; quick_end = 1; }   /* the scene could not be loaded */
+        if (quick_start) {
+            quick_start = 0;
+            int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == quick_ev) wi = k;
+            if (wi >= 0 && world_race_start(&world, troot, wi, want_laps) > 0) {
+                race_place_on_grid(&world, &scene, carpos, &heading);
+                race_prepare_pending = 1; ai_race = 1; nai = 0;
+                race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
+                g_dbg.gps_n = 0;
+                stage1_drive_reset(&g_stage1, vel, heading);
+                printf("Quick Race: %d started in %s\n", quick_ev, trackname);
+            } else { fprintf(stderr, "Quick Race: %d could not start in %s\n", quick_ev, trackname); quick_end = 1; }
+        }
+        if (quick_ev && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE)) quick_end = 1;
+        if (quick_end) {
+            menu_reopen = quick_end == 2 ? MM_MAIN : MM_QR_TRACK;   /* 2: Quit to Main Menu */
+            quick_end = 0; quick_ev = 0;
+            world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1);
+            ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
+            speed = vel[0] = vel[1] = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
+            if (quick_home_track[0] && strcmp(trackname, quick_home_track)) {
+                for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], quick_home_track)) pending_track = k;
+                memcpy(g_career_return_pos, quick_home_pos, sizeof g_career_return_pos); g_career_return_heading = quick_home_heading;
+                g_career_return_pending = 1;
+            } else { memcpy(carpos, quick_home_pos, sizeof carpos); heading = quick_home_heading; g_ride_ready = 0; }
+            printf("Quick Race: over\n");
+        }
         /* The front end: opened at start and by Quit to Main Menu; Resume Career goes back to the
            city where the car stands, Start New Career begins again from an empty career and garage
            with the stock car at the start of the city. */
@@ -9002,7 +9070,32 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "main menu: %s; starting in free roam\n", main_menu_status(main_menu));
                 } else {
                     if (shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
-                    int first = menu_reopen > MM_CAREER ? MM_CAREER : menu_reopen;
+                    int first = menu_reopen > MM_QR_CAR ? MM_MAIN : menu_reopen;
+                    if (nquick_track < 0) {   /* the tracks of every installed region, and the player's cars */
+                        nquick_track = 0;
+                        shop_prices_load(dataroot);
+                        for (int id = 4000; id < 5000 && nquick_track < (int)(sizeof quick_track / sizeof quick_track[0]); id++) {
+                            N2EventInfo info; char region[64];
+                            if (!g_gdata || !n2_event_info(g_gdata, g_glen, id, &info) || info.kind == N2_RACE_UNKNOWN || info.length <= 0) continue;
+                            if (!event_region(troot, tracklist, ntrack, id, region, sizeof region)) continue;
+                            quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length };
+                        }
+                        static ShopMenu all; shop_menu_begin(&all, 0, SHOP_CARLOT); shop_menu_category(&all, "Cars");
+                        for (int k = 0; k < ncars && nquick_car < 256; k++) {
+                            if (!car_is_player(carlist[k])) continue;
+                            shop_menu_item(&all, carlist[k], "", SHOP_DO_CAR, k, 0, 0); quick_car_index[nquick_car++] = k;
+                        }
+                        g_dbg.car_list = carlist; g_dbg.n_cars = ncars;
+                        shop_car_stats(&all, dataroot);
+                        nquick_car = all.nitem < nquick_car ? all.nitem : nquick_car;
+                        for (int k = 0; k < nquick_car; k++) {
+                            snprintf(quick_car[k].name, sizeof quick_car[k].name, "%s", carlist[quick_car_index[k]]);
+                            memcpy(quick_car[k].stat, all.item[k].stat, sizeof quick_car[k].stat); quick_car[k].has_stat = all.item[k].has_stat;
+                        }
+                        printf("Quick Race: %d tracks, %d cars\n", nquick_track, nquick_car);
+                    }
+                    int first_car = 0; for (int k = 0; k < nquick_car; k++) if (quick_car_index[k] == selcar) first_car = k;
+                    main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
@@ -9024,6 +9117,17 @@ int main(int argc, char **argv) {
                 } else if (at) main_menu_key(main_menu, mm[at - names]);
             }
             MmAction act = main_menu_update(main_menu, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1));
+            /* Quick Race's car select: the car under the cursor stands on the turntable; leaving it without a race
+               brings the career's car back */
+            int shown_car = main_menu_car(main_menu);
+            if (shown_car >= 0) shown_car = quick_car_index[shown_car];
+            if (shown_car >= 0) {
+                if (!quick_previewing) { quick_previewing = 1; quick_home_car = selcar; }
+                if (shown_car != selcar) pending_car = shown_car;
+            } else if (quick_previewing && !quick_ev && act != MM_QUICK_RACE) {
+                if (quick_home_car >= 0 && quick_home_car != selcar) pending_car = quick_home_car;
+                else quick_previewing = 0;
+            }
             int want_cursor = main_menu_is_open(main_menu);
             if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
                 if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
@@ -9038,6 +9142,18 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "main menu: Options unavailable (%s)\n", pause_menu_status(pause_menu));
                     main_menu_options_done(main_menu);
                 }
+            }
+            else if (act == MM_QUICK_RACE) {
+                char region[64] = ""; int ti = -1;
+                quick_ev = main_menu_track(main_menu); quick_wait = quick_start = 0;
+                memcpy(quick_home_pos, carpos, sizeof quick_home_pos); quick_home_heading = heading;
+                snprintf(quick_home_track, sizeof quick_home_track, "%s", trackname);
+                if (event_region(troot, tracklist, ntrack, quick_ev, region, sizeof region))
+                    for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], region)) ti = k;
+                printf("Quick Race: track %d in %s, %s\n", quick_ev, region, carname);
+                if (ti < 0) quick_end = 1;
+                else if (!strcmp(region, trackname)) quick_start = 1;
+                else { pending_track = ti; quick_wait = 1; }
             }
             else if (act == MM_OPTIONS_BACK && pause_menu_is_open(pause_menu)) {   /* the bar's Back: the key's way */
                 SDL_Event ke; memset(&ke, 0, sizeof ke);
@@ -9163,7 +9279,10 @@ int main(int argc, char **argv) {
             g_career_race_ev = -1;   /* declined */
         /* a finished career race: the result stays a few seconds, then free roam again, back in the city
            beside the race's marker when the race ran in another region's scene */
-        if (g_career_race_ev >= 0 && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded) {
+        if (g_career_race_ev >= 0 && world.city.race.active) career_race_live = 1;   /* recording the result clears g_career_race_ev */
+        if (!world.city.race.active && race_state == 1) career_race_live = 0;
+        if (career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded) {
+            career_race_live = 0;
             world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1);
             ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
             g_career_race_ev = -1;
@@ -10302,7 +10421,7 @@ int main(int argc, char **argv) {
         if (race_state != 2) career_recorded = 0;
         else if (!career_recorded) {
             career_recorded = 1; career_pay = 0;
-            if (career_on && world.city.race.active) {
+            if (career_on && world.city.race.active && !quick_ev) {
                 int pay = career_race_result(&career, world.city.ev[world.city.race.ev].id,
                     world.city.race.kind, finish_place, world.city.race.failed);
                 if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
@@ -11174,16 +11293,15 @@ int main(int argc, char **argv) {
                camera, its display end (+y) ahead of it, as the presets turn the car (SHOP-12) */
             float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);
             float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-            M[12] = render_player.pos[0] - (c*0.0f - sn*5.4f);
-            M[13] = render_player.pos[1] - (sn*0.0f + c*5.4f);
-            M[14] = render_player.pos[2] - 0.2f;
-            float room_a = shop_cam_view - 1.5707963f - SHOP_FRAMING->yaw * 0.017453293f;
+            M[12] = render_player.pos[0] + sn*SHOP_TURNTABLE_Y;
+            M[13] = render_player.pos[1] - c*SHOP_TURNTABLE_Y;
+            M[14] = render_player.pos[2] - SHOP_TURNTABLE_TOP;
+            float room_a = shop_cam_view - 1.5707963f;
             float cr = cosf(room_a), sr = sinf(room_a);
-            /* the room is drawn SHOP_PLATFORM_ADVANCE metres back along its +y, which brings the turntables
-               (and the car) that far down the room toward the displays (SHOP-07) */
+            /* the room where its own data puts it, round the turntable the car stands on */
             float Mr[16] = { cr, sr, 0, 0,  -sr, cr, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-            Mr[12] = render_player.pos[0] + sr*5.4f + sr*SHOP_PLATFORM_ADVANCE;
-            Mr[13] = render_player.pos[1] - cr*5.4f - cr*SHOP_PLATFORM_ADVANCE;
+            Mr[12] = render_player.pos[0] + sr*SHOP_TURNTABLE_Y;
+            Mr[13] = render_player.pos[1] - cr*SHOP_TURNTABLE_Y;
             Mr[14] = M[14];
             float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
             UG2Params saved = *rp.p;
@@ -11207,7 +11325,7 @@ int main(int argc, char **argv) {
             for (int mirror = room_mirror; mirror >= 0; mirror--)
             for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
                 if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
-                else rhi_cmd_bind_pipeline(cpipe.opaque[SHOP_FRAMING->one_sided && !mirror ? RHI_CULL_BACK : RHI_CULL_NONE]);
+                else rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
                 for (int q = 0; q < no; q++) {
                     int i = order[q];
                     const char *nm = shop_room.scene.meshes[i].sname;

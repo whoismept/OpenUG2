@@ -58,6 +58,11 @@ typedef struct RhiDeviceDesc {
  * SDL_WindowFlags bits to create the window with.
  * RHI_ERR_UNSUPPORTED / 0 if the backend is not compiled in. */
 RhiResult rhi_prepare_window(RhiBackend backend);
+/* Multisampling of the main target: 0 or 1 off, else the samples per pixel wanted, at most caps->max_samples.
+ * Takes effect at the next rhi_frame_begin, at any time; caps->samples reports what is in use. The frame is
+ * drawn into a target of the backend's own and resolved for copies, readbacks and the window, so no special
+ * window is needed. */
+void      rhi_set_samples(int samples);
 uint32_t  rhi_window_flags(RhiBackend backend);
 
 /* Creates the device for desc->window (GL: the context, made current) and fills
@@ -77,6 +82,7 @@ typedef struct RhiCaps {
     RhiBackend backend;          /* never RHI_BACKEND_DEFAULT */
     int32_t    max_viewport[2];  /* largest main target / viewport, pixels */
     float      max_anisotropy;   /* 1.0 = anisotropic filtering unavailable */
+    int32_t   samples, max_samples;   /* of the main target: 1 = no multisampling */
     uint8_t    tex_bc1, tex_bc2, tex_bc3;  /* S3TC DXT1/3/5 uploads supported */
     uint8_t    wireframe;        /* rhi_cmd_set_wireframe works (debug views) */
     uint8_t    gpu_timer;        /* RhiTimer measurements work (profiling) */

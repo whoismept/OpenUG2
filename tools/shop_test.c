@@ -13,24 +13,33 @@ static int test_won(uint32_t h, void *x) { (void)x; for (int i = 0; i < nwon; i+
 
 int main(int argc, char **argv) {
     {   /* shop preview cameras (SHOP-12): car at the origin facing +x */
-        const float base[3] = { 0, 0, 0 };
+        const float base[3] = { 0, 0, SHOP_TURNTABLE_TOP };   /* on the turntable: the room's floor is z 0 */
         float eye[3], aim[3], view;
         ShopCamPreset p = shop_cam_static[0];
-        p.turn = 270; p.xeye = 0; shop_cam_pose(&p, base, 0, eye, aim, &view);
-        CHECK(eye[0] > 7.9f && fabsf(eye[1]) < 1e-3f, "270: camera ahead of the car");
-        CHECK(fabsf(eye[2] - p.yrot) < 1e-4f && fabsf(aim[2] - p.yeye) < 1e-4f, "eye at YRot, aim at YEye");
-        CHECK(fabsf(hypotf(eye[0] - aim[0], eye[1] - aim[1]) - (p.xlook - p.zoom)) < 1e-3f, "distance XLook - Zoom");
+        /* The camera solved from the original PC frame (shop_cam.h): eye 9.3 m before the turntable's centre and
+           1.42 m over the floor, looking 0.67 degrees down through a 35.2 degree lens. */
         p.turn = 90; shop_cam_pose(&p, base, 0, eye, aim, &view);
-        CHECK(eye[0] < -7.9f, "90: camera behind");
+        CHECK(fabsf(-eye[0] - 9.3f) < 0.2f && fabsf(eye[1]) < 1e-3f, "measured distance: 90 stands behind the car");
+        CHECK(fabsf(eye[2] - 1.42f) < 0.05f, "measured eye height");
+        CHECK(fabsf(atan2f(eye[2] - aim[2], hypotf(aim[0] - eye[0], aim[1] - eye[1])) * 57.29578f - 0.67f) < 0.1f, "measured pitch");
+        CHECK(fabsf(p.fov * 1.1f - 35.2f) < 0.1f, "measured lens");
+        CHECK(fabsf(view) < 1e-3f, "the room runs from the eye past the car");
+        p.turn = 270; shop_cam_pose(&p, base, 0, eye, aim, &view);
+        CHECK(eye[0] > 9.3f && fabsf(eye[1]) < 1e-3f, "270: camera ahead of the car");
         p.turn = 0; shop_cam_pose(&p, base, 0, eye, aim, &view);
-        CHECK(eye[1] < -7.9f, "0: camera on the right");
+        CHECK(eye[1] < -9.3f, "0: camera on the right");
         p.turn = 180; shop_cam_pose(&p, base, 0, eye, aim, &view);
-        CHECK(eye[1] > 7.9f, "180: camera on the left");
-        /* the quarter decal presets pan toward the car's rear on both sides */
+        CHECK(eye[1] > 9.3f, "180: camera on the left");
+        /* where the line of sight passes the turntable: the front brake row meets the front right wheel's side,
+           the quarter decal rows the car's rear on both sides */
+        shop_cam_pose(&shop_cam_part[0][SCAM_FRONT_BRAKE], base, 0, eye, aim, &view);
+        CHECK(aim[0] > 0.5f && eye[1] < -4.0f && aim[2] < 0.7f, "front brake looks low and ahead of the centre");
         shop_cam_pose(&shop_cam_part[0][SCAM_DECAL_LEFT_QUARTER], base, 0, eye, aim, &view);
-        CHECK(aim[0] < -0.3f, "left quarter aims behind the centre");
+        CHECK(eye[1] > 0 && aim[0] < 0, "left quarter aims behind the centre");
         shop_cam_pose(&shop_cam_part[0][SCAM_DECAL_RIGHT_QUARTER], base, 0, eye, aim, &view);
-        CHECK(aim[0] < -0.3f, "right quarter aims behind the centre");
+        CHECK(eye[1] < 0 && aim[0] < 0.3f, "right quarter aims behind the front");
+        shop_cam_pose(&shop_cam_part[0][SCAM_TRUNK_AUDIO], base, 0, eye, aim, &view);
+        CHECK(eye[0] < 0 && eye[2] > 3.9f && aim[2] < 1.0f, "trunk audio looks down from behind");
         CHECK(shop_cam_part[0][SCAM_DECAL_LEFT_DOOR].turn > 90 && shop_cam_part[0][SCAM_DECAL_LEFT_DOOR].turn < 180, "left door decal turn");
         CHECK(shop_cam_part[1][SCAM_FRONT_BUMPER].fov == 30.0f && shop_cam_part[0][SCAM_FRONT_BUMPER].fov == 24.0f, "SUV row differs");
         CHECK(shop_cam_preset(SCAM_ENGINE, "HUMMER") == &shop_cam_hummer_engine, "hummer engine");
