@@ -6248,7 +6248,7 @@ int main(int argc, char **argv) {
         fprintf(stderr,"race AI: GLOBALB settings unavailable; using existing pace\n");
     }else printf("race AI: %d GLOBALB career configurations, 10 source pace levels\n",race_ai_source->count);
     free(race_ai_data);g_dbg.race_ai_source=race_ai_source;
-    AiTrafficWorld traffic_world={.scene=&scene,.obst=(const float (*)[4])obst,
+    AiTrafficWorld traffic_world={.scene=&scene,.career_roads=&world.city.career_roads,.obst=(const float (*)[4])obst,
                                   .obstz=(const float (*)[2])obstz,
                                   .obstsrc=obstsrc,.nobst=nobst,.traffic_target=g_dbg.traffic_target};
     memcpy(traffic_world.eye,spawn,sizeof spawn);
@@ -8452,6 +8452,9 @@ int main(int argc, char **argv) {
             ShopProgress progress=shop_progress_of(active?&career:NULL);
             wanted_scenery=career_closure_event(active,-1,progress.stage);
         }
+        if(career_roads_select(&world.city.career_roads,
+                world.city.mode==MODE_FREEROAM?wanted_scenery:-1) && g_dbg.gps_n>0)
+            g_dbg.gps_request=1;
         if(resident_enabled && wanted_scenery!=resident_args.scenery_event) {
             world_resident_job_cancel(&resident_job);
             world_resident_free(candidate_resident);candidate_resident=NULL;
