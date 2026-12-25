@@ -1092,6 +1092,8 @@ static unsigned char *load_global_car_data(const char *root, long *len) {
     free(packed);return data;
 }
 
+#include "exhaust_flame_draw.h"
+
 /* Traffic archives have an empty local pack; their authored skin keys live
  * in the shared CARS pack. Keep prelight provenance when replacing the bytes. */
 static unsigned char *load_car_texture_data(const char *path,const char *root,
@@ -3074,6 +3076,7 @@ int main(int argc, char **argv) {
          --heading DEG    requested --world2 heading; fixed car heading for --shot evidence
          --shot-yaw DEG   fixed horizontal camera yaw for --shot (overrides --heading)
          --shot-pitch DEG fixed camera elevation for --shot (positive = above)
+         --dev-flame 0|1  diagnostic: hide/force exhaust flames at a fixed capture pose
          --shot-empty     hide world batches for isolated vehicle captures
          --camera OPT     start with camera option 0..4 (Bumper Hood Close Far SuperFar); not saved
          --look-back      hold look-back on for the whole run (captures)
@@ -3255,6 +3258,7 @@ int main(int argc, char **argv) {
     int map_cache_opt = 1;   /* --no-map-cache: bake every run */
     int vehicle_quality_explicit = 0, road_reflections_explicit = 0;  /* CLI beats saved settings */
     int lighting_opt = -1;   /* --lighting original|modern; -1 is the default, original */
+    int dev_flame = -1; /* diagnostic override; normal runs use the nitrous state */
     int shotframes = 40;     /* --frames N: how long --shot drives before the grab */
     int shotframes_set = 0;
     int pause_shot = 0, pause_reference=0;
@@ -3380,6 +3384,12 @@ int main(int argc, char **argv) {
                         "(1..400, 0.2..300), e.g. --chase 9,2.6\n");
                 return 2;
             }
+        }
+        else if (!strcmp(argv[i], "--dev-flame")) {
+            if (i+1 >= argc || (strcmp(argv[i+1], "0") && strcmp(argv[i+1], "1"))) {
+                fprintf(stderr, "--dev-flame requires 0 or 1\n"); return 2;
+            }
+            dev_flame = argv[++i][0] == '1';
         }
         else if (!strcmp(argv[i], "--devui")) g_devui = 1;
         else if (!strcmp(argv[i], "--collision-walls")) g_dbg.wall_show = 1;
@@ -7365,6 +7375,7 @@ int main(int argc, char **argv) {
     int running = 1, shotframe = 0, final_status = 0;
     int pending_car = -1, pending_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
+    static ExhaustFlame exhaust_flame;
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
     uint32_t t0 = SDL_GetTicks();   /* --shot prints avg ms/frame at exit */
     /* tyre skid marks: a ring buffer of oriented ground SEGMENTS (ax,ay,az,
@@ -9542,8 +9553,8 @@ int main(int argc, char **argv) {
             handbrake = 0;
         }
         /* L holds high beam (short beam is the default); J flashes both lamps
-           for the open-world racer invitation signal. N is the compact nitro
-           trigger used by the visual pass below. */
+           for the open-world racer invitation signal. Nitrous uses the bound
+           control for the visual pass below. */
         nitro_active = !stage1_active && race_nos_allowed && race_state == 1 &&
                            cx_action_down(&g_cx, ks, CB_ACT_NITROUS) && throttle > 0.1f && speed > 0.02f;
         float nitro_target = nitro_active ? 1.0f : 0.0f;
@@ -10618,6 +10629,8 @@ int main(int argc, char **argv) {
         int menu_room = main_menu_is_open(main_menu) && main_menu_screen(main_menu) != MM_SPLASH;
         int showroom = menu_room ? shop_platform_load(&shop_room, dataroot, SHOP_PLATFORM_SHOWROOM)
                                  : shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
+        if (pose_snap || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui))
+            exhaust_flame_reset(&exhaust_flame);
         if (showroom) {   /* the turntable is level: the slope and the springs of the street outside stay there */
             render_dynamic_body = 0;
             render_up[0] = render_up[1] = 0.0f; render_up[2] = 1.0f;
@@ -12159,6 +12172,14 @@ int main(int argc, char **argv) {
                 rp.p->uUnlit = 0.0f;
                 ug2_copy(rp.p->uMVP, MVPc, 16); render_model(&rp, Model);
             }
+            g_dbg.drawn += exhaust_flame_frame(&exhaust_flame, &rp, dataroot, cdata, clen,
+                &car, Model,
+                (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]) && (dev_flame >= 0 ? dev_flame :
+                    !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui) &&
+                    !sstatic && !capture_policy.freeze_motion &&
+                    nitro_active),
+                pause_frame ? 0 : (dev_flame >= 0 || (!sstatic && !capture_policy.freeze_motion) ? sim_steps : 0),
+                cam, V, MVP, !player_hidden);
             /* Nitrous purge: in the shop the fitted nozzles fire a short burst every few seconds (SHOP-09). */
             int purge = g_dbg.spec[SPEC_PURGE];
             if (!player_hidden && showroom && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id) {
@@ -14150,6 +14171,7 @@ int main(int argc, char **argv) {
 #ifdef DEBUG_UI
     dbgui_shutdown();
 #endif
+    exhaust_flame_destroy(&exhaust_flame);
     hud_free(&hud);        /* releases its textures; safe when never created */
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);
