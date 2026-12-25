@@ -24,6 +24,7 @@ typedef struct CxInput {
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
+    Uint8 vbtn_prev[CB_MAX_PADS][CB_VBTN_COUNT];
     int ready;
 } CxInput;
 
