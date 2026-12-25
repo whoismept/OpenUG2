@@ -722,6 +722,7 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
 #include "world_capture_policy.h"
 #include "race_intro.h"
+#include "nis_render.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
 #include "debug.h"
@@ -7326,6 +7327,7 @@ int main(int argc, char **argv) {
         ai_race=1;nai=0;race_state=0;
     }
     static RaceIntro race_intro;
+    NisRender *intro_people = NULL;
     int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
@@ -8834,6 +8836,7 @@ int main(int argc, char **argv) {
                         }
                         race_intro_start(&race_intro);
                     }
+                    nis_render_load(&intro_people,dataroot,&race_intro,n2_read_file);
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
                     if(g_dbg.race_log_auto)g_dbg.race_log_start=1;
@@ -11442,6 +11445,7 @@ int main(int argc, char **argv) {
             }
             *rp.p = saved;
         }
+        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
@@ -14266,6 +14270,7 @@ int main(int argc, char **argv) {
     shop_platform_free(&shop_room);
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
+    nis_render_free(intro_people);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
     return final_status;
 }
