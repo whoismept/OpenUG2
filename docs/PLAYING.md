@@ -42,7 +42,8 @@ See [Contributing](../CONTRIBUTING.md) for updating an existing checkout.
 ## Title and main menu
 
 The game opens on the original title picture. Press Enter for the Main Menu, then
-choose **Career**: **Resume Career** goes on with the saved career, **Start New
+choose **Career**: **Resume Career** goes on with the saved career (it is listed once
+a career has been started or played; only reaching the menus saves nothing), **Start New
 Career** begins again with an empty bank and garage (it asks before it overwrites a
 saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
 and choose your first car there, free. **Quick Race** races any of the game's tracks in any

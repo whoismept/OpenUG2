@@ -208,7 +208,9 @@ Resume Career goes to the city where the car stands. Start New Career empties
 Rachel's 350Z is borrowed, the GPS leads to the nearest car lot, and that lot
 offers the six starting cars free. Leaving it without one brings the retail
 "Rachel needs her car back" message; choosing one makes it the player's and ends
-the loan (PROVENANCE CAR-05). Quit to Main Menu in the pause menu (a race in progress ends
+the loan (PROVENANCE CAR-05). The title, menus and Quick Race leave the career
+and garage saves alone. A career that owns nothing claims the starting car
+when the player enters free roam. Quit to Main Menu in the pause menu (a race in progress ends
 unrecorded) and Quit Game in a shop come back to the Main Menu. `--no-menu`
 starts in free roam as before; captures skip the front end unless `--menu N`
 (0 title, 1 main menu, 2 career) asks for a screen, and `--menu-keys` then

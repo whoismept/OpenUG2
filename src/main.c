@@ -8894,6 +8894,9 @@ int main(int argc, char **argv) {
                 printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
         }
+        int in_career = menu_reopen < 0 && !main_menu_is_open(main_menu) && !quick_ev && !quick_previewing;
+        /* Debug car state is refreshed at the end of the frame, after an in-process car switch. */
+        int career_car_loaded = in_career && g_dbg.car_name[0] && !strcmp(g_dbg.car_name, carname);
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         if (g_garage_on && g_dbg.car_name[0]) {
@@ -8910,12 +8913,6 @@ int main(int argc, char **argv) {
                     g_dbg.paint_override = 0; g_dbg.neon_on = 0;
                     for (int s = 0; s < SPEC_COUNT; s++) spec_set(s, 0);
                     g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
-                }
-                char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
-                int previewing = quick_previewing || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
-                if (!previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
-                    snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
-                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
                 }
                 const GarageFit *f = garage_find(&g_garage, g_dbg.car_name);
                 if (f) {
@@ -8934,7 +8931,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && career_car_loaded && g_shop_want_car < 0 && !career.nowned) {
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9024,6 +9021,14 @@ int main(int argc, char **argv) {
             } else if (was_open && !g_shop_car_chosen && entry_car >= 0 && entry_car != g_dbg.sel_car) g_shop_want_car = entry_car;
             if (!open && was_open) g_shop_car_chosen = 0;
             was_open = open;
+        }
+        /* The career car may already be loaded when Resume is selected. Save it once
+           the showroom is closed and any requested car change has settled. */
+        if (g_garage_on && career_car_loaded && g_shop_want_car < 0 && !shop_ui_is_open(shop_ui) &&
+            strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
+            snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
+            cam_mkdir_parents(g_garage_file);
+            garage_save(&g_garage, g_garage_file);
         }
         /* Quick Race: start once its region is loaded; after the result, or a quit, put the career's car back
            where it stood and show the track list again. Nothing is recorded in the career. */
