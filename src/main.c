@@ -420,17 +420,25 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
     } else if (kind == SHOP_CARLOT || kind == SHOP_GARAGE) {
         shop_menu_category(m, kind == SHOP_CARLOT ? "Car Lot" : "Car Select");
         shop_set_icon(m->cat[m->ncat - 1].icon, kind == SHOP_CARLOT ? "SHOP_ICON_CAR_LOT" : "CRIB_ICON_CAR_SELECT");
-        for (int i = 0; g_dbg.car_list && i < g_dbg.n_cars; i++) {
+        m->first_car = kind == SHOP_CARLOT && career_on && career_on_loan(career);
+        int n = m->first_car ? CAREER_STARTERS : g_dbg.car_list ? g_dbg.n_cars : 0;
+        for (int q = 0; g_dbg.car_list && q < n; q++) {
+            int i = q;
+            if (m->first_car) {   /* the opening: the starting cars, in GLOBALB's order */
+                for (i = 0; i < g_dbg.n_cars && strcmp(g_dbg.car_list[i], career_starters[q]); i++) {}
+                if (i >= g_dbg.n_cars) continue;
+            }
             char name[32]; shop_key_text(name, sizeof name, g_dbg.car_list[i]);
             snprintf(key, sizeof key, "CAR/%s", name);
             int owned = !career_on || career_owns(career, key) || i == g_dbg.sel_car;
             if (kind == SHOP_GARAGE && !owned) continue;
             ShopItem *it = shop_menu_item(m, g_dbg.car_list[i], key, SHOP_DO_CAR, i, 0,
-                                          kind == SHOP_GARAGE ? 0 : shop_retail(shop_car_cost(g_dbg.car_list[i]), shop_price(SHOP_DO_CAR, 0)));
+                                          kind == SHOP_GARAGE || m->first_car ? 0 : shop_retail(shop_car_cost(g_dbg.car_list[i]), shop_price(SHOP_DO_CAR, 0)));
             if (it) { char up[24]; size_t k = 0;
                 for (; g_dbg.car_list[i][k] && k < 8; k++) up[k] = (char)toupper((unsigned char)g_dbg.car_list[i][k]);
                 up[k] = 0; snprintf(it->icon, sizeof it->icon, "SECONDARY_LOGO_%s", up); }
         }
+        if (m->first_car && !m->nitem) m->first_car = 0;   /* none of them installed: an ordinary lot, which can be left */
     }
 }
 /* Car lot bars from each car's own drivetrain record (drive_stage1.c): acceleration as
@@ -7142,6 +7150,7 @@ int main(int argc, char **argv) {
     /* The front end (main_menu.h): title, main menu and career screens over the showroom, at start and
        after Quit to Main Menu. Captures and audits skip it unless --menu asks for a screen. */
     MainMenu *main_menu = NULL; int menu_failed = 0, career_saved = 0;
+    int loan_car = -1, loan_guided = 0;   /* a new career's borrowed car; its way to the car lot is shown */
     int menu_wanted = menu_opt && (menu_screen_opt >= 0 ||
         (!shot && !sshot && !raudit && !daudit && !resident_route_audit && !resident_drive_audit && !pause_shot && !drive_trace_path));
     int menu_reopen = menu_wanted ? (menu_screen_opt >= 0 ? menu_screen_opt : MM_SPLASH) : -1;   /* screen to open next frame */
@@ -8902,6 +8911,18 @@ int main(int argc, char **argv) {
                 if (dx*dx + dy*dy < 15.0f*15.0f && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
             }
             if (!roam && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
+            if (career_on && !career_on_loan(&career)) loan_guided = 0;
+            else if (career_on && roam && !loan_guided && shop_nsites > 0 && world.city.nav) {   /* the opening: guidance to the nearest car lot */
+                float best = 1e30f;
+                for (int i = 0; i < shop_nsites; i++) {
+                    float dx = shop_sites[i].pos[0] - carpos[0], dy = shop_sites[i].pos[1] - carpos[1];
+                    if (shop_sites[i].kind == SHOP_CARLOT && dx*dx + dy*dy < best) {
+                        best = dx*dx + dy*dy; g_dbg.gps_want_x = shop_sites[i].pos[0]; g_dbg.gps_want_y = shop_sites[i].pos[1];
+                    }
+                }
+                if (best < 1e30f) { g_dbg.gps_request = 1; printf("Career: borrowed 350Z, guidance to the car lot\n"); }
+                loan_guided = 1;
+            }
             if (shop_near >= 0 && shop_sites[shop_near].kind == SHOP_GRAPHICS && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;
             /* --shop-open N [--shop-pick M]: the same key presses a player makes. -2 shows only the
@@ -9027,8 +9048,13 @@ int main(int argc, char **argv) {
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
                 career_new(&career);
+                loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
+                for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
+                if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
                 if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
-                if (g_garage_on) { garage_new(&g_garage); cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
+                if (g_garage_on) { garage_new(&g_garage);
+                    if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
+                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
                 g_offer_dirty = 1; g_career_race_ev = -1;
                 menu_stock_pending = 1;   /* the car goes back to stock */
                 if (strcmp(trackname, boot_track)) {   /* the city it started in */
@@ -9047,7 +9073,7 @@ int main(int argc, char **argv) {
                 for (int sp = 0; sp < SPEC_COUNT; sp++) spec_set(sp, 0);
                 g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
                 g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
-                pending_car = selcar; car_reload_force = 1;
+                pending_car = loan_car >= 0 ? loan_car : selcar; car_reload_force = 1;
             }
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
@@ -9089,7 +9115,22 @@ int main(int argc, char **argv) {
                 g_shop_txn = g_shop_txn_result = 0;
             }
             if (pick >= 0 && !g_shop_txn) {
+                int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
                 shop_choose(&shop_menu, pick, &career, career_on, career_writable, career_file);
+                const ShopItem *chosen = &shop_menu.item[pick];
+                if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
+                else if (chosen->action == SHOP_DO_CAR) {
+                    if (shop_menu.first_car && career_choose_first_car(&career, chosen->key)) {   /* Rachel's car goes back */
+                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                        shop_menu.open = 0;
+                        printf("Career: first car %s\n", chosen->label);
+                    }
+                    /* the car to start with next time; it was only being previewed when it was loaded */
+                    if (g_garage_on && garage_name_ok(chosen->label) && strcmp(g_garage.current, chosen->label)) {
+                        snprintf(g_garage.current, sizeof g_garage.current, "%s", chosen->label);
+                        cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
+                    }
+                }
                 shop_ui_notice(shop_ui, shop_menu.message);
                 if (!shop_menu.open) shop_ui_close(shop_ui);
             }

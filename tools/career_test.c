@@ -10,7 +10,26 @@ static void write_file(const char *path, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 
+/* The opening: a borrowed car until a first one is chosen (CAR-05). */
+static void test_first_car(void) {
+    static Career c, back;
+    career_new(&c);
+    CHECK(!career_on_loan(&c) && !career_choose_first_car(&c, "CAR/MIATA") && c.nowned == 0, "no loan, nothing to choose");
+    CHECK(career_grant(&c, CAREER_LOAN_KEY) && career_on_loan(&c), "loan recorded");
+    CHECK(career_grant(&c, "FOUND/4/1"), "a second key");
+    CHECK(!career_choose_first_car(&c, "bad key") && career_on_loan(&c), "an invalid car keeps the loan");
+    CHECK(career_choose_first_car(&c, "CAR/MIATA") && !career_on_loan(&c), "choosing ends the loan");
+    CHECK(career_owns(&c, "CAR/MIATA") && career_owns(&c, "FOUND/4/1") && c.nowned == 2 && c.money == 0, "the car is owned and free");
+    CHECK(!career_choose_first_car(&c, "CAR/CIVIC") && !career_owns(&c, "CAR/CIVIC"), "only one free car");
+    CHECK(!career_revoke(&c, "CAR/CIVIC") && c.nowned == 2, "revoking an unknown key changes nothing");
+    career_new(&c); career_grant(&c, CAREER_LOAN_KEY);
+    const char *path = "build/career_loan_test.sav";
+    CHECK(career_save(&c, path) && career_load(&back, path) == 1 && career_on_loan(&back), "the loan survives a save");
+    remove(path);
+}
+
 int main(int argc, char **argv) {
+    test_first_car();
     const char *dir = argc > 1 ? argv[1] : "build";
     char path[512], bad[512];
     snprintf(path, sizeof path, "%s/career_test.sav", dir);

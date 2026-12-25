@@ -106,6 +106,30 @@ static int career_grant(Career *c, const char *key) {
     return 1;
 }
 
+/* Forget an owned key. 1 when it was there. */
+static int career_revoke(Career *c, const char *key) {
+    for (int i = 0; c && key && i < c->nowned; i++) {
+        if (strcmp(c->owned[i], key)) continue;
+        memmove(c->owned[i], c->owned[i + 1], (size_t)(c->nowned - i - 1) * sizeof c->owned[0]);
+        c->nowned--;
+        return 1;
+    }
+    return 0;
+}
+
+/* The opening of a new career (CAR-05): Rachel's 350Z is borrowed until the player has chosen a first car
+ * at a car lot. The key marks the loan; the first six car records of GLOBALB are the cars to choose from. */
+#define CAREER_LOAN_KEY "INTRO/350Z"
+#define CAREER_LOAN_CAR "350Z"
+static const char *const career_starters[] = { "PEUGOT", "FOCUS", "COROLLA", "240SX", "MIATA", "CIVIC" };
+#define CAREER_STARTERS ((int)(sizeof career_starters / sizeof career_starters[0]))
+static int career_on_loan(const Career *c) { return career_owns(c, CAREER_LOAN_KEY); }
+/* The first car: owned, and the loan is over. */
+static int career_choose_first_car(Career *c, const char *car_key) {
+    if (!career_on_loan(c) || !career_grant(c, car_key)) return 0;
+    return career_revoke(c, CAREER_LOAN_KEY);
+}
+
 /* Buy an item once. CAREER_BUY_OWNED: already owned, nothing charged.
  * CAREER_BUY_DONE: charged and recorded. CAREER_BUY_FUNDS: balance too low.
  * CAREER_BUY_FAIL: invalid key or price, or the owned list is full. */

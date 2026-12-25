@@ -348,6 +348,15 @@ static void test_tvg10(void) {
     GuiDialog g;
     GdSpec q;
     GdContext career = { 1, 0, 0, 0 };
+    {   /* GD_NOTICE: one answer, whichever key closes it */
+        GuiDialog n; GdSpec ns; gd_spec(&ns, GD_NOTICE, &none);
+        CHECK(!strcmp(ns.package, "GenericDialog_SMALL.fng") && ns.initial_focus == 0, "notice package and focus");
+        gd_open(&n, &ns);
+        gd_input(&n, GD_IN_RIGHT); CHECK(n.focus == 0 && !n.closing, "a notice has one button");
+        CHECK(!gd_pointer_click(&n, 200, 74) && gd_pointer_click(&n, 9, 74), "only its centre button takes a click");
+        gd_update(&n, 0.2f); CHECK(gd_poll(&n) == GD_RES_FIRST && !n.open, "a click closes it");
+        gd_open(&n, &ns); gd_input(&n, GD_IN_BACK); gd_update(&n, 0.2f); CHECK(gd_poll(&n) == GD_RES_FIRST, "Back closes it too");
+    }
     gd_spec(&q, GD_QUIT, &career);
     gd_open(&g, &q);
     CHECK(g.open && g.focus == 1 && !g.closing, "opens on Cancel");

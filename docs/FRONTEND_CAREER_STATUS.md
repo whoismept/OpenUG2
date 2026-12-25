@@ -187,15 +187,18 @@ screen). Behind the menus the car stands on its turntable in the retail
 `FRONTEND/PLATFORMS/Showroom.BIN` room, framed by the whole-car shop preset.
 
 Resume Career goes to the city where the car stands. Start New Career empties
-`career.sav` and `garage.sav`, puts the car back to stock and back at the start
-of the city. Quit to Main Menu in the pause menu (a race in progress ends
+`career.sav` and `garage.sav` and starts the opening at the start of the city:
+Rachel's 350Z is borrowed, the GPS leads to the nearest car lot, and that lot
+offers the six starting cars free. Leaving it without one brings the retail
+"Rachel needs her car back" message; choosing one makes it the player's and ends
+the loan (PROVENANCE CAR-05). Quit to Main Menu in the pause menu (a race in progress ends
 unrecorded) and Quit Game in a shop come back to the Main Menu. `--no-menu`
 starts in free roam as before; captures skip the front end unless `--menu N`
 (0 title, 1 main menu, 2 career) asks for a screen, and `--menu-keys` then
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
-Still open: the starting car (the retail career has the player choose one; the
-new career keeps the car it was started with, made stock), the Quick
+Still open: the rest of the opening (the airport start, Rachel's messages, the
+garage and the first races as authored events), the Quick
 Race and Customize modes behind their Main Menu entries, profiles, and the
 retail front-end music and camera animation.
 

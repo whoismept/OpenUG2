@@ -43,8 +43,9 @@ See [Contributing](../CONTRIBUTING.md) for updating an existing checkout.
 
 The game opens on the original title picture. Press Enter for the Main Menu, then
 choose **Career**: **Resume Career** goes on with the saved career, **Start New
-Career** begins again with an empty bank and garage and the stock car (it asks
-before it overwrites a saved career). **Options** opens the same Display, Gameplay
+Career** begins again with an empty bank and garage (it asks before it overwrites a
+saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
+and choose your first car there, free. **Options** opens the same Display, Gameplay
 and Controls screens as the pause menu (Audio and Player do nothing yet). The other
 Main Menu entries are shown dimmed until their modes exist. Escape goes back; on the Main Menu it asks to quit.
 **Quit to Main Menu** in the pause menu, and Quit Game in a shop, come back here.

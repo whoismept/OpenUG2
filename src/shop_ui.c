@@ -231,6 +231,13 @@ static void open_quit(ShopUi *u) {
     gd_open(&u->quit, &spec);
     u->quit_failed = 0;
 }
+static void open_need_car(ShopUi *u) {   /* the opening's car lot is not left without a car */
+    GdSpec spec; gd_spec(&spec, GD_NOTICE, NULL);
+    spec.message_key = 0x272EBEBAu;
+    spec.message = "Rachel needs her car back. You have to select a new car before you leave.";
+    gd_open(&u->quit, &spec);
+    u->quit_failed = 0;
+}
 static void drop_screen(ShopUi *u) {
     if (u->scr.loaded) gv_screen_free(&u->scr);
     u->visual = 0;
@@ -502,6 +509,7 @@ void shop_ui_key(ShopUi *u, int key) {
     }
     if (key == SHOP_UI_BACK) {
         u->notice[0] = 0;
+        if (u->menu->first_car) { open_need_car(u); return; }
         if (u->want == SU_ITEMS && first_screen(u) == SU_CATEGORY) { u->want = SU_CATEGORY; load_screen(u, SU_CATEGORY, u->cat); }
         else shop_ui_close(u);
         return;
@@ -553,7 +561,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (!u->quit_dimmed && u->scr.loaded) { gv_screen_dim(&u->scr, 1); u->quit_dimmed = 1; }
     } else if (u->quit_loaded || u->quit_dimmed) drop_quit(u);
     GdResult qr = gd_poll(&u->quit);
-    if (qr == GD_RES_FIRST) u->quit_chosen = 1;
+    if (qr == GD_RES_FIRST && u->quit.spec.kind == GD_QUIT) u->quit_chosen = 1;
     if (u->shown == SU_ENGAGE) {
         int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
         int want = u->engage_focus ? r : l;
@@ -592,6 +600,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         const char *state = fitted && fitted(it) ? "Current car" : owned && owned(it) ? gv_text(&u->assets, K_PURCHASED, "Purchased") : NULL;
         if (u->notice[0]) snprintf(u->price, sizeof u->price, "%s", u->notice);
         else if (state) snprintf(u->price, sizeof u->price, "%s - %s", it->label, state);
+        else if (u->menu->first_car) snprintf(u->price, sizeof u->price, "%s", it->label);   /* the first car costs nothing */
         else snprintf(u->price, sizeof u->price, "%s - $%d", it->label, it->price);
         /* ACCELERATION, TOP SPEED, HANDLING: fill and tab of each bar from the car's drivetrain record */
         static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tab[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };

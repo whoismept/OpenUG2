@@ -836,6 +836,24 @@ static int dialog_bind(GvDialog *v, const GuiDialog *d) {
         return 0;
     }
     settext(sc, v->msg, gv_text(s->assets, d->spec.message_key, d->spec.message));
+    if (d->spec.kind == GD_NOTICE) {                         /* one answer: the centre button only */
+        if (v->b3 < 0 || v->lbl3 < 0) {
+            snprintf(s->status, sizeof s->status, "%s: centre button missing", s->name);
+            return 0;
+        }
+        settext(sc, v->lbl3, gv_text(s->assets, d->spec.label_key[0], d->spec.label[0]));
+        hide(sc, v->b1, 1); hide(sc, v->lbl1, 1);
+        hide(sc, v->b2, 1); hide(sc, v->lbl2, 1);
+        int cap = ug_scene_find_guid(sc, 911599);            /* button3 has a second, darker left end the others lack */
+        if (cap >= 0) hide(sc, cap, 1);
+        v->b1 = v->b3;
+        ug_scene_set_focus(sc, v->b3);
+        v->seen_focus = d->focus;
+        ug_scene_relayout(sc);
+        v->bound = 1;
+        v->open = 1;
+        return 1;
+    }
     settext(sc, v->lbl1, gv_text(s->assets, d->spec.label_key[0], d->spec.label[0]));
     settext(sc, v->lbl2, gv_text(s->assets, d->spec.label_key[1], d->spec.label[1]));
     hide(sc, v->b3, 1);                                      /* the third button and its label stay unused (6) */
