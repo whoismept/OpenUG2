@@ -97,8 +97,9 @@ typedef struct OmRow {
 #define OM_KEY_YES 0x0000F770u
 #define OM_KEY_NO 0x0000061Cu
 
-/* Package lookup names and keys (SPEC_GUI 1.2); NULL/0 when the screen is closed. The hub exists only
- * in game (its front-end counterpart UI_OptionsMain.fng is not modelled). */
+#define OM_KEY_TITLE_OPTIONS 0xC7CA52EDu   /* "Options", the label the header of UI_OptionsMain.fng carries */
+
+/* Package lookup names and keys (SPEC_GUI 1.2); NULL/0 when the screen is closed. */
 const char *om_package_name(OmContext ctx, OmScreen screen);
 uint32_t om_package_key(OmContext ctx, OmScreen screen);
 const char *om_hub_package_name(OmContext ctx);          /* Back target of Display */
@@ -114,7 +115,7 @@ typedef enum {                   /* exactly-once events for the host */
     OM_EV_NONE = 0,
     OM_EV_LEAVE_TO_HUB,          /* Display left with Back: values were written (5.1). Front end: the screens close and the
                                     host goes to the options hub. In game the hub screen of this menu becomes current. */
-    OM_EV_LEAVE_TO_PAUSE,        /* in-game hub left with Back: the pause screen is next (SPEC_GUI_ART 2.5) */
+    OM_EV_LEAVE_TO_PAUSE,        /* hub left with Back: the pause screen is next (SPEC_GUI_ART 2.5), in the front end the main menu */
     OM_EV_RESUME_GAME,           /* Start (in-game hub or Display): leave and resume, nothing written (5.2) */
     OM_EV_CONTROLS_CHANGED       /* Controls left with changed bindings: the host persists them (D4) */
 } OmEvent;
@@ -172,6 +173,7 @@ typedef struct OptionsMenu {
     ControlsMenu cm;
     int hub_remembered;          /* 1-based remembered entry, 0 = none (SPEC_GUI_ART 2.5) */
     int page;                    /* page index chosen in the hub */
+    int from_hub;                /* front end: opened through the hub, which Display goes back to */
     /* presentation state polled by the view */
     unsigned build_serial;       /* bumped whenever a screen is (re)built */
     unsigned blink_serial;       /* bumped on Left/Right on a row or hub entry */
@@ -188,6 +190,9 @@ void om_open(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StGfxCa
 /* In game: opens the options hub (from the pause menu's Options entry). */
 void om_open_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StGfxCaps *caps,
                  StRegStore *store);
+/* The same hub in the front end (main menu, Options): UI_OptionsMain.fng; Start does nothing there. */
+void om_open_frontend_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StGfxCaps *caps,
+                          StRegStore *store);
 void om_close(OptionsMenu *m);                    /* drops everything without writing anything */
 /* Lends the bindings and platform names and states whether the Controls screen may be offered. Without
  * `available` (or without bindings) the hub keeps its four baseline entries (CONTROLS_SPEC R3). Survives

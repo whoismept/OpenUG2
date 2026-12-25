@@ -61,6 +61,7 @@ struct PauseMenu {
     OptionsMenu options;         /* hub, Display and Customize, SPEC_GUI */
     StGraphics *opt_gfx; const StGfxCaps *opt_caps; StRegStore *opt_store;
     int options_enabled;         /* the host lent the settings: the Options entry exists */
+    int front;                   /* opened by the main menu: the option screens only, no pause screen */
     int *mouse_look;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
@@ -267,6 +268,7 @@ static void pause_start_pause_screen(PauseMenu *p) {
 
 void pause_menu_open(PauseMenu *p) {
     if (!p) return;
+    p->front = 0;
     om_close(&p->options);
     om_reset_session(&p->options);
     pause_start_pause_screen(p);
@@ -283,6 +285,29 @@ void pause_menu_open(PauseMenu *p) {
     p->icon_warned = 0;
     pause_drop_view(p);
     pause_views_update(p, 0);                                /* builds UI_pause.fng */
+}
+int pause_menu_open_options(PauseMenu *p) {
+    if (!p || !p->options_enabled) return 0;
+    om_close(&p->options);
+    om_reset_session(&p->options);
+    OmConfig cfg;
+    om_config_default(&cfg, OM_CTX_FRONTEND);
+    cfg.mouse_look = p->mouse_look;
+    om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
+    p->front = 1;
+    p->open = 1;
+    p->ui_ms = 0;
+    p->press_pill = 0;
+    p->dlg_failed = 0;
+    p->status[0] = 0;
+    pause_drop_view(p);
+    pause_views_update(p, 0);
+    if (!p->visual) {                                        /* the package is unavailable: nothing to show */
+        om_close(&p->options);
+        pause_drop_view(p);
+        p->open = 0;
+    }
+    return p->open;
 }
 int pause_menu_is_open(const PauseMenu *p) { return p && p->open; }
 void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps, StRegStore *store) {
@@ -536,7 +561,8 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
                 if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
-            } else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
+            } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */
+            else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
                 pause_start_pause_screen(p);
                 pause_pill_clear(p);
             }
@@ -551,7 +577,7 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             } else if (a == FE_ACTION_NONE) a = pause_action_of(e);
         }
     }
-    pause_views_update(p, ms);
+    if (!p->front || a == FE_ACTION_NONE) pause_views_update(p, ms);     /* the front end has no pause screen to switch to */
     if (a != FE_ACTION_NONE) {                                           /* the pause screen closes with the action */
         p->open = 0;
         p->press_pill = 0;

@@ -48,10 +48,11 @@ static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8
 static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };
 
 /* One carousel entry: its icon (stored texture name), label and what it does. */
-typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW } MmDo;
+typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS } MmDo;
 typedef struct { const char *icon; uint32_t key; const char *en; MmDo act; } MmEntry;
 
-/* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Only Career has an engine mode yet. */
+/* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Career and Options work; the engine has no
+   mode for the others yet. */
 static const MmEntry main_entries[] = {
     { "MAIN_ICON_CAREER",        K_CAREER,    "Career",          DO_CAREER },
     { "MAIN_ICON_QUICK_RACE",    0x24909FD7u, "Quick Race",      DO_NONE },
@@ -59,7 +60,7 @@ static const MmEntry main_entries[] = {
     { "MAIN_ICON_LAN",           0x84E79DFFu, "Online LAN",      DO_NONE },
     { "MAIN_ICON_CUSTOMIZE_CAR", 0xA53039A3u, "Customize",       DO_NONE },
     { "MAIN_ICON_PROFILE_MANAG", 0xBCB18F38u, "Profile Manager", DO_NONE },
-    { "MAIN_ICON_OPTIONS",       0xED1F0B2Cu, "Options",         DO_NONE },
+    { "MAIN_ICON_OPTIONS",       0xED1F0B2Cu, "Options",         DO_OPTIONS },
 };
 /* The career screen. Load Career needs profiles, which the engine does not keep. */
 static const MmEntry career_resume = { "MAIN_ICON_CAREER", K_RESUME, "Resume Career", DO_RESUME };
@@ -102,7 +103,8 @@ static void load_bar(MainMenu *m) {
     static const uint32_t keys[3] = { K_QUIT_GAME, K_CONTINUE, K_BACK };
     static const char *const fallback[3] = { "Quit Game", "Continue", "Back" };
     for (int i = 0; i < 6; i++) {
-        int on = i < 2 || (i == 2 && m->shown != MM_MAIN);   /* the main menu has nothing to go back to */
+        /* the main menu has nothing to go back to; the option screens show Quit Game and Back (SPEC_GUI 7) */
+        int on = i == 0 || (i == 1 && m->shown != MM_OPTIONS) || (i == 2 && m->shown != MM_MAIN);
         if (on) gv_set_text(&m->bar, hb_text[i], gv_text(&m->assets, keys[i], fallback[i]));
         gv_set_hidden(&m->bar, hb_icon[i], !on); gv_set_hidden(&m->bar, hb_text[i], !on);
         gv_set_hidden(&m->bar, hb_glow[i], 1);
@@ -165,6 +167,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     m->shown = s;
     build_entries(m, s);
     if (!m->assets_open || !m->compatible) return;
+    if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
     const char *name = s == MM_SPLASH ? "UG_LS_Splash.fng" : s == MM_MAIN ? "UI_Main.fng" : "UI_StartCareer.fng";
     int ok = gv_screen_load(&m->scr, &m->assets, name);
     if (ok && s == MM_SPLASH) {
@@ -250,6 +253,14 @@ void main_menu_close(MainMenu *m) {
 }
 const char *main_menu_status(const MainMenu *m) { return m ? m->status : "main menu unavailable"; }
 
+int main_menu_dialog_open(const MainMenu *m) { return main_menu_is_open(m) && m->dlg.open; }
+void main_menu_options_done(MainMenu *m) {
+    if (!main_menu_is_open(m) || m->shown != MM_OPTIONS) return;
+    int f = 0;
+    for (size_t i = 0; i < sizeof main_entries / sizeof *main_entries; i++) if (main_entries[i].act == DO_OPTIONS) f = (int)i;
+    load_screen(m, MM_MAIN, f);
+}
+
 static int focused(const MainMenu *m) { return m->car.cur >= 0 && m->car.cur < m->n ? m->car.cur : -1; }
 
 static void finish(MainMenu *m, MmAction a) {
@@ -264,6 +275,7 @@ void main_menu_key(MainMenu *m, int key) {
         if (key >= 0 && key < 6) gd_input(&m->dlg, map[key]);
         return;
     }
+    if (m->shown == MM_OPTIONS) return;   /* the option screens take the keys */
     if (m->shown == MM_SPLASH) {
         if (key == MM_ACCEPT) load_screen(m, MM_MAIN, 0);
         else if (key == MM_BACK) open_dialog(m, DLG_QUIT);
@@ -284,6 +296,7 @@ void main_menu_key(MainMenu *m, int key) {
     if (f < 0) return;
     switch (m->entry[f].act) {
     case DO_CAREER: load_screen(m, MM_CAREER, 0); break;
+    case DO_OPTIONS: load_screen(m, MM_OPTIONS, 0); m->pending = MM_OPEN_OPTIONS; break;
     case DO_RESUME: finish(m, MM_RESUME_CAREER); break;
     case DO_NEW:
         if (m->saved) open_dialog(m, DLG_OVERWRITE);
@@ -293,15 +306,17 @@ void main_menu_key(MainMenu *m, int key) {
     }
 }
 
-void main_menu_pointer(MainMenu *m, float x, float y, int click) {
-    if (!main_menu_is_open(m)) return;
-    if (m->dlg.open) { if (click) gd_pointer_click(&m->dlg, x - 320.0f, y - 240.0f); return; }
-    if (m->shown == MM_SPLASH) { if (click) main_menu_key(m, MM_ACCEPT); return; }
+int main_menu_pointer(MainMenu *m, float x, float y, int click) {
+    if (!main_menu_is_open(m)) return 0;
+    if (m->dlg.open) { if (click) gd_pointer_click(&m->dlg, x - 320.0f, y - 240.0f); return click; }
+    if (m->shown == MM_SPLASH) { if (click) main_menu_key(m, MM_ACCEPT); return click; }
     int b = bar_button_at(m, x, y);
     if (m->bar.loaded) bar_glow(m, b);
-    if (!click || b < 0) return;
+    if (!click || b < 0) return 0;
     if (b == 0) open_dialog(m, DLG_QUIT);
+    else if (m->shown == MM_OPTIONS) m->pending = MM_OPTIONS_BACK;
     else main_menu_key(m, b == 1 ? MM_ACCEPT : MM_BACK);
+    return 1;
 }
 
 MmAction main_menu_update(MainMenu *m, float seconds) {
@@ -326,11 +341,11 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         if (kind == DLG_QUIT) { finish(m, MM_QUIT); return done; }
         if (kind == DLG_OVERWRITE) { finish(m, MM_NEW_CAREER); return done; }
     }
-    if (!m->visual || !m->scr.loaded) return done;
-    gv_screen_update(&m->scr, ms);
+    if (!m->visual || (!m->scr.loaded && m->shown != MM_OPTIONS)) return done;
+    if (m->scr.loaded) gv_screen_update(&m->scr, ms);
     load_bar(m);
     if (m->bar.loaded) gv_screen_update(&m->bar, ms);
-    if (m->shown == MM_SPLASH) return done;
+    if (m->shown == MM_SPLASH || m->shown == MM_OPTIONS) return done;
     gc_update(&m->car, seconds);
     GvEntry e[GC_MAX];
     for (int i = 0; i < m->n; i++) {
@@ -344,7 +359,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
 }
 
 void main_menu_draw(MainMenu *m, int width, int height) {
-    if (!main_menu_is_open(m) || !m->gl || !m->visual || !m->scr.loaded || width <= 0 || height <= 0) return;
+    if (!main_menu_is_open(m) || !m->gl || !m->visual || (!m->scr.loaded && m->shown != MM_OPTIONS) || width <= 0 || height <= 0) return;
     const UgFace *face = ug_text_face();
     const UgSkin *old = ug_kit_skin();
     UgSkin saved;
@@ -357,7 +372,7 @@ void main_menu_draw(MainMenu *m, int width, int height) {
         drop_bar(m);
         ug_cv_clear(&m->canvas);
     }
-    int drew = gv_screen_draw(&m->scr, &m->ui, &m->canvas);
+    int drew = m->shown == MM_OPTIONS || gv_screen_draw(&m->scr, &m->ui, &m->canvas);
     if (drew && m->dlg_loaded && m->dlg.open && !gv_screen_draw(&m->dlg_v.scr, &m->ui, &m->canvas)) {
         fprintf(stderr, "main menu: dialog: %s\n", m->dlg_v.scr.status);
         drop_dialog(m); m->dlg_failed = 1;

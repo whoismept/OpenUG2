@@ -171,8 +171,13 @@ and `UI_StartCareer.fng`. Both menus are the standard icon carousel
 (`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
 `gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
 Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
-language labels; only Career has an engine mode, so the others stay at the
-carousel's disabled alpha and focus skips them. The Career screen lists Resume
+language labels; only Career and Options work, so the others stay at the
+carousel's disabled alpha and focus skips them. Options opens the pause menu's
+option screens through the front-end packages (`UI_OptionsMain.fng`, then
+`UI_Options.fng`, `UI_PC_Customize_Options.fng`, `UI_Options_PC_Controller.fng`)
+over the same backdrop, with Quit Game and Back on the PC bar; Audio and Player
+stay inert, as in the pause menu. With no saved graphics settings the screens
+start from the first run's detected preset instead of zeros. The Career screen lists Resume
 Career (when a career is saved), Start New Career and Load Career (disabled: the
 engine keeps no profiles). Escape goes back; on the Main Menu it asks
 "Are you sure you want to quit?", and Start New Career over a saved career asks
@@ -187,10 +192,10 @@ of the city. Quit to Main Menu in the pause menu (a race in progress ends
 unrecorded) and Quit Game in a shop come back to the Main Menu. `--no-menu`
 starts in free roam as before; captures skip the front end unless `--menu N`
 (0 title, 1 main menu, 2 career) asks for a screen, and `--menu-keys` then
-presses l / r / e(nter) / b(ack), one every 10 frames.
+presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the starting car (the retail career has the player choose one; the
-new career keeps the car it was started with, made stock), the Options, Quick
+new career keeps the car it was started with, made stock), the Quick
 Race and Customize modes behind their Main Menu entries, profiles, and the
 retail front-end music and camera animation.
 

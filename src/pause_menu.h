@@ -14,6 +14,9 @@ typedef struct PauseMenu PauseMenu;
 PauseMenu *pause_menu_create(const char *dataroot);
 void pause_menu_destroy(PauseMenu *p);
 void pause_menu_open(PauseMenu *p);
+/* Main menu, Options: opens only the option screens, from the front-end hub (UI_OptionsMain.fng). Leaving
+ * the hub closes the menu and pause_menu_update returns FE_ACTION_RESUME. 0 when they cannot be shown. */
+int pause_menu_open_options(PauseMenu *p);
 int pause_menu_is_open(const PauseMenu *p);
 void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win);
 /* Window-point input; dimensions are logical window units, as in SDL events. */

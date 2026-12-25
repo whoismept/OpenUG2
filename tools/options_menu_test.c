@@ -695,6 +695,40 @@ static void hub_open(Fx *f) {
     om_config_default(&f->cfg, OM_CTX_INGAME);
     om_open_hub(&f->m, &f->cfg, &f->g, &f->caps, &f->store);
 }
+/* The front-end hub (main menu, Options): its own package and timing, Display returns to it, Back leaves to
+ * the main menu, Start does nothing. */
+static void test_frontend_hub(void) {
+    Fx f;
+    hub_open(&f);
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && !strcmp(om_package_name(f.m.cfg.ctx, OM_SCREEN_HUB), "UI_OptionsMain.fng") &&
+          om_package_key(f.m.cfg.ctx, OM_SCREEN_HUB) == 0x1E74C936u, "front-end hub package");
+    CHECK(om_exit_ms(OM_CTX_FRONTEND, OM_SCREEN_HUB) == 140, "front-end hub exit 140 ms");
+    uint32_t k; const char *t = om_header(OM_CTX_FRONTEND, OM_SCREEN_HUB, 0, &k);
+    CHECK(k == OM_KEY_TITLE_OPTIONS && t && !strcmp(t, "Options"), "front-end hub header");
+    om_input(&f.m, OM_IN_START);
+    CHECK(!f.m.exiting && om_is_open(&f.m), "Start does nothing on the front-end hub");
+    om_input(&f.m, OM_IN_RIGHT);
+    om_input(&f.m, OM_IN_ACCEPT);
+    om_update(&f.m, 0.139f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "switch waits for the 140 ms exit");
+    om_update(&f.m, 0.002f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_DISPLAY && !strcmp(om_package_name(f.m.cfg.ctx, OM_SCREEN_DISPLAY), "UI_Options.fng"), "front-end Display");
+    om_input(&f.m, OM_IN_START);
+    CHECK(!f.m.exiting, "Start does nothing on the front-end Display");
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_hub_focus(&f.m) == 1 && f.m.registry_writes == 1, "Display Back writes and returns to the front-end hub");
+    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB, "leave-to-hub event");
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_LEAVE_TO_PAUSE && f.m.registry_writes == 1, "hub Back leaves to the main menu");
+    /* the plain front-end Display still closes on Back: the hub flag does not linger */
+    om_open(&f.m, &(OmConfig){ .ctx = OM_CTX_FRONTEND }, &f.g, &f.caps, &f.store, 0);
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB, "Display opened alone closes");
+}
 static void test_hub(void) {
     Fx f;
     hub_open(&f);
@@ -826,6 +860,7 @@ int main(int argc, char **argv) {
     test_tvg06();
     test_behaviour();
     test_hub();
+    test_frontend_hub();
     test_mouse_look_setting();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

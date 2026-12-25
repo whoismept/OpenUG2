@@ -67,14 +67,14 @@ static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HU
 const char *om_package_name(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
     if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
-    if (screen == OM_SCREEN_HUB && ctx == OM_CTX_INGAME) return "UI_PauseOptionsMain.fng";
+    if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
     if (screen == OM_SCREEN_CONTROLS) return "UI_Options_PC_Controller.fng";
     return NULL;
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
     if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
-    if (screen == OM_SCREEN_HUB && ctx == OM_CTX_INGAME) return 0x73F51C74u;
+    if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
     if (screen == OM_SCREEN_CONTROLS) return 0xE0EE65E6u;
     return 0;
 }
@@ -272,6 +272,13 @@ void om_open_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StG
     m->cfg.ctx = OM_CTX_INGAME;
     enter_screen(m, OM_SCREEN_HUB);
 }
+void om_open_frontend_hub(OptionsMenu *m, const OmConfig *cfg, StGraphics *gfx, const StGfxCaps *caps,
+                          StRegStore *store) {
+    begin(m, cfg, gfx, caps, store);
+    m->cfg.ctx = OM_CTX_FRONTEND;
+    m->from_hub = 1;
+    enter_screen(m, OM_SCREEN_HUB);
+}
 void om_set_controls(OptionsMenu *m, CbBindings *b, const CmPlatform *plat, int available) {
     m->bindings = b;
     if (plat) m->cm_plat = *plat;
@@ -360,8 +367,14 @@ const char *om_header(const OmContext ctx, OmScreen screen, int which, uint32_t 
     uint32_t k = 0;
     const char *t = NULL;
     if (screen == OM_SCREEN_CUSTOMIZE && which == 0) { k = OM_KEY_TITLE_CUSTOMIZE; t = "Customize Display Settings"; }
-    else if (screen == OM_SCREEN_HUB && which == 0) { k = OM_KEY_TITLE_PAUSE; t = "PAUSE OPTIONS"; }
+    else if (screen == OM_SCREEN_HUB && which == 0) {
+        if (ctx == OM_CTX_INGAME) { k = OM_KEY_TITLE_PAUSE; t = "PAUSE OPTIONS"; }
+        else { k = OM_KEY_TITLE_OPTIONS; t = "Options"; }
+    }
     else if (screen == OM_SCREEN_CONTROLS && which == 0) k = CM_KEY_HEADER;        /* text: language file only */
+    else if(screen == OM_SCREEN_GAMEPLAY && ctx == OM_CTX_FRONTEND){
+        if(which==0){k=0xD0CF6EE1u;t="Gameplay";}
+    }
     else if(screen == OM_SCREEN_GAMEPLAY){
         if(which==0){k=OM_KEY_TITLE_PAUSE;t="PAUSE OPTIONS";}
         else if(which==1){k=0xD0CF6EE1u;t="Gameplay";}
@@ -425,7 +438,7 @@ static void finish_exit(OptionsMenu *m) {
     case OM_EXIT_LEAVE_GAMEPLAY: enter_screen(m, OM_SCREEN_HUB); break;
     case OM_EXIT_LEAVE_DISPLAY:                              /* SPEC_GUI 5.1: write, then the hub */
         write_registry(m);
-        if (m->cfg.ctx == OM_CTX_INGAME) enter_screen(m, OM_SCREEN_HUB);   /* UI_PauseOptionsMain.fng */
+        if (m->cfg.ctx == OM_CTX_INGAME || m->from_hub) enter_screen(m, OM_SCREEN_HUB);
         else om_close(m);
         push_event(m, OM_EV_LEAVE_TO_HUB);
         break;
@@ -525,7 +538,7 @@ static void hub_input(OptionsMenu *m, OmInput in) {
         break;
     case OM_IN_ACCEPT: hub_activate(m); break;
     case OM_IN_BACK: begin_exit(m, OM_EXIT_TO_PAUSE); break;
-    case OM_IN_START: begin_exit(m, OM_EXIT_RESUME); break;
+    case OM_IN_START: if (m->cfg.ctx == OM_CTX_INGAME) begin_exit(m, OM_EXIT_RESUME); break;   /* front end: no game to resume */
     default: break;                                          /* Up/Down are ignored */
     }
 }

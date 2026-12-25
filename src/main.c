@@ -2975,7 +2975,11 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
     st_gfx_defaults(gfx);
     st_gfx_caps_full(caps, 1);                           /* FSAA levels unknown until the renderer reports them */
     *store_open = st_reg_open_default(store) == ST_OK;
-    if (*store_open) st_gfx_load(store, gfx);
+    if (*store_open && st_reg_exists(store, "g_PerformanceLevel")) st_gfx_load(store, gfx);
+    else {   /* nothing saved: the first run's detected values (settings SPEC 4.5), not zeros that switch effects off */
+        OmConfig hw; om_config_default(&hw, OM_CTX_INGAME);
+        st_gfx_autodetect(gfx, caps, st_perf_level(hw.cpu_mhz, hw.gpu_score), hw.gpu_score);
+    }
     st_gfx_clamp(gfx, caps);
     pause_menu_set_options(pm, gfx, caps, *store_open ? store : NULL);
     pause_menu_set_controls(pm, &g_cx);                  /* fifth hub entry, if every original resource is present */
@@ -7486,6 +7490,19 @@ int main(int argc, char **argv) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
+                if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
+                    int used = 0;
+                    if (e.type == SDL_MOUSEMOTION || (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT)) {
+                        int ww, wh; SDL_GetWindowSize(win, &ww, &wh);
+                        float vx, vy; int mx = e.type == SDL_MOUSEMOTION ? e.motion.x : e.button.x, my = e.type == SDL_MOUSEMOTION ? e.motion.y : e.button.y;
+                        if (ww > 0 && wh > 0) {
+                            pause_menu_to_virtual(pause_menu_transform(ww, wh), mx, my, &vx, &vy);
+                            used = main_menu_pointer(main_menu, vx, vy, e.type == SDL_MOUSEBUTTONDOWN);
+                        }
+                    }
+                    if (!used) pause_menu_event(pause_menu, &e, win);
+                    continue;
+                }
                 int in = -1;
                 if (e.type == SDL_KEYDOWN) {
                     SDL_Keycode k = e.key.keysym.sym;
@@ -7897,7 +7914,11 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "options: lighting, car reflection/shadow and road reflection updated\n");
             }
         }
-        if (pause_action == FE_ACTION_QUIT && (!menu_opt || menu_failed)) running = 0;
+        if (pause_action != FE_ACTION_NONE && main_menu_is_open(main_menu)) {   /* the front end's option screens closed */
+            main_menu_options_done(main_menu);
+            sim_reset = 1;
+        }
+        else if (pause_action == FE_ACTION_QUIT && (!menu_opt || menu_failed)) running = 0;
         else if (pause_action != FE_ACTION_NONE) {
             if (pause_action == FE_ACTION_QUIT) {   /* Quit to Main Menu: a race in progress ends unrecorded */
                 if (world.city.race.active) { world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1); }
@@ -8970,8 +8991,16 @@ int main(int argc, char **argv) {
             static int menu_key_wait = 10;
             if (menu_keys_opt && *menu_keys_opt && main_menu_is_open(main_menu) && --menu_key_wait <= 0) {
                 char c = *menu_keys_opt++; menu_key_wait = 10;
-                int k = c == 'l' ? MM_LEFT : c == 'r' ? MM_RIGHT : c == 'e' ? MM_ACCEPT : c == 'b' ? MM_BACK : -1;
-                if (k >= 0) main_menu_key(main_menu, k);
+                static const char names[] = "lrudeb";
+                static const int mm[6] = { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
+                static const SDL_Keycode sym[6] = { SDLK_LEFT, SDLK_RIGHT, SDLK_UP, SDLK_DOWN, SDLK_RETURN, SDLK_ESCAPE };
+                const char *at = strchr(names, c);
+                if (at && pause_menu_is_open(pause_menu)) {   /* the option screens */
+                    SDL_Event ke; memset(&ke, 0, sizeof ke);
+                    ke.type = SDL_KEYDOWN; ke.key.state = SDL_PRESSED; ke.key.keysym.sym = sym[at - names];
+                    ke.key.keysym.scancode = SDL_GetScancodeFromKey(sym[at - names]);
+                    pause_menu_event(pause_menu, &ke, win);
+                } else if (at) main_menu_key(main_menu, mm[at - names]);
             }
             MmAction act = main_menu_update(main_menu, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1));
             int want_cursor = main_menu_is_open(main_menu);
@@ -8981,6 +9010,20 @@ int main(int argc, char **argv) {
                 menu_cursor_shown = want_cursor;
             }
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
+            else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
+                if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
+                if (pause_menu) pause_menu_set_mouse_look(pause_menu, &gc.settings.mouse_look);
+                if (!pause_menu_open_options(pause_menu)) {
+                    fprintf(stderr, "main menu: Options unavailable (%s)\n", pause_menu_status(pause_menu));
+                    main_menu_options_done(main_menu);
+                }
+            }
+            else if (act == MM_OPTIONS_BACK && pause_menu_is_open(pause_menu)) {   /* the bar's Back: the key's way */
+                SDL_Event ke; memset(&ke, 0, sizeof ke);
+                ke.type = SDL_KEYDOWN; ke.key.state = SDL_PRESSED;
+                ke.key.keysym.sym = SDLK_ESCAPE; ke.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+                pause_menu_event(pause_menu, &ke, win);
+            }
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
                 career_new(&career);
@@ -12967,7 +13010,10 @@ int main(int argc, char **argv) {
             if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
-        if (main_menu_is_open(main_menu)) main_menu_draw(main_menu, W, H);   /* the front end */
+        if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
+            if (pause_menu_is_open(pause_menu)) pause_menu_draw(pause_menu, W, H);
+            main_menu_draw(main_menu, W, H);
+        }
         /* State the in-game shops read, in every build (the developer block below
            republishes it with the rest of its readouts). */
         g_dbg.kmh=PHYS_KMH(speed);
@@ -13842,7 +13888,7 @@ int main(int argc, char **argv) {
             fed_draw(frontend_draw, &frontend, fw, fh);
         }
 #endif
-        if (pause_menu_is_open(pause_menu)) {
+        if (pause_menu_is_open(pause_menu) && !main_menu_is_open(main_menu)) {
             int32_t pw, ph;
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
