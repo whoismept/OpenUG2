@@ -9128,12 +9128,10 @@ int main(int argc, char **argv) {
                 if (quick_home_car >= 0 && quick_home_car != selcar) pending_car = quick_home_car;
                 else quick_previewing = 0;
             }
-            int want_cursor = main_menu_is_open(main_menu);
-            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
-                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
-                else SDL_ShowCursor(menu_cursor_before);
-                menu_cursor_shown = want_cursor;
-            }
+            /* One visibility owner across shop/front-end transitions. */
+            int want_cursor = main_menu_is_open(main_menu) || shop_ui_inside(shop_ui);
+            if (want_cursor && !menu_cursor_shown) SDL_SetRelativeMouseMode(SDL_FALSE);
+            shop_cursor_update(want_cursor, &menu_cursor_shown, &menu_cursor_before);
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
@@ -9191,10 +9189,6 @@ int main(int argc, char **argv) {
                 g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                 pending_car = loan_car >= 0 ? loan_car : selcar; car_reload_force = 1;
             }
-        }
-        {
-            static int cursor_shown, cursor_before;
-            shop_cursor_update(shop_ui_inside(shop_ui), &cursor_shown, &cursor_before);
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;

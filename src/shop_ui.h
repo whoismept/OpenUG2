@@ -19,7 +19,8 @@
 #include <SDL.h>
 #include "shop.h"
 
-/* Show the pointer while a shop screen is up, then put it back as it was. Call it every frame, also with the shop closed. */
+/* Show the pointer while a shop or front-end screen is up, then put it back as it was.
+ * Call once per frame with their combined visibility and one shared saved state. */
 static inline void shop_cursor_update(int inside, int *shown, int *before) {
     if (inside != *shown) {
         if (inside) { *before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
