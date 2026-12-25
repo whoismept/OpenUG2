@@ -61,7 +61,14 @@ static int g_shop_want_car = -1;   /* the car lot or safe house asked for this c
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
-static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
+/* g_garage_on: the garage is kept in memory (and replayed on car loads). g_garage_persist: it may also be
+   written to garage.sav; a capture run leaves that off unless --capture-saves (saves_allowed in main). */
+static Garage g_garage; static int g_garage_on, g_garage_persist; static char g_garage_file[512];
+static void garage_store(void) {
+    if (!g_garage_on || !g_garage_persist) return;
+    cam_mkdir_parents(g_garage_file);
+    if (!garage_save(&g_garage, g_garage_file)) fprintf(stderr, "Garage: could not write %s\n", g_garage_file);
+}
 static int g_fit_pending; static GarageFit g_fit_restore;
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
@@ -653,8 +660,7 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
     default: return;
     }
-    cam_mkdir_parents(g_garage_file);
-    if (!garage_save(&g_garage, g_garage_file)) fprintf(stderr, "Garage: could not write %s\n", g_garage_file);
+    garage_store();   /* the record stays in memory either way; only the file write follows the policy */
 }
 /* Fit a Car Specialties option; the tint carries its colour and depth for the glass pass. */
 static void spec_set(int slot, int option) {
@@ -3076,6 +3082,9 @@ int main(int argc, char **argv) {
          --lighting MODE  original (projected headlight pool, as the original
                           game; default) or modern (per-pixel beams with shadows)
          --no-career      do not keep a bank balance or write career.sav
+         --capture-saves  let a capture (--shot, --shot-static, pause shots) write
+                          career.sav and garage.sav; only honoured when
+                          OPENUG2_CONFIG_DIR is set. Captures otherwise read them only
          --no-menu        start in free roam, without the title and main menu
          --menu N         capture front-end screen N (0 title, 1 main menu, 2 career);
                           --menu-keys KEYS then presses l r e(nter) b(ack), one every 10 frames
@@ -3133,6 +3142,7 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
+    int capture_saves_opt = 0;   /* --capture-saves: a capture may write career.sav/garage.sav (OPENUG2_CONFIG_DIR only) */
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
     int menu_screen_opt = -1;   /* --menu N [--menu-keys KEYS]: capture front-end screen N (0 title, 1 main, 2 career) */
     const char *menu_keys_opt = NULL;   /* then these presses, one every 10 frames: l r e(nter) b(ack) */
@@ -3470,6 +3480,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-drivetrain")) drivetrain_off = 1;
         else if (!strcmp(argv[i], "--no-hud")) hud_opt = -1;
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
+        else if (!strcmp(argv[i], "--capture-saves")) capture_saves_opt = 1;
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-menu")) menu_opt = 0;
         else if (!strcmp(argv[i], "--msaa") && i+1 < argc) msaa_opt = atoi(argv[++i]);
@@ -7168,10 +7179,22 @@ int main(int argc, char **argv) {
     int city_map_size = 0;
     StGraphics saved_gfx = graphics_from_store();
     LightingPolicy lighting = lighting_policy(&saved_gfx);
-    /* Career state (career.h). Captures never read or write it, so evidence
-       frames do not depend on the machine's save. */
+    /* Career state (career.h). Captures leave it out unless --shop-open or --menu asks for a screen;
+       those read the saved career and garage but do not write them back (Start New Career, a purchase
+       or a fitted part stays in memory for the frames). --capture-saves lifts that only when
+       OPENUG2_CONFIG_DIR names the profile, so a persistence check runs against a disposable folder.
+       career_writable: the file may be written over (it read cleanly or is absent);
+       career_persist: this run actually writes it. */
     Career career; char career_file[512] = "";
     int career_on = career_opt && (!shot || shop_open_opt != -3 || menu_screen_opt >= 0), career_writable = 0, career_recorded = 0, career_pay = 0;
+    int capture_run = shot || sshot || pause_shot;
+    int capture_saves = 0;
+    if (capture_run && capture_saves_opt) {
+        const char *cfg = getenv("OPENUG2_CONFIG_DIR");
+        capture_saves = cfg && *cfg;
+        if (!capture_saves) fprintf(stderr, "Career: --capture-saves needs OPENUG2_CONFIG_DIR; this capture will not write career or garage saves.\n");
+    }
+    int saves_allowed = !capture_run || capture_saves, career_persist = 0;
     career_new(&career);
     ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1, race_near = -1;
     static ShopFxDef shop_fx_def[SHOP_KINDS][SHOP_FX_PARTS];   /* the region's marker particle definitions */
@@ -7200,6 +7223,9 @@ int main(int argc, char **argv) {
         int loaded = career_load(&career, career_file);
         career_saved = loaded > 0;
         career_writable = loaded >= 0;
+        career_persist = career_writable && saves_allowed;
+        if (career_writable && !saves_allowed)
+            printf("Career: capture run; %s and garage.sav are read only (--capture-saves with OPENUG2_CONFIG_DIR to write)\n", career_file);
         if (loaded < 0) fprintf(stderr, "Career: %s is unreadable; playing without saving over it.\n", career_file);
         else printf("Career: $%lld, %d events won (%s)\n", (long long)career.money, career_wins(&career),
                     loaded ? career_file : "new");
@@ -7210,6 +7236,7 @@ int main(int argc, char **argv) {
             strcpy(slash + 1, "garage.sav");
             int gl = garage_load(&g_garage, g_garage_file);
             g_garage_on = gl >= 0;
+            g_garage_persist = g_garage_on && saves_allowed;
             if (gl < 0) fprintf(stderr, "Garage: %s is unreadable; installed parts are not saved over it.\n", g_garage_file);
             else printf("Garage: %d car(s) with installed parts%s%s\n", g_garage.n, g_garage.current[0] ? ", last driven " : "", g_garage.current);
         }
@@ -7614,7 +7641,7 @@ int main(int argc, char **argv) {
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (career_grant(&career, fk) && career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
@@ -8934,7 +8961,7 @@ int main(int argc, char **argv) {
         if (career_on && career_car_loaded && g_shop_want_car < 0 && !career.nowned) {
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
-            if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+            if (career_grant(&career, key) && career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
         }
         {
             int roam = race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
@@ -8970,7 +8997,7 @@ int main(int argc, char **argv) {
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (career_grant(&career, fk) && career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
@@ -9027,8 +9054,7 @@ int main(int argc, char **argv) {
         if (g_garage_on && career_car_loaded && g_shop_want_car < 0 && !shop_ui_is_open(shop_ui) &&
             strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
             snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
-            cam_mkdir_parents(g_garage_file);
-            garage_save(&g_garage, g_garage_file);
+            garage_store();
         }
         /* Quick Race: start once its region is loaded; after the result, or a quit, put the career's car back
            where it stood and show the track list again. Nothing is recorded in the career. */
@@ -9172,10 +9198,14 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
-                if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
-                if (g_garage_on) { garage_new(&g_garage);
+                /* career_saved: a career exists to resume in this run, whether or not a capture wrote it */
+                if (career_on && career_writable) {
+                    if (career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    career_saved = 1;
+                }
+                if (g_garage_on) { garage_new(&g_garage);   /* the reset garage is kept in memory either way */
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
-                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
+                    garage_store(); }
                 g_offer_dirty = 1; g_career_race_ev = -1;
                 menu_stock_pending = 1;   /* the car goes back to stock */
                 if (strcmp(trackname, boot_track)) {   /* the city it started in */
@@ -9223,7 +9253,7 @@ int main(int argc, char **argv) {
                 const ShopItem *it = &g_shop_txn_item;
                 if (g_shop_txn_result > 0) {
                     int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
-                    if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (bought && career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                     shop_remember(it);
                     if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
                     else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
@@ -9237,19 +9267,19 @@ int main(int argc, char **argv) {
             }
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
-                shop_choose(&shop_menu, pick, &career, career_on, career_writable, career_file);
+                shop_choose(&shop_menu, pick, &career, career_on, career_persist, career_file);
                 const ShopItem *chosen = &shop_menu.item[pick];
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {
                     if (shop_menu.first_car && career_choose_first_car(&career, chosen->key)) {   /* Rachel's car goes back */
-                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                        if (career_persist) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                         shop_menu.open = 0;
                         printf("Career: first car %s\n", chosen->label);
                     }
                     /* the car to start with next time; it was only being previewed when it was loaded */
                     if (g_garage_on && garage_name_ok(chosen->label) && strcmp(g_garage.current, chosen->label)) {
                         snprintf(g_garage.current, sizeof g_garage.current, "%s", chosen->label);
-                        cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
+                        garage_store();
                     }
                 }
                 shop_ui_notice(shop_ui, shop_menu.message);
@@ -10445,8 +10475,8 @@ int main(int argc, char **argv) {
                 }
                 g_career_race_ev = -1;
                 if (pay > 0) career_pay = pay;
-                if (pay >= 0 && career_writable) cam_mkdir_parents(career_file);
-                if (pay >= 0 && career_writable && !career_save(&career, career_file))
+                if (pay >= 0 && career_persist) cam_mkdir_parents(career_file);
+                if (pay >= 0 && career_persist && !career_save(&career, career_file))
                     fprintf(stderr, "Career: could not write %s\n", career_file);
             }
         }

@@ -133,6 +133,10 @@ The default resolution is 1920×1080. `--shot` writes a PNG from a hidden
 window and exits. The log reports the actual drawable size. Add `--devui`
 with a debug build to capture the inspector.
 
+Career and garage saves are read-only during captures by default. To test
+saving, set `OPENUG2_CONFIG_DIR` to a disposable folder and add
+`--capture-saves`. See [captures and the saved profile](FRONTEND_CAREER_STATUS.md#captures-and-the-saved-profile).
+
 See the [map editor guide](../tools/MAP_EDITOR.md) for the separate map editing
 tool and [texture overrides](TEXTURE_OVERRIDES.md) for loading your own DDS
 replacements. For implementation and diagnostics, use the

@@ -67,7 +67,10 @@ Validation: `make ugui-test`. The test is
 `src/career.h` keeps a bank balance and per-event results (best place, wins,
 starts) in `career.sav` beside `camera.cfg`. Finishing an authored event records
 the result and banks a payout for first place; the free-roam HUD Bank shows the
-balance. `--no-career` and every capture run except `--menu` ones leave it out. It is OpenUG2's own
+balance. `--no-career` disables career state. Plain `--shot` runs also skip it
+unless `--menu` or `--shop-open` enables it. See
+[Captures and the saved profile](#captures-and-the-saved-profile) for the
+capture write policy. This is OpenUG2's own
 state: payouts and the starting balance are guesses (`PROVENANCE.md` CAR-01..04),
 nothing is read from or written to the retail profile's career region, and it
 has no stages or unlocks yet. `make career-test` needs no game data.
@@ -234,7 +237,17 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ./nfsu2 /opt/nfsu2 --no-career \
   --menu 1 --resolution 640x480 --frames 60 --shot /tmp/frontend-main.png
 ```
 
-`--menu 0` selects the title and `--menu 2` the career menu. Full sandbox
+`--menu 0` selects the title and `--menu 2` the career menu.
+
+### Captures and the saved profile
+
+When career state is enabled during a capture, the game reads it and applies
+changes in memory. `--shot`, `--shot-static` and `--pause-shot` keep
+`career.sav` and `garage.sav` read-only by default.
+`--capture-saves` enables writes only with an explicit `OPENUG2_CONFIG_DIR`.
+Point it at a disposable profile when testing persistence.
+
+Full sandbox
 comparisons still use the collector's reviewed entries. A frontend collector
 entry must be added explicitly; retain the game executable, gameplay scene
 names and result meanings of the current entries.
