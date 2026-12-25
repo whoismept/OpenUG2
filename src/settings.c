@@ -22,6 +22,8 @@
 #define ST_SEP '/'
 #endif
 
+#include "save_replace.h"
+
 /* ======================================================================= bytes */
 static uint32_t rd32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -496,11 +498,27 @@ int st_profile_save(const char *root, const StProfile *p) {
     rc = make_dirs(root);
     if (rc == ST_OK) rc = make_dir(dir);
     if (rc == ST_OK) {
-        FILE *f = profile_open(dir, p->name, 1); /* create/truncate; not atomic (3.3) */
+        /* Check the destination without truncating it, then replace a complete
+         * sibling file. A refused save must leave the previous container intact. */
+        struct stat info;
+#ifdef _WIN32
+        DWORD attrs = GetFileAttributesA(path);
+        int present = attrs != INVALID_FILE_ATTRIBUTES;
+        int safe = !present ? GetLastError() == ERROR_FILE_NOT_FOUND :
+            !(attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+            stat(path, &info) == 0 && info.st_nlink == 1;
+#else
+        int present = lstat(path, &info) == 0;
+        int safe = !present ? errno == ENOENT : S_ISREG(info.st_mode) && info.st_nlink == 1;
+#endif
+        char tmp_name[ST_NAME_MAX + 5], tmp[1100];
+        snprintf(tmp_name, sizeof tmp_name, "%.*s.tmp", ST_NAME_MAX, p->name);
+        snprintf(tmp, sizeof tmp, "%s/%s", dir, tmp_name);
+        FILE *f = safe ? profile_open(dir, tmp_name, 1) : NULL;
         if (!f) rc = ST_E_IO;
         else {
             if (fwrite(buf, 1, n, f) != n) rc = ST_E_IO;
-            if (fclose(f) != 0) rc = ST_E_IO;
+            if (!save_replace(f, tmp, path)) rc = ST_E_IO;
         }
     }
     free(buf);

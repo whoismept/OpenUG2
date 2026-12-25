@@ -6,7 +6,7 @@
  *   UI_Main.fng            Main Menu carousel (MAIN_ICON_*): Career, Quick Race, Online, Online LAN,
  *                          Customize, Profile Manager, Options                       Career -> career
  *   UI_StartCareer.fng     Career carousel: Resume Career (with a saved career), Start New Career,
- *                          Load Career
+ *                          Load Career (profile chooser)
  *   UI_OptionsMain.fng     Options: the option screens are the pause menu's (pause_menu.h), opened by the
  *                          host on MM_OPEN_OPTIONS; here MM_OPTIONS only keeps the PC button bar under
  *                          them, until main_menu_options_done
@@ -19,17 +19,21 @@
  * over a saved one asks "Overwrite Existing Save Game?" first (GenericDialog_SMALL, Yes / No). The PC
  * button bar (UI_PC_Help_Bar) sits under the menu screens: Back, Continue, Quit Game.
  *
+ * Profile Manager uses UI_ProfileManager and UI_VirtualKeyboard for Create, Load and
+ * confirmed Delete. Player retains legacy save paths; active profiles and Player cannot
+ * be deleted. Load Career shares the profile chooser.
  * Entries the engine has no mode for yet stay in the carousel at the authored disabled alpha and
  * cannot be chosen. If a package, its art or its font is missing nothing is drawn and input keeps
  * working. */
 #ifndef OPENUG2_MAIN_MENU_H
 #define OPENUG2_MAIN_MENU_H
+#include "fe_profile.h"
 
 typedef struct MainMenu MainMenu;
-enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
+enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_TEXT_ACCEPT };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
-               MM_QR_MODE_OPT, MM_QR_TRACK_OPT } MmScreen;
-typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE } MmAction;
+               MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
+typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
 typedef struct {
@@ -51,6 +55,11 @@ typedef struct {
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */
 void main_menu_destroy(MainMenu *m);
+void main_menu_set_profiles(MainMenu *m, FeProfile *profiles);
+const char *main_menu_profile_name(const MainMenu *m);
+void main_menu_profile_result(MainMenu *m, int ok, int saved);
+void main_menu_text(MainMenu *m, const char *text);
+void main_menu_erase(MainMenu *m);
 int  main_menu_available(const MainMenu *m);        /* its packages, art and font loaded */
 /* Opens on `first`. `saved_career`: a career is saved, so the career screen offers Resume Career and
  * a new career asks before it overwrites the save. */
@@ -71,7 +80,7 @@ int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
 /* Advances the screens; returns what the player chose. The menu has closed for every action except the
- * two of the option screens: MM_OPEN_OPTIONS (open them) and MM_OPTIONS_BACK (the bar's Back: one back). */
+ * option and profile actions: the option screens and profile host requests keep the menu open. */
 MmAction main_menu_update(MainMenu *m, float seconds);
 void main_menu_draw(MainMenu *m, int width, int height);
 const char *main_menu_status(const MainMenu *m);

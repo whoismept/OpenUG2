@@ -7,9 +7,12 @@
 #define OPENUG2_GARAGE_H
 
 #include <math.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "save_replace.h"
+#include "save_text.h"
 
 #define GARAGE_MAX_CARS 64
 #define GARAGE_PARTS 11          /* N2_PART_COUNT */
@@ -95,16 +98,7 @@ static int garage_save(const Garage *g, const char *path) {
                 x->vinyl, x->engine, x->gearbox);
         fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
     }
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 
 static int garage_colour_ok(const float c[3]) {
@@ -115,33 +109,50 @@ static int garage_colour_ok(const float c[3]) {
 /* 1 valid, 0 no file, -1 present but unreadable; all but 1 leave an empty garage. */
 static int garage_load(Garage *g, const char *path) {
     garage_new(g);
-    FILE *f = path ? fopen(path, "r") : NULL;
-    if (!f) return 0;
+    if (!path) return -1;
+    FILE *f = fopen(path, "r");
+    if (!f) return errno == ENOENT ? 0 : -1;
     char line[512];
-    int ok = fgets(line, sizeof line, f) && !strncmp(line, GARAGE_FILE_MAGIC, strlen(GARAGE_FILE_MAGIC));
-    while (ok && fgets(line, sizeof line, f)) {
-        char name[64]; int used = 0;
-        if (line[0] == '\n' || line[0] == '#') continue;
-        if (sscanf(line, "current %63s", name) == 1) { ok = garage_name_ok(name); if (ok) memcpy(g->current, name, strlen(name) + 1); continue; }
-        if (sscanf(line, "car %63s kit %*d parts%n", name, &used) < 1 || !used || !garage_name_ok(name) ||
+    int ok = save_line(f, line, sizeof line) == 1, rc = 0, have_current = 0;
+    const char *p = line;
+    ok = ok && save_word(&p, GARAGE_FILE_MAGIC) && save_end(p);
+    while (ok && (rc = save_line(f, line, sizeof line)) > 0) {
+        char name[64]; p = line; save_space(&p);
+        if (!*p || *p == '#') continue;
+        if (save_word(&p, "current")) {
+            ok = !have_current && save_name(&p, name, sizeof name) && save_end(p) && garage_name_ok(name);
+            if (ok) { strcpy(g->current, name); have_current = 1; }
+            continue;
+        }
+        if (!save_word(&p, "car") || !save_name(&p, name, sizeof name) || !garage_name_ok(name) ||
             garage_find(g, name) || g->n >= GARAGE_MAX_CARS) { ok = 0; break; }
         GarageFit x; garage_fit_clear(&x, name);
-        const char *p = line + used;
-        sscanf(line, "car %*s kit %d", &x.kit);
-        int n = 0;
-        for (int k = 0; k < GARAGE_PARTS && ok; k++) { if (sscanf(p, "%d%n", &x.parts[k], &n) != 1) ok = 0; p += n; }
-        if (ok && sscanf(p, " wheel %d %d paint %d %f %f %f neon %d %f %f %f rim %d %f %f %f vinyl %d perf %d %d",
-                         &x.wheel_brand, &x.wheel_style, &x.paint_on, &x.paint[0], &x.paint[1], &x.paint[2],
-                         &x.neon_on, &x.neon[0], &x.neon[1], &x.neon[2], &x.rim_on, &x.rim[0], &x.rim[1], &x.rim[2],
-                         &x.vinyl, &x.engine, &x.gearbox) != 17) ok = 0;
-        const char *sp = ok ? strstr(p, " spec ") : NULL;   /* optional: files before the specialties lack it */
-        if (sp && sscanf(sp, " spec %d %d %d %d %d", &x.spec[0], &x.spec[1], &x.spec[2], &x.spec[3], &x.spec[4]) != 5) ok = 0;
-        for (int s = 0; ok && s < 5; s++) if (x.spec[s] < -1 || x.spec[s] > 63) ok = 0;
-        if (ok && (x.kit < -1 || x.engine < -1 || x.engine > 3 || x.gearbox < -1 || x.gearbox > 3 ||
-                   !garage_colour_ok(x.paint) || !garage_colour_ok(x.neon) || !garage_colour_ok(x.rim))) ok = 0;
+        ok = save_word(&p, "kit") && save_int(&p, &x.kit) && save_word(&p, "parts");
+        for (int k = 0; k < GARAGE_PARTS && ok; k++) ok = save_int(&p, &x.parts[k]) && x.parts[k] >= -1;
+        ok = ok && save_word(&p, "wheel") && save_int(&p, &x.wheel_brand) && save_int(&p, &x.wheel_style);
+        const char *colors[] = { "paint", "neon", "rim" };
+        int *on[] = { &x.paint_on, &x.neon_on, &x.rim_on };
+        float *rgb[] = { x.paint, x.neon, x.rim };
+        for (int k = 0; k < 3 && ok; k++) {
+            ok = save_word(&p, colors[k]) && save_int(&p, on[k]) && *on[k] >= -1 && *on[k] <= 1;
+            for (int j = 0; j < 3 && ok; j++) {
+                double value;
+                ok = save_real(&p, &value) && value >= 0 && value <= 1;
+                if (ok) rgb[k][j] = (float)value;
+            }
+        }
+        ok = ok && save_word(&p, "vinyl") && save_int(&p, &x.vinyl) && save_word(&p, "perf") &&
+             save_int(&p, &x.engine) && save_int(&p, &x.gearbox);
+        if (ok && !save_end(p)) {
+            ok = save_word(&p, "spec");
+            for (int k = 0; k < 5 && ok; k++) ok = save_int(&p, &x.spec[k]) && x.spec[k] >= -1 && x.spec[k] <= 63;
+        }
+        ok = ok && save_end(p) && x.kit >= -1 && x.wheel_brand >= -1 && x.wheel_style >= -1 &&
+             x.vinyl >= -1 && x.engine >= -1 && x.engine <= 3 && x.gearbox >= -1 && x.gearbox <= 3;
         if (ok) g->fit[g->n++] = x;
     }
-    fclose(f);
+    if (rc < 0) ok = 0;
+    if (fclose(f)) ok = 0;
     if (ok) return 1;
     garage_new(g);
     return -1;
