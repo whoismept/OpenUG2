@@ -9,7 +9,7 @@
 #include "ugui/ugui_assets.h"
 #include "ugui/ugui_scene.h"
 #include "ugui/ugui_ui.h"
-#include "rhi_gl_state.h"
+#include "rhi.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -588,8 +588,8 @@ void main_menu_draw(MainMenu *m, int width, int height) {
         m->visual = 0;
     } else if (ug_cv_visual_status(&m->canvas) == UG_VIS_OK) {
         if (m->shown == MM_SPLASH) {   /* the title picture fills the 4:3 screen; the rest of a wider window is black */
-            glClearColor(0, 0, 0, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
+            static const float black[4] = { 0, 0, 0, 1 };
+            rhi_cmd_clear_main(black, 1.0f);
         }
         ug_gl_render_overlay(m->gl, &m->canvas, width, height);
     }
