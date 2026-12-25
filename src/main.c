@@ -9192,6 +9192,10 @@ int main(int argc, char **argv) {
                 pending_car = loan_car >= 0 ? loan_car : selcar; car_reload_force = 1;
             }
         }
+        {
+            static int cursor_shown, cursor_before;
+            shop_cursor_update(shop_ui_inside(shop_ui), &cursor_shown, &cursor_before);
+        }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = &career;
             if (shop_click_pending > 0) {
@@ -9205,14 +9209,6 @@ int main(int argc, char **argv) {
                 printf("SHOP: Quit Game confirmed\n");
                 if (menu_opt && !menu_failed) { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
                 else running = 0;
-            }
-            {   /* the pointer is shown while a shop screen is up */
-                static int cursor_shown, cursor_before; int want = shop_ui_inside(shop_ui);
-                if (want != cursor_shown) {
-                    if (want) { cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
-                    else SDL_ShowCursor(cursor_before);
-                    cursor_shown = want;
-                }
             }
             if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
                 const ShopItem *it = &g_shop_txn_item;

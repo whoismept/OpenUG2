@@ -16,7 +16,17 @@
 #ifndef OPENUG2_SHOP_UI_H
 #define OPENUG2_SHOP_UI_H
 #include <stdint.h>
+#include <SDL.h>
 #include "shop.h"
+
+/* Show the pointer while a shop screen is up, then put it back as it was. Call it every frame, also with the shop closed. */
+static inline void shop_cursor_update(int inside, int *shown, int *before) {
+    if (inside != *shown) {
+        if (inside) { *before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
+        else SDL_ShowCursor(*before);
+        *shown = inside;
+    }
+}
 
 typedef struct ShopUi ShopUi;
 enum { SHOP_UI_LEFT, SHOP_UI_RIGHT, SHOP_UI_UP, SHOP_UI_DOWN, SHOP_UI_ACCEPT, SHOP_UI_BACK };
