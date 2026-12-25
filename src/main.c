@@ -2995,6 +2995,23 @@ static int event_region(const char *troot, char (*tracks)[64], int ntrack, int i
     return 0;
 }
 
+/* The region table's circuit flag of an event (0x3414C, as world.c reads it); every Paths file of a region holds
+   the whole table, so one is kept while the region stays the same. */
+static int event_circuit(const char *troot, const char *region, int id) {
+    static char have[64]; static unsigned char *d; static long len;
+    if (strcmp(have, region)) {
+        char path[1200]; snprintf(path, sizeof path, "%s/ROUTES%s/Paths%d.bin", troot, region + 6, id);
+        free(d); len = 0; d = n2_read_file(path, &len);
+        snprintf(have, sizeof have, "%s", region);
+    }
+    N2Leaf leaf[4]; int nl = 0;
+    if (d) n2_find_leaves(d, 0, len, 0x0003414cu, leaf, &nl, 4);
+    for (int l = 0; l < nl; l++)
+        for (long at = leaf[l].off; at + 272 <= leaf[l].off + leaf[l].size; at += 272)
+            if ((d[at] | d[at+1] << 8) == id) return d[at+3] != 0;
+    return 0;
+}
+
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
@@ -7184,6 +7201,8 @@ int main(int argc, char **argv) {
     /* Quick Race: the event being raced (0: none), its start still waiting for the region's scene, and where
        the career's car stood. race_over_pending ends a career or quick race's result screen. */
     static MmTrack quick_track[160]; static MmCar quick_car[256]; static int quick_car_index[256]; int nquick_track = -1, nquick_car = 0;
+    MmRace quick_race = { .opponents = { 2, 4 }, .difficulty = g_dbg.race_ai_difficulty, .catch_up = 1,
+                          .laps = (want_laps < 1 ? 2 : want_laps > MM_MAX_LAPS ? MM_MAX_LAPS : want_laps) - 1, .traffic = 1 };
     int quick_ev = 0, quick_wait = 0, quick_start = 0, quick_end = 0, quick_home_car = -1, quick_previewing = 0, career_race_live = 0;
     float quick_home_pos[3] = { 0, 0, 0 }, quick_home_heading = 0.0f; char quick_home_track[64] = "";
     int loan_car = -1, loan_guided = 0;   /* a new career's borrowed car; its way to the car lot is shown */
@@ -7529,7 +7548,8 @@ int main(int argc, char **argv) {
         }
         if(g_dbg.traffic_target<0)g_dbg.traffic_target=0;
         if(g_dbg.traffic_target>N_TRAFFIC_MAX)g_dbg.traffic_target=N_TRAFFIC_MAX;
-        traffic_world.traffic_target=g_dbg.traffic_target;
+        /* Quick Race's Traffic Level: none, the usual number, twice that, all there are */
+        traffic_world.traffic_target=quick_ev?(const int[4]){0,N_AI,2*N_AI,N_TRAFFIC_MAX}[quick_race.traffic]:g_dbg.traffic_target;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
@@ -8734,7 +8754,7 @@ int main(int argc, char **argv) {
                 }
                 traffic_world.race_source=g_dbg.race_ai_enabled?race_ai_source:NULL;
                 traffic_world.race_source_choice=g_dbg.race_ai_choice;
-                traffic_world.race_difficulty=g_dbg.race_ai_difficulty;
+                traffic_world.race_difficulty=quick_ev?quick_race.difficulty:g_dbg.race_ai_difficulty;
                 traffic_world.race_player=&world.city.race;
                 for(int k=0;k<N_RACE_AI;k++)ais[k]=ai_templates[ai_event_visual(k)];
                 nai=ai_race_prepare(troot,&world.city.ev[world.city.race.ev],&world.city.race,
@@ -8743,13 +8763,14 @@ int main(int argc, char **argv) {
                 int wanted=event->info.kind==N2_RACE_URL?5:3;
                 g_dbg.race_ai_active=nai && race_drivers[0].source
                     ?race_ai_source_select(race_ai_source,event->id,wanted,g_dbg.race_ai_choice):-1;
+                if(quick_ev && !quick_race.catch_up)for(int k=0;k<N_RACE_AI;k++)race_drivers[k].source_catch_up=0;
                 for(int k=0;k<N_RACE_AI;k++){
                     g_dbg.race_ai_skill[k]=race_drivers[k].source?race_drivers[k].source_skill:-1;
                     g_dbg.race_ai_scale[k]=race_drivers[k].source_scale;
                     g_dbg.race_ai_catchup[k]=race_drivers[k].source_catch_up;
                 }
                 if(g_dbg.race_ai_active>=0)printf("race AI: %s, difficulty %d, source skill/catch-up adaptation\n",
-                    race_ai_source->event[g_dbg.race_ai_active].name,g_dbg.race_ai_difficulty);
+                    race_ai_source->event[g_dbg.race_ai_active].name,traffic_world.race_difficulty);
                 if(aipath.n<2 || (!event->info.downhill && nai!=wanted)) {
                     if(aipath.n<2)snprintf(g_dbg.race_error,sizeof g_dbg.race_error,"This course's route is not available yet.");
                     else snprintf(g_dbg.race_error,sizeof g_dbg.race_error,"This course needs %d opponents; only %d starting slots are usable.",wanted,nai);
@@ -8760,6 +8781,12 @@ int main(int argc, char **argv) {
                     memcpy(ais,ai_templates,sizeof ai_templates);
                     nai=ai_traffic_spawn(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
                 } else {
+                    if(quick_ev) {   /* the whole field was placed; those beyond the chosen number stay away */
+                        int field=quick_race.opponents[event->info.kind==N2_RACE_URL]+1;
+                        if(nai>field)nai=field;
+                        printf("Quick Race: %d opponents, difficulty %d, catch up %d, %d laps, traffic %d\n",nai,
+                            quick_race.difficulty,quick_race.catch_up,world.city.race.maxlaps,quick_race.traffic);
+                    }
                     memcpy(carpos,player.pos,sizeof player.pos);
                     heading=world.city.race.grid_named && !event->info.downhill?
                         player.head:ai_course_heading(&aipath,carpos);
@@ -9031,7 +9058,7 @@ int main(int argc, char **argv) {
         if (quick_start) {
             quick_start = 0;
             int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == quick_ev) wi = k;
-            if (wi >= 0 && world_race_start(&world, troot, wi, want_laps) > 0) {
+            if (wi >= 0 && world_race_start(&world, troot, wi, quick_race.laps + 1) > 0) {
                 race_place_on_grid(&world, &scene, carpos, &heading);
                 race_prepare_pending = 1; ai_race = 1; nai = 0;
                 race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
@@ -9078,7 +9105,8 @@ int main(int argc, char **argv) {
                             N2EventInfo info; char region[64];
                             if (!g_gdata || !n2_event_info(g_gdata, g_glen, id, &info) || info.kind == N2_RACE_UNKNOWN || info.length <= 0) continue;
                             if (!event_region(troot, tracklist, ntrack, id, region, sizeof region)) continue;
-                            quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length };
+                            quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length,
+                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill) };
                         }
                         static ShopMenu all; shop_menu_begin(&all, 0, SHOP_CARLOT); shop_menu_category(&all, "Cars");
                         for (int k = 0; k < ncars && nquick_car < 256; k++) {
@@ -9096,6 +9124,7 @@ int main(int argc, char **argv) {
                     }
                     int first_car = 0; for (int k = 0; k < nquick_car; k++) if (quick_car_index[k] == selcar) first_car = k;
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
+                    main_menu_set_race(main_menu, &quick_race);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
