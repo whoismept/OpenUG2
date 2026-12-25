@@ -10447,12 +10447,16 @@ int main(int argc, char **argv) {
             race_state=2;finish_place=nai+1;
         }
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished) {
-            finish_place=1;
-            for(int k=0;k<nai;k++) {
-                if(world.city.race.kind==N2_RACE_DRIFT) {
-                    const RaceDrift *d=&race_drivers[k].progress.drift;
-                    if(d->bank+d->chain>world.city.race.drift.bank)finish_place++;
-                } else if(race_drivers[k].progress.finished)finish_place++;
+            if(world.city.race.kind==N2_RACE_DRIFT) {
+                RrDrift *scores[RR_MAX_CARS]={&world.city.race.drift};
+                if(nai>=0 && nai<RR_MAX_CARS) {
+                    for(int k=0;k<nai;k++)scores[k+1]=&race_drivers[k].progress.drift;
+                    finish_place=rr_drift_finish(scores,nai+1,0);
+                } else finish_place=0;
+                if(!finish_place){world.city.race.failed=RR_FAIL_INVALID_RULES;finish_place=nai+1;}
+            } else {
+                finish_place=1;
+                for(int k=0;k<nai;k++)if(race_drivers[k].progress.finished)finish_place++;
             }
             race_state=2;
         }
@@ -12904,7 +12908,7 @@ int main(int argc, char **argv) {
         } else if (draw_menu_hud && race_state == 2) {  /* finished: FINISH + place */
             ug2_vec3(rp.p->uColor, 0.95f, 0.8f, 0.2f);
             draw_text(&quad, &rp, "FINISH", -text_width("FINISH",0.07f)/2, 0.36f, 0.07f, 0.10f);
-            char b[32];if(world.city.race.failed)snprintf(b,sizeof b,"%s",world.city.race.failed==1?"ENGINE BLOWN":"WRECKED");
+            char b[32];if(world.city.race.failed)snprintf(b,sizeof b,"%s",world.city.race.failed==RR_FAIL_INVALID_RULES?"INVALID RESULT":world.city.race.failed==1?"ENGINE BLOWN":"WRECKED");
             else snprintf(b,sizeof b,"P%d/%d", finish_place, nai+1);
             ug2_vec3(rp.p->uColor, 1, 1, 1);
             draw_text(&quad, &rp, b, -text_width(b,0.05f)/2, 0.14f, 0.05f, 0.075f);

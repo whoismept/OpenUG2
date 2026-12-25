@@ -3519,7 +3519,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
         input.throttle=ai_throttle(car->target_speed,car->spd);
     float before[3]={car->pos[0],car->pos[1],car->pos[2]};
     int collision=race_vehicle_step(car,driver,input,world);
-    if(driver->progress.kind==N2_RACE_DRIFT)race_drift_step(&driver->progress.drift,
+    if(!driver->progress.finished && driver->progress.kind==N2_RACE_DRIFT)race_drift_step(&driver->progress.drift,
         car->vel,car->head,hypotf(car->pos[0]-before[0],car->pos[1]-before[1]),
         car->ride.contact_mask!=0,collision,1/PHYS_TICKRATE);
     world_race_progress_update(&driver->progress,circuit,car->pos[0],car->pos[1]);

@@ -1947,6 +1947,13 @@ int main(void) {
     render_turn_timing();
     render_timing();
     event_metadata();
+    /* Starting another race resets every scoring field, including chain weight. */
+    WRace restart={.active=1,.ngate=2,.finished=1,.failed=1,
+        .drift={.bank=500,.chain=2000,.raw_chain=1500,.quiet=.5f,.angle=30}};
+    world_race_begin(&restart,0,0);
+    RaceDrift empty_drift={0};
+    assert(!memcmp(&empty_drift,&restart.drift,sizeof empty_drift));
+    assert(!restart.finished && !restart.failed && restart.lap==1);
     RaceDrift drift={0};float slip[]={.3f,.12f},straight[]={.3f,0};
     for(int k=0;k<60;k++)race_drift_step(&drift,slip,0,.3f,1,0,1/60.0f);
     assert(drift.chain>0 && drift.bank==0);
@@ -2166,6 +2173,13 @@ int main(void) {
     cars[0].pos[0]=60;cars[0].ride_ready=0;
     ai_race_step(cars,drivers,0,1,0,&world,NULL);
     assert(drivers[0].progress.drift.chain==0);
+    /* Finished rivals can run out physically without changing their score. */
+    drivers[0].progress.finished=1;
+    drivers[0].progress.drift=(RaceDrift){.bank=500,.chain=300,.raw_chain=300};
+    RaceDrift final_drift=drivers[0].progress.drift;
+    cars[0].pos[0]=60;cars[0].ride_ready=0;
+    ai_race_step(cars,drivers,0,1,0,&world,NULL);
+    assert(!memcmp(&final_drift,&drivers[0].progress.drift,sizeof final_drift));
     /* Solo downhill keeps a player course/driver, without spawning opponents. */
     scene.count=1;world.nobst=0;phys_wall_index_build(NULL,NULL,0);
     event.info.kind=N2_RACE_DRIFT;event.info.downhill=1;WRace solo=seed;solo.kind=N2_RACE_DRIFT;
