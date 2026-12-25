@@ -2227,6 +2227,12 @@ static int n2_mesh_matslots(const unsigned char *d, long beg, long end,
 static int n2_car_cutout(int cat, int texmode,uint32_t material) {
     return material==N2_MAT_DECAL || (cat==N2_CAR_INTERIOR && texmode!=N2_DRAW_OPAQUE);
 }
+/* Decal slices (panel gaps, fuel cap, handles, badges) lie on the paint as soft-edged artwork: they are blended
+ * over the finished body with their own alpha. Cutting them at half alpha loses every thin line and breaks the
+ * rest into dots. */
+static int n2_car_blended_decal(int cat,uint32_t material) {
+    return material==N2_MAT_DECAL && cat!=N2_CAR_INTERIOR;
+}
 /* Unresolved material name. It is the only lens on Miata, but coexists
  * with BRAKELIGHT on Golf and also occurs in Supra headlights. Its role
  * cannot be inferred globally from the hash alone. */

@@ -392,7 +392,11 @@ void render_free_camera(float eye[3],float yaw,float pitch,const float move[3],f
  * ponytail: one receiving ground plane per car; a terrain shadow map is needed
  * if silhouettes must wrap stairs or nearby walls instead of the road plane. */
 void mat_ground_shadow(const float ground[3],const float normal[3],float m[16]) {
-    float light[3]={N2_SUN_X,N2_SUN_Y,N2_SUN_Z};
+    const float sun[3]={N2_SUN_X,N2_SUN_Y,N2_SUN_Z};
+    mat_ground_shadow_from(ground,normal,sun,m);
+}
+void mat_ground_shadow_from(const float ground[3],const float normal[3],const float from[3],float m[16]) {
+    float light[3]={from[0],from[1],from[2]};
     float d=0,plane=.025f;
     for(int a=0;a<3;a++){d+=normal[a]*light[a];plane+=normal[a]*ground[a];}
     if(d<.15f){for(int a=0;a<3;a++)light[a]=normal[a];d=1;}
@@ -457,7 +461,8 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
         }
         s->body_key=body_key;s->wheel_key=wheel_key;
     }
-    float projection[16],projected[16];mat_ground_shadow(ground,normal,projection);
+    /* the frame's own light: the sun, or a shop room's */
+    float projection[16],projected[16];mat_ground_shadow_from(ground,normal,r->p->uLight,projection);
     mat_mul(mvp,projection,projected);
     int draws=0;
     RhiStateSnapshot saved; rhi_cmd_save_state(&saved);

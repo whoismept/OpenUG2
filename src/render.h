@@ -166,6 +166,7 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
                       const float ground[3],const float normal[3],int quality);
 void free_car_shadow(CarShadow *s);
 void mat_ground_shadow(const float ground[3],const float normal[3],float m[16]);
+void mat_ground_shadow_from(const float ground[3],const float normal[3],const float from[3],float m[16]);
 /* One simulation tick, normalized movement; independent of the player pose. */
 void render_free_camera(float eye[3],float yaw,float pitch,const float move[3],float speed,float look[3]);
 /* Exact exponential follow for a target moving previous..desired this frame.
