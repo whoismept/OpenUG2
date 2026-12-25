@@ -108,6 +108,7 @@ const char *pe_action_name(PeAction a) {
     case PE_ACT_CONFIRM_EXPLORE: return "confirm:explore";
     case PE_ACT_CONFIRM_WORLD_MAP: return "confirm:world_map";
     case PE_ACT_CONFIRM_GARAGE: return "confirm:garage";
+    case PE_ACT_OPEN_WORLD_MAP: return "open:UI_InGame_WorldMap.fng";
     }
     return "?";
 }

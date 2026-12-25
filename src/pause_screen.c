@@ -66,6 +66,7 @@ static void activate(PauseScreen *p) {
     if (e->disabled) return;                                 /* cannot be activated (2.3) */
     switch (e->action) {
     case PE_ACT_RESUME_EXPLORE: begin_exit(p, PS_EV_RESUME); break;
+    case PE_ACT_OPEN_WORLD_MAP: begin_exit(p, PS_EV_OPEN_WORLD_MAP); break;
     case PE_ACT_OPEN_OPTIONS: begin_exit(p, PS_EV_OPTIONS); break;
     case PE_ACT_OPEN_REPLAY: begin_exit(p, PS_EV_REPLAY); break;
     case PE_ACT_RESUME_RACE: push(p, PS_EV_RESUME); break;   /* immediate: the pause package is removed */

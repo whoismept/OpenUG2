@@ -19,6 +19,12 @@
 
 enum { SHOP_BODY, SHOP_SPECIALTIES, SHOP_GRAPHICS, SHOP_PERFORMANCE, SHOP_CARLOT, SHOP_GARAGE, SHOP_KINDS };
 
+/* Career discovery type for a host shop kind. */
+static int shop_retail_type(int kind) {
+    static const int type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
+    return kind>=0 && kind<SHOP_KINDS ? type[kind] : -1;
+}
+
 typedef struct { const char *token, *label, *icon; float rgb[3]; } ShopKindInfo;
 static const ShopKindInfo shop_kinds[SHOP_KINDS] = {
     { "BODY",        "BODY SHOP",        "SHOP_ICON_BODY",        { 0.35f, 0.90f, 0.45f } },
@@ -490,6 +496,11 @@ typedef struct {
     int hidden, suv;     /* +127 not on the map; +13 an SUV race */
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
 } ShopCareerEvent;
+static const char *career_mode_icon(const ShopCareerEvent *x) {
+    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
+    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
+    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
+}
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
     int nev, nshop;
