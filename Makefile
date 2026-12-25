@@ -57,19 +57,13 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
-
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
-	./build/shop_test build
-.PHONY: shop-test
 
 SHOP_TEST_DIR ?= build
 shop-transaction-test: tools/shop_transaction_test.c tools/shop_transaction_check.py src/main.c src/shop.h src/career.h src/garage.h
@@ -78,6 +72,24 @@ shop-transaction-test: tools/shop_transaction_test.c tools/shop_transaction_chec
 	$(CC) $(CFLAGS) -Isrc -I$(SHOP_TEST_DIR) tools/shop_transaction_test.c -o $(SHOP_TEST_DIR)/shop_transaction_test -lm
 	./$(SHOP_TEST_DIR)/shop_transaction_test $(SHOP_TEST_DIR)
 .PHONY: shop-transaction-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
+	./build/lap_records_test build
+.PHONY: lap-records-test
+
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
+	./build/shop_test build
+.PHONY: shop-test
+
+shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
+	./build/shop_bar_test
+.PHONY: shop-bar-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build

@@ -305,6 +305,37 @@ static void test_string_table(void) {
     ug_strtab_free(&m);
 }
 
+/* A valid one-entry PC table is smaller than the named 32-byte variant.
+ * Keep the minimal 16-byte form covered without any original language bytes. */
+static void pc_string_word(uint8_t *p, uint32_t value) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(value >> (8 * i));
+}
+static void test_compact_pc_string_table(void) {
+    uint8_t bytes[550] = {0};
+    pc_string_word(bytes, 0x00039000u);
+    pc_string_word(bytes + 4, sizeof bytes - 8);
+    pc_string_word(bytes + 8, 0x10);
+    pc_string_word(bytes + 12, 1);
+    pc_string_word(bytes + 16, 532);
+    pc_string_word(bytes + 20, 540);
+    pc_string_word(bytes + 24, 256);
+    pc_string_word(bytes + 540, ug_hash_upper("SYN_PC_LABEL"));
+    bytes[548] = 'X';
+    UgStrTab t; ug_strtab_init(&t);
+    char err[128] = "";
+    CHECK_MSG(ug_strtab_load(&t, bytes, sizeof bytes, err, sizeof err), "%s", err);
+    const char *text = ug_strtab_get(&t, ug_hash_upper("SYN_PC_LABEL"));
+    CHECK(t.n == 1 && text && !strcmp(text, "X"));
+    CHECK(!t.name[0]);
+    /* The zero-entry form still includes its entire 256-word code map. */
+    pc_string_word(bytes + 4, 532);
+    pc_string_word(bytes + 12, 0);
+    pc_string_word(bytes + 20, 532);
+    CHECK_MSG(ug_strtab_load(&t, bytes, 540, err, sizeof err), "%s", err);
+    CHECK(t.n == 0);
+    ug_strtab_free(&t);
+}
+
 /* ------------------------------------------------------------------ */
 /* A. Package parse vs expected JSON                                   */
 /* ------------------------------------------------------------------ */
@@ -495,6 +526,7 @@ int main(int argc, char **argv) {
     RUN(test_track_vectors);
     RUN(test_track_extra);
     RUN(test_string_table);
+    RUN(test_compact_pc_string_table);
     RUN(test_package_vs_json);
     run_more_tests();
     run_asset_tests();
