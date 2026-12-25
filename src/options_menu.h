@@ -66,6 +66,7 @@ typedef enum { OM_ROW_CHOICE = 0, OM_ROW_SLIDER, OM_ROW_BUTTON, OM_ROW_SPACER } 
 typedef enum {                   /* what the row does */
     OM_ID_OPTION = 0,            /* an ordinary graphics option, `gfx` names its slot */
     OM_ID_RESOLUTION, OM_ID_LEVEL, OM_ID_CUSTOMIZE, OM_ID_DEFAULTS, OM_ID_SPACER, OM_ID_MOUSE_LOOK,
+    OM_ID_REAR_MIRROR,
     OM_ID_HOST                   /* a host row (OmHostRow): Quick Race's settings */
 } OmRowId;
 typedef enum {                   /* how the value text is produced (SPEC_GUI 3.1, 4.1) */
@@ -132,6 +133,7 @@ typedef struct OmConfig {
     int row1_label_has_caret;    /* localized "Car Reflection Update Rate" contains '^' (4.1) */
     int cpu_mhz;                 /* inputs of the performance level (SPEC 4.5) */
     double gpu_score;
+    StGameplay *gameplay;        /* optional borrowed profile/session settings */
     int *mouse_look;             /* optional OpenUG2 setting; host owns persistence */
 } OmConfig;
 void om_config_default(OmConfig *c, OmContext ctx);   /* modern hardware: 3000 MHz, GPU score 5 */

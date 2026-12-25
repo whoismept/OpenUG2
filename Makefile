@@ -55,8 +55,8 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c
-HDRS += src/hud_race.h src/dir_scan.h
+SRC += src/hud_race.c src/rear_mirror.c
+HDRS += src/rear_mirror.h src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
@@ -82,6 +82,22 @@ shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
 	./build/shop_bar_test
 .PHONY: shop-bar-test
+
+# Synthetic rear-view policy and framebuffer checks; no game data.
+rear-mirror-test: tools/rear_mirror_test.c src/rear_mirror.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_test.c -o build/rear_mirror_test -lm
+	./build/rear_mirror_test
+
+rear-mirror-gl-test: tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/rhi_gl.c $(HDRS) src/generated_shaders.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DREAR_MIRROR_GL_TEST -Isrc tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl_state.c src/tex_override.c -o build/rear_mirror_gl_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
+	SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,offscreen) ./build/rear_mirror_gl_test
+# Both unsupported backends still compile this module without a target/shader adapter.
+rear-mirror-backend-check: src/rear_mirror.c src/rear_mirror.h src/generated_shaders.h
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_GLES -fsyntax-only src/rear_mirror.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_VULKAN -fsyntax-only src/rear_mirror.c
+.PHONY: rear-mirror-test rear-mirror-gl-test rear-mirror-backend-check
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build

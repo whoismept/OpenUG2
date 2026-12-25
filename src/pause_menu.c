@@ -63,6 +63,7 @@ struct PauseMenu {
     int options_enabled;         /* the host lent the settings: the Options entry exists */
     int front;                   /* opened by the main menu: the option screens only, no pause screen */
     int *mouse_look;
+    StGameplay *gameplay;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
     int capture_actions, capture_last_action;
@@ -293,6 +294,7 @@ int pause_menu_open_options(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_FRONTEND);
     cfg.mouse_look = p->mouse_look;
+    cfg.gameplay = p->gameplay;
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
     p->front = 1;
     p->open = 1;
@@ -315,6 +317,7 @@ void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps
     p->opt_gfx = gfx; p->opt_caps = caps; p->opt_store = store;
     p->options_enabled = gfx && caps;
 }
+void pause_menu_set_gameplay(PauseMenu *p,StGameplay *gameplay) { if(p)p->gameplay=gameplay; }
 void pause_menu_set_mouse_look(PauseMenu *p,int *enabled) { if(p)p->mouse_look=enabled; }
 /* Every original resource the Controls screen needs, checked once (CONTROLS_SPEC R1-R3): the package and its
  * eight textures, the hub icon, the dialog package and every language text it shows. Nothing is substituted: if
@@ -539,6 +542,7 @@ static void pause_open_hub(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_INGAME);
     cfg.mouse_look=p->mouse_look;
+    cfg.gameplay=p->gameplay;
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 

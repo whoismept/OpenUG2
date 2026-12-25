@@ -874,6 +874,34 @@ static void test_host_rows(void) {   /* Quick Race's option screens */
     CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
 }
 
+static void test_rear_mirror_setting(void) {
+    for(int ctx=OM_CTX_FRONTEND;ctx<=OM_CTX_INGAME;ctx++)for(int mouse=0;mouse<2;mouse++) {
+        Fx f;fx_open(&f,(OmContext)ctx,0);
+        StProfile profile;st_profile_defaults(&profile,0);
+        CHECK(profile.gameplay.rearview_mirror==1,"mirror follows profile default On");
+        StGameplay original=profile.gameplay;StGraphics graphics=f.g;
+        int mouse_value=0;f.cfg.gameplay=&profile.gameplay;
+        f.cfg.mouse_look=mouse?&mouse_value:NULL;
+        if(ctx==OM_CTX_INGAME)om_open_hub(&f.m,&f.cfg,&f.g,&f.caps,&f.store);
+        else om_open_frontend_hub(&f.m,&f.cfg,&f.g,&f.caps,&f.store);
+        press(&f,OM_IN_RIGHT,2);om_input(&f.m,OM_IN_ACCEPT);settle(&f);
+        CHECK(om_screen(&f.m)==OM_SCREEN_GAMEPLAY,"Gameplay opens with borrowed settings");
+        CHECK(om_row_count(&f.m)==1+mouse && om_row(&f.m,0)->id==OM_ID_REAR_MIRROR,"mirror row precedes optional mouse row");
+        CHECK(om_row_value(&f.m,0)==1 && !strcmp(om_row_value_text(&f.m,0,NULL),"On"),"profile On shown");
+        om_input(&f.m,OM_IN_LEFT);
+        CHECK(!profile.gameplay.rearview_mirror && !strcmp(om_row_value_text(&f.m,0,NULL),"Off"),"Left disables borrowed mirror field");
+        om_input(&f.m,OM_IN_RIGHT);CHECK(profile.gameplay.rearview_mirror==1,"Right enables mirror");
+        om_input(&f.m,OM_IN_ACCEPT);CHECK(!profile.gameplay.rearview_mirror,"Accept disables mirror");
+        original.rearview_mirror=0;
+        CHECK(!memcmp(&profile.gameplay,&original,sizeof original) && !memcmp(&f.g,&graphics,sizeof graphics) && !mouse_value,"mirror changes only its existing gameplay byte");
+        om_input(&f.m,OM_IN_BACK);settle(&f);
+        om_input(&f.m,OM_IN_ACCEPT);settle(&f);
+        CHECK(om_screen(&f.m)==OM_SCREEN_GAMEPLAY && !om_row_value(&f.m,0),"reopening preserves chosen setting");
+        CHECK(f.m.registry_writes==0,"gameplay setting does not write graphics store");
+        fx_close(&f);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
     test_tvg01();
@@ -887,6 +915,7 @@ int main(int argc, char **argv) {
     test_frontend_hub();
     test_mouse_look_setting();
     test_host_rows();
+    test_rear_mirror_setting();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

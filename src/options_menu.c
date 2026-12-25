@@ -224,8 +224,14 @@ static void enter_screen(OptionsMenu *m, OmScreen screen) {
     m->exit_kind = OM_EXIT_NONE;
     if (screen == OM_SCREEN_DISPLAY) build_display(m);
     else if(screen == OM_SCREEN_GAMEPLAY){
-        OmRow *r=add_row(m,OM_ROW_CHOICE,OM_ID_MOUSE_LOOK,0,"Right mouse look");
-        r->vt=OM_VT_ONOFF;
+        if(m->cfg.gameplay) {
+            OmRow *r=add_row(m,OM_ROW_CHOICE,OM_ID_REAR_MIRROR,0x85a6ce05u,"Rearview Mirror");
+            r->vt=OM_VT_ONOFF;
+        }
+        if(m->cfg.mouse_look) {
+            OmRow *r=add_row(m,OM_ROW_CHOICE,OM_ID_MOUSE_LOOK,0,"Right mouse look");
+            r->vt=OM_VT_ONOFF;
+        }
     }
     else if (screen == OM_SCREEN_CUSTOMIZE) build_customize(m);
     else if (screen == OM_SCREEN_HUB) build_hub(m);
@@ -349,6 +355,7 @@ int om_row_visible(const OptionsMenu *m, int i) {
 }
 int om_row_value(const OptionsMenu *m, int i) {
     const OmRow *r = om_row(m, i);
+    if(r && r->id==OM_ID_REAR_MIRROR)return m->cfg.gameplay && m->cfg.gameplay->rearview_mirror!=0;
     if(r && r->id==OM_ID_MOUSE_LOOK)return m->cfg.mouse_look && *m->cfg.mouse_look!=0;
     if (r && r->host) return clampi(*r->host->value, 0, r->host->ntext - 1);
     if (!r || r->gfx < 0) return 0;
@@ -480,7 +487,9 @@ static void row_adjust(OptionsMenu *m, int dir) {
     const OmRow *r = &m->rows[m->list.focus];
     StGraphics *g = m->gfx;
     if (r->kind == OM_ROW_CHOICE || r->kind == OM_ROW_SLIDER) blink(m, dir);   /* the arrow blinks on any press */
-    if(r->id==OM_ID_MOUSE_LOOK){
+    if(r->id==OM_ID_REAR_MIRROR){
+        if(m->cfg.gameplay)m->cfg.gameplay->rearview_mirror=!m->cfg.gameplay->rearview_mirror;
+    } else if(r->id==OM_ID_MOUSE_LOOK){
         if(m->cfg.mouse_look)*m->cfg.mouse_look=!*m->cfg.mouse_look;
     } else if (r->host) {
         int n = r->host->ntext;
@@ -509,7 +518,7 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK)row_adjust(m,1);
+    if(r->id==OM_ID_MOUSE_LOOK || r->id==OM_ID_REAR_MIRROR)row_adjust(m,1);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
         changed(m, r);
@@ -546,7 +555,7 @@ static void hub_activate(OptionsMenu *m) {
     int page = e ? e->page : -1;
     m->page = page;
     if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
-    else if(page==2 && m->cfg.mouse_look)begin_exit(m,OM_EXIT_TO_GAMEPLAY);
+    else if(page==2 && (m->cfg.mouse_look || m->cfg.gameplay))begin_exit(m,OM_EXIT_TO_GAMEPLAY);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
     /* Audio and Player pages are not implemented. */
 }
