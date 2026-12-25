@@ -29,7 +29,9 @@ static int decode_collection(const unsigned char*base,const unsigned char*d,size
  for(size_t i=0;i<c.catalog_len/124;i++){const unsigned char*r=c.catalog+i*124;if(rd32(r+36)!=key)continue;size_t io=rd32(r+48),po=rd32(r+52),stored=rd32(r+56),pal=rd32(r+60),top=rd32(r+64);unsigned w=rd16(r+68),h=rd16(r+70);uint32_t format=rd32(c.formats+i*32+20);
  if(!w||!h||top>stored||io>available||stored>available-io||po>available||pal>available-po)return -1;
  if(format==41&&top!=(size_t)w*h)return -1;
- return ha_texture_decode(format,w,h,data+io,top,data+po,pal,out);
+ int result=ha_texture_decode(format,w,h,data+io,top,data+po,pal,out);
+ if(result==1)out->blend=r[86];
+ return result;
  }return 0;}
 static int scan(const unsigned char*base,const unsigned char*d,size_t n,uint32_t key,HaPixels*out,unsigned depth){if(depth>64)return -1;int failure=0;for(size_t at=0;at<n;){if(n-at<8)return failure?failure:-1;uint32_t type=rd32(d+at);size_t z=rd32(d+at+4);if(z>n-at-8)return -1;int r=0;if(type==0xb3300000u)r=decode_collection(base,d+at+8,z,key,out);else if(type&0x80000000u)r=scan(base,d+at+8,z,key,out,depth+1);if(r==1)return 1;if(r<0)failure=r;at+=8+z;}return failure;}
 int ha_texture_find(const unsigned char*d,size_t n,uint32_t key,HaPixels*out){memset(out,0,sizeof *out);return scan(d,d,n,key,out,0);}

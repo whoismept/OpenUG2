@@ -29,7 +29,7 @@ typedef struct {
 #define FONT_COUNT 64
 typedef struct { const unsigned char *slots; uint32_t size; } Slots;
 typedef struct { unsigned char *data; size_t len; N2Tpk tpk; Slots *slots; size_t slot_count; } Pack;
-typedef struct { RhiTexture id; int w,h; } Texture;
+typedef struct { RhiTexture id; int w,h; unsigned char blend; } Texture;
 /* atlas is the set 8 repacked glyph atlas (transparent one-texel gutter per
  * cell); cells[i] is glyph i's cell in it, inv_w/inv_h its texel size. With
  * cells NULL (repack failed) the original atlas and header sizes are used. */
@@ -60,7 +60,7 @@ struct Hud {
  HaPackage package; Pack packs[PACK_COUNT]; Font fonts[FONT_COUNT]; size_t font_count;
  Texture *textures;
  RhiShader hud_shader; HudParams *hud_params;   /* the shader + its parameter block */
- RhiPipeline tri_pipe, line_pipe;               /* quads/markers; map route lines (width 2) */
+ RhiPipeline tri_pipe, line_pipe, add_pipe;               /* quads/markers; map route lines (width 2) */
  RhiBuffer vbo, ibo, line_ibo;                  /* streamed verts; quad + line-strip index sets */
  int speed,gear,needle,unit,mapnode,masknode,north,player,border,gauge_root;
  struct { int node,skin,scale; Texture texture; } skin_cache[256]; size_t skin_cache_count;
@@ -109,7 +109,7 @@ static int decode_key(Hud*h,uint32_t key,int first,int last,N2Tex*t){
  int present=0;
  for(int i=first;i<last;i++){Pack*p=h->packs+i;if(!p->data)continue;HaPixels pixels;
   int decoded=ha_texture_find(p->data,p->len,key,&pixels);
-  if(decoded==1){memset(t,0,sizeof *t);t->w=(int)pixels.width;t->h=(int)pixels.height;size_t count=(size_t)t->w*t->h;t->rgb=malloc(count*3);t->alpha=malloc(count);if(t->rgb&&t->alpha){for(size_t j=0;j<count;j++){memcpy(t->rgb+j*3,pixels.rgba+j*4,3);t->alpha[j]=pixels.rgba[j*4+3];}free(pixels.rgba);return 1;}free(t->rgb);free(t->alpha);free(pixels.rgba);}
+  if(decoded==1){memset(t,0,sizeof *t);t->w=(int)pixels.width;t->h=(int)pixels.height;t->blend=pixels.blend;size_t count=(size_t)t->w*t->h;t->rgb=malloc(count*3);t->alpha=malloc(count);if(t->rgb&&t->alpha){for(size_t j=0;j<count;j++){memcpy(t->rgb+j*3,pixels.rgba+j*4,3);t->alpha[j]=pixels.rgba[j*4+3];}free(pixels.rgba);return 1;}free(t->rgb);free(t->alpha);free(pixels.rgba);}
   else if(decoded<0){present=1;if(decoded==-2)continue;}
   for(size_t j=0;j<p->slot_count;j++)if(slot_present(p->slots+j,key)){
    present=1;
@@ -122,7 +122,7 @@ static int decode_key(Hud*h,uint32_t key,int first,int last,N2Tex*t){
 }
 static Texture lookup(Hud*h,uint32_t key,int first,int last){
  Texture out={0};N2Tex t;if(!decode_key(h,key,first,last,&t))return out;
- out.id=upload(&t);out.w=t.w;out.h=t.h;if(out.id.id)retain_mask(h,key,&t);else out.w=out.h=0;free(t.rgb);free(t.alpha);return out;
+ out.id=upload(&t);out.w=t.w;out.h=t.h;out.blend=t.blend;if(out.id.id)retain_mask(h,key,&t);else out.w=out.h=0;free(t.rgb);free(t.alpha);return out;
 }
 /* Set 8 G6 item 2: the font atlas is repacked so every glyph cell has a
  * transparent one-texel gutter; sampled GL_LINEAR with GL_CLAMP_TO_EDGE, the
@@ -172,7 +172,7 @@ static Texture upload_baked(unsigned char *rgb,int size){
  free(rgb);
  if(!id.id)return (Texture){0};
  render_texture_clamp_edges(id);
- return (Texture){id,size,size};
+ return (Texture){id,size,size,0};
 }
 
 /* An imported map from the override folder wins over any bake. It follows the
@@ -185,7 +185,7 @@ static Texture imported_map(const Hud*h,const char*name,const HaPixels*pixels){
  if(!id.id)return (Texture){0};
  render_texture_clamp_edges(id);
  printf("map texture: %s imported\n",name);
- return (Texture){id,original.w,original.h};
+ return (Texture){id,original.w,original.h,0};
 }
 
 static int map_job_run(void*data){
@@ -308,7 +308,7 @@ static void load_race_map(Hud *h, int event, const HudState *s) {
      RHI_FORMAT_RGBA8,(int)pixels.width,(int)pixels.height,RHI_TEXTURE_SAMPLED});
   if(id.id && rhi_texture_upload(id,0,0,pixels.rgba,0)==RHI_OK){
    render_texture_clamp_linear(id);
-   h->race_map=(Texture){id,(int)pixels.width,(int)pixels.height};
+   h->race_map=(Texture){id,(int)pixels.width,(int)pixels.height,0};
   }else rhi_texture_destroy(id);
   if(!queue_race_bake(h,event,name,&pixels,s))free(pixels.rgba);
  }
@@ -403,6 +403,10 @@ static void init_shader(Hud*h){
  pd.depth_test=0;pd.depth_write=0;pd.cull=RHI_CULL_NONE;
  pd.blend=1;pd.src_rgb=pd.src_alpha=RHI_BLEND_SRC_ALPHA;pd.dst_rgb=pd.dst_alpha=RHI_BLEND_ONE_MINUS_SRC_ALPHA;
  pd.primitive=RHI_PRIMITIVE_TRIANGLES;pd.line_width=1.0f;h->tri_pipe=rhi_pipeline_create(&pd);
+ /* Project choice for blend-2 artwork: add covered RGB, retain target alpha. */
+ pd.dst_rgb=RHI_BLEND_ONE;pd.src_alpha=RHI_BLEND_ZERO;pd.dst_alpha=RHI_BLEND_ONE;
+ h->add_pipe=rhi_pipeline_create(&pd);
+ pd.src_alpha=RHI_BLEND_SRC_ALPHA;pd.dst_rgb=pd.dst_alpha=RHI_BLEND_ONE_MINUS_SRC_ALPHA;
  pd.primitive=RHI_PRIMITIVE_LINES;pd.line_width=2.0f;h->line_pipe=rhi_pipeline_create(&pd);
  /* Vertices are streamed per draw; index sets are constant. A quad is two
     triangles [0,1,2,0,2,3] (TRIANGLE_FAN of 4). A line strip of n points is
@@ -414,7 +418,7 @@ static void init_shader(Hud*h){
  uint16_t*strip=malloc((size_t)HA_LIMIT*2*sizeof *strip);
  if(strip){for(int i=0;i<HA_LIMIT;i++){strip[2*i]=(uint16_t)i;strip[2*i+1]=(uint16_t)(i+1);}
   h->line_ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,(size_t)HA_LIMIT*2*sizeof *strip,strip});free(strip);}
- if(!h->tri_pipe.id||!h->line_pipe.id||!h->vbo.id||!h->ibo.id||!h->line_ibo.id)diagnostic(h,"HUD pipeline setup failed");}
+ if(!h->tri_pipe.id||!h->add_pipe.id||!h->line_pipe.id||!h->vbo.id||!h->ibo.id||!h->line_ibo.id)diagnostic(h,"HUD pipeline setup failed");}
 /* C3-8 lookup keys (whitelisted capture set 3 data keys). Stored name ids are
  * opaque data values; lookup names use the case-folded name hash. */
 static int amend_key(Hud*h,uint32_t name,uint32_t kind,int root,uint32_t parent,const char*alias){HaKey k={name,kind,root,parent,alias};return ha_lookup(&h->package,&k);}
@@ -626,7 +630,7 @@ static void quad(Hud*h,int i,const float rect[4],const float uv[4],Texture t,flo
  /* STREAM contract: fresh storage per draw. Updating storage that earlier HUD
     draws still read made the GL driver wait for the GPU before every glyph. */
  rhi_buffer_replace(h->vbo,sizeof v,v);
- rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
+ rhi_cmd_bind_pipeline(!roads&&n->kind==HA_KIND_IMAGE&&t.blend==2?h->add_pipe:h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
  rhi_cmd_bind_texture(0,t.id);
  rhi_cmd_draw_indexed(6,0);
  h->drawn|=feature(h,i);if(roads){h->resolved|=1u<<6;h->drawn|=1u<<6;}}
@@ -972,6 +976,16 @@ Hud *hud_test_white_widget(void){
  h->bank_value=h->bank_label=h->bank_backing=-1;h->widget_dpad=h->widget_highlight=h->widget_centre=h->widget_mail=-1;
  h->nos_backing=h->nos_alpha=h->shift_icon=h->glow_node=-1;h->widget_backing=0;
  init_shader(h);
+ return h;
+}
+Hud *hud_test_texture_widget(const unsigned char*data,size_t len,uint32_t key,const unsigned char tint[4]){
+ Hud*h=hud_test_white_widget();if(!h)return NULL;
+ Pack*p=h->packs;p->data=malloc(len);if(!p->data){hud_free(&h);return NULL;}
+ memcpy(p->data,data,len);p->len=len;
+ Texture t=lookup(h,key,0,1);
+ if(!t.id.id){hud_free(&h);return NULL;}
+ rhi_texture_destroy(h->textures[0].id);h->textures[0]=t;
+ memcpy(h->package.nodes[0].color,tint,4);
  return h;
 }
 #endif
