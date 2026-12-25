@@ -1,3 +1,4 @@
+#include "data_path.h"
 /* resource.c — OpenUG2 ResourceManager module implementation. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,8 @@
 
 unsigned char *res_map_file(const char *path, long *len) {
     if (!path || !len) return NULL;
+    char resolved[4096];
+    if (n2_resolve_path(path, resolved, sizeof resolved)) path = resolved;
 #ifdef _WIN32
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     if (!count) return NULL;
@@ -73,12 +76,15 @@ void res_unmap_file(unsigned char *data, long len) {
 int res_list_tracks(const char *troot, char (*list)[64], int max,
                     const char *cur, int *sel) {
     int n = 0;
-    DIR *td = opendir(troot); struct dirent *de;
+    DIR *td = n2_data_opendir(troot); struct dirent *de;
     while (td && n < max && (de = readdir(td))) {
-        char *dot = strstr(de->d_name, ".BUN");
-        if (strncmp(de->d_name, "STREAM", 6) || !dot) continue;
-        int L = (int)(dot - de->d_name); if (L > 63) L = 63;
-        memcpy(list[n], de->d_name, L); list[n][L] = 0;
+        size_t len = strlen(de->d_name);
+        if (len < 10 || !n2_path_equal(de->d_name + len - 4, ".BUN")) continue;
+        char prefix[7]; memcpy(prefix, de->d_name, 6); prefix[6] = 0;
+        if (!n2_path_equal(prefix, "STREAM")) continue;
+        int L = (int)(len - 4); if (L > 63) L = 63;
+        for (int i = 0; i < L; i++) list[n][i] = (char)toupper((unsigned char)de->d_name[i]);
+        list[n][L] = 0;
         if (!strcmp(list[n], cur)) *sel = n;
         n++;
     }
@@ -93,15 +99,15 @@ int res_list_cars(const char *dataroot, char (*list)[64], int max,
         "MIRRORS_HUMMER","MIRRORS_POST","MIRRORS_SUV" };
     int n = 0;
     char croot[1024]; snprintf(croot, sizeof croot, "%s/CARS", dataroot);
-    DIR *cd = opendir(croot); struct dirent *de;
+    DIR *cd = n2_data_opendir(croot); struct dirent *de;
     while (cd && n < max && (de = readdir(cd))) {
         if (de->d_name[0] == '.') continue;
         int isp = 0;
         for (unsigned p = 0; p < sizeof parts/sizeof parts[0]; p++)
-            if (!strcmp(de->d_name, parts[p])) isp = 1;
+            if (n2_path_equal(de->d_name, parts[p])) isp = 1;
         if (isp) continue;
         char gp[1200]; snprintf(gp, sizeof gp, "%s/%s/GEOMETRY.BIN", croot, de->d_name);
-        FILE *f = fopen(gp, "rb"); if (!f) continue; fclose(f);
+        FILE *f = n2_data_fopen(gp, "rb"); if (!f) continue; fclose(f);
         int L = (int)strlen(de->d_name); if (L > 63) L = 63;
         memcpy(list[n], de->d_name, L); list[n][L] = 0;
         if (!strcmp(list[n], cur)) *sel = n;
@@ -121,9 +127,11 @@ int res_list_circuits(const char *troot, const char *trackname,
     char rdir[1200]; snprintf(rdir, sizeof rdir, "%s/%s", troot, dname);
 
     int n = 0;
-    DIR *rd = opendir(rdir); struct dirent *re;
+    DIR *rd = n2_data_opendir(rdir); struct dirent *re;
     while (rd && n < max && (re = readdir(rd))) {
-        if (strncmp(re->d_name, "Paths", 5)) continue;
+        if (strlen(re->d_name) < 5) continue;
+        char prefix[6]; memcpy(prefix, re->d_name, 5); prefix[5] = 0;
+        if (!n2_path_equal(prefix, "Paths")) continue;
         char rel[256]; snprintf(rel, sizeof rel, "%s/%s", dname, re->d_name);
         int dup=0; for (int i=0;i<n;i++) if(!strcmp(list[i],rel)) dup=1;
         if (dup) continue;

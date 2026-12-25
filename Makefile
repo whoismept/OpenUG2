@@ -895,3 +895,9 @@ dir-scan-test: tools/dir_scan_test.c src/dir_scan.h
 data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
+
+data-path-test: tools/data_path_test.c src/resource.c src/data_path.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -Isrc tools/data_path_test.c src/resource.c -o build/scratch/data_path_test -lz -lm
+	./build/scratch/data_path_test
+.PHONY: data-path-test
