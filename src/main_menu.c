@@ -191,6 +191,8 @@ static void drop_screen(MainMenu *m) {
     m->visual = 0;
 }
 
+static const char *qr_track_name(const MainMenu *m, int track);
+
 static void build_entries(MainMenu *m, MmScreen s) {
     m->n = 0;
     if (s == MM_MAIN) {
@@ -202,7 +204,7 @@ static void build_entries(MainMenu *m, MmScreen s) {
     } else if (s == MM_QR_MODE) {
         for (int k = 0; k < QR_MODES; k++) {   /* a mode none of whose tracks is installed cannot be chosen */
             int any = 0;
-            for (int i = 0; i < m->ntracks && !any; i++) any = m->tracks[i].kind == qr_mode[k].kind;
+            for (int i = 0; i < m->ntracks && !any; i++) any = mm_track_eligible(m->tracks[i].kind, qr_mode[k].kind, qr_track_name(m, i));
             m->entry[m->n++] = (MmEntry){ qr_mode[k].icon, qr_mode[k].key, qr_mode[k].en, any ? DO_QUICK : DO_NONE };
         }
     }
@@ -214,7 +216,7 @@ static int qr_available(const MainMenu *m) { return m->tracks && m->ntracks > 0 
 static void qr_list(MainMenu *m) {
     m->nlist = 0;
     for (int i = 0; i < m->ntracks && m->nlist < (int)(sizeof m->list / sizeof m->list[0]); i++)
-        if (m->tracks[i].kind == qr_mode[m->mode].kind && qr_track_name(m, i)[0]) m->list[m->nlist++] = i;   /* the few without a name are test tracks */
+        if (mm_track_eligible(m->tracks[i].kind, qr_mode[m->mode].kind, qr_track_name(m, i))) m->list[m->nlist++] = i;   /* the few without a name are test tracks */
 }
 static int qr_pos(const MainMenu *m) { return m->off + m->car.cur; }   /* focused place in the list */
 /* The carousel has ten slots: they show the part of the list around place `pos`. */
@@ -457,6 +459,7 @@ void main_menu_key(MainMenu *m, int key) {
     if (m->shown == MM_QR_MODE) {
         if (m->entry[f].act != DO_QUICK) return;
         m->mode = f; qr_list(m);
+        if (!m->nlist) return;
         load_screen(m, MM_QR_TRACK, 0);
         return;
     }

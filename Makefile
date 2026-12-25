@@ -71,6 +71,12 @@ shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	./build/shop_test build
 .PHONY: shop-test
 
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
+
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz

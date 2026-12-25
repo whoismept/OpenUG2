@@ -23,6 +23,11 @@
 #ifndef OPENUG2_MAIN_MENU_H
 #define OPENUG2_MAIN_MENU_H
 
+/* A track is listed under its mode if it has a name; the few without one are test tracks. */
+static inline int mm_track_eligible(int kind, int mode, const char *name) {
+    return kind == mode && name && name[0];
+}
+
 typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR } MmScreen;
