@@ -38,7 +38,7 @@ static void test_app_write(void) {
     track(p, sl, UG_VT_VEC3, UG_P_POS, base, 2, tm, dv);
     UgScript *other = script(p, a, 0x78, 50);
     const float cbase[4] = { 255, 255, 255, 255 };
-    const float cv[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, 0 } };
+    const float cv[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, -135 } };
     const int t2[2] = { 0, 50 };
     track(p, other, UG_VT_COLOR, UG_P_COLOR, cbase, 2, t2, cv);
     add(p, UG_OBJ_IMAGE, "B", 0, 0, 10, 10);                          /* no scripts */
@@ -69,13 +69,21 @@ static void test_app_write(void) {
     v[0] = 0; v[1] = 0;
     ug_scene_app_write(&s, ia, UG_P_POS, 2, v);
     CHECK(NEAR(s.nodes[ia].props.w[UG_P_POS], 15, 0.001), "write during a running script: base + delta(t) = %.3f", s.nodes[ia].props.w[UG_P_POS]);
+    ug_scene_update(&s, 60);
+    v[0] = 42; v[1] = 7;
+    ug_scene_app_write(&s, ia, UG_P_POS, 2, v);
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_POS], 42, 0.001), "finished position write stands");
     /* colour base: the FadeIn-like script scales from the application alpha */
     float c[4] = { 255, 255, 255, 200 };
     ug_scene_app_write(&s, ia, UG_P_COLOR, 4, c);
     ug_scene_start_script(&s, ia, 0x78);
     ug_scene_update(&s, 25);
-    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 200 - 255 * 0.5, 0.6) || s.nodes[ia].props.w[UG_P_COLOR + 3] >= 72,
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 5, 0.6),
           "colour animates from the application base: %.1f", s.nodes[ia].props.w[UG_P_COLOR + 3]);
+    ug_scene_update(&s, 30);
+    c[3] = 255;
+    ug_scene_app_write(&s, ia, UG_P_COLOR, 4, c);
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 255, 0.001), "finished alpha write stands");
     /* object without any script: stored data only */
     ug_scene_app_set_size(&s, ib, 33, 44);
     CHECK(s.nodes[ib].props.w[UG_P_SIZE] == 33 && s.nodes[ib].props.w[UG_P_SIZE + 1] == 44 && s.nodes[ib].own == NULL, "no scripts: written to the object's own data");
