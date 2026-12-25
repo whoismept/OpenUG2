@@ -483,6 +483,8 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
  * 6 unlocked from the start. */
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
+#define SHOP_CAREER_SMS 192
+typedef struct { char name[40]; uint32_t hash, sender, arg; int trigger, kind; } ShopSms;
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
 typedef struct {
     uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
@@ -492,7 +494,8 @@ typedef struct {
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
-    int nev, nshop;
+    int nev, nshop, nsms;
+    ShopSms sms[SHOP_CAREER_SMS];
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
     uint32_t last[8];                 /* each stage's last event (0 none) */
@@ -546,6 +549,18 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
             }
             for (long r = 0; st && r + 80 <= nst; r += 80)
                 if (st[r] < 8) { c->last[st[r]] = shop_rd_u32(st + r + 40); for (int k = 0; k < 5; k++) c->cap[st[r]][k] = st[r + 48 + k]; }
+            /* Keep valid message names and their language-key references. */
+            for (long r = 0; sms && nsms % 20 == 0 && r + 20 <= nsms && c->nsms < SHOP_CAREER_SMS; r += 20) {
+                const unsigned char *b = sms + r;
+                long o = b[0] | b[1] << 8;
+                if (o >= npool) continue;
+                const unsigned char *end = memchr(pool + o, 0, (size_t)(npool - o));
+                if (!end || end == pool + o || end - (pool + o) >= 40) continue;
+                ShopSms *m = &c->sms[c->nsms++];
+                memcpy(m->name, pool + o, (size_t)(end - (pool + o)));
+                m->hash = shop_hash(m->name); m->sender = shop_rd_u32(b + 16);
+                m->arg = shop_rd_u32(b + 8); m->trigger = b[2]; m->kind = b[5];
+            }
             for (long r = 0; sms && r + 20 <= nsms; r += 20) {
                 const unsigned char *b = sms + r; long o = b[0] | b[1] << 8;
                 if (o + 13 > npool || memcmp(pool + o, "SMS_LOC_TEXT_", 13) || (b[2] != 12 && b[2] != 10)) continue;

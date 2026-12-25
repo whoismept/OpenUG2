@@ -38,7 +38,7 @@ void pe_context_default(PauseContext *c);
 typedef enum {
     PE_EXPLORE_FREE, PE_FREE_RUN, PE_GARAGE, PE_OPTIONS, PE_REPLAY,
     PE_QUIT_MAIN, PE_QUIT_ONLINE, PE_QUIT_LAN,
-    PE_WORLD_MAP, PE_RESUME_RACE, PE_RESTART, PE_EXPLORE_RACE
+    PE_WORLD_MAP, PE_RESUME_RACE, PE_RESTART, PE_EXPLORE_RACE, PE_SMS
 } PeId;
 
 typedef enum {
@@ -47,7 +47,7 @@ typedef enum {
     PE_ACT_OPEN_OPTIONS,          /* after exit: switch to UI_PauseOptionsMain.fng */
     PE_ACT_OPEN_REPLAY,           /* after exit: switch to ui_ReplayControl.fng */
     PE_ACT_CONFIRM_QUIT, PE_ACT_CONFIRM_RESTART, PE_ACT_CONFIRM_EXPLORE,
-    PE_ACT_CONFIRM_WORLD_MAP, PE_ACT_CONFIRM_GARAGE
+    PE_ACT_CONFIRM_WORLD_MAP, PE_ACT_CONFIRM_GARAGE, PE_ACT_OPEN_SMS
 } PeAction;
 
 typedef struct PauseEntry {

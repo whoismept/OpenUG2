@@ -20,7 +20,7 @@ typedef enum { PS_IN_NONE = 0, PS_IN_LEFT, PS_IN_RIGHT, PS_IN_ACCEPT, PS_IN_BACK
 
 /* Exactly-once results for the host / adapter. */
 typedef enum {
-    PS_EV_NONE = 0,
+    PS_EV_NONE = 0, PS_EV_SMS,
     PS_EV_RESUME,        /* resume gameplay (Return to Explore Mode / Resume Race / Back / Start) */
     PS_EV_OPTIONS,       /* open UI_PauseOptionsMain.fng */
     PS_EV_REPLAY,        /* open ui_ReplayControl.fng (only reachable with replay data) */
