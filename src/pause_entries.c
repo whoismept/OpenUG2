@@ -70,10 +70,10 @@ int pe_build(const PauseContext *c, PauseEntry out[PE_MAX]) {
     }
     if (c->session > 2)                                         /* B: connected session, quit only */
         return add(out, 0, quit_proto(c), c);
-    if (career && c->from_map) n = add(out, n, &P_WORLD_MAP, c);
+    if (!c->race_actions_disabled && career && c->from_map) n = add(out, n, &P_WORLD_MAP, c);
     n = add(out, n, &P_RESUME_RACE, c);
-    if (c->race != PE_RACE_SPECIAL && !mode_is_online(c->mode)) n = add(out, n, &P_RESTART, c);
-    if (career && c->race != PE_RACE_SPECIAL) n = add(out, n, &P_EXPLORE_RACE, c);
+    if (!c->race_actions_disabled && c->race != PE_RACE_SPECIAL && !mode_is_online(c->mode)) n = add(out, n, &P_RESTART, c);
+    if (!c->race_actions_disabled && career && c->race != PE_RACE_SPECIAL) n = add(out, n, &P_EXPLORE_RACE, c);
     if (c->options_ok) n = add(out, n, &P_OPTIONS, c);
     if (replay_mode) n = add(out, n, &P_REPLAY, c);
     n = add(out, n, quit_proto(c), c);
