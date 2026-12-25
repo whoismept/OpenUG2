@@ -58,6 +58,7 @@
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
+static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
@@ -688,8 +689,8 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     if (index < 0 || index >= m->nitem) return;
     const ShopItem *it = &m->item[index];
     if (it->action == SHOP_DO_NONE) return;
-    if (shop_item_fitted(it)) {
-        snprintf(m->message, sizeof m->message, "%s", it->action == SHOP_DO_CAR ? "This is your current car" : "Already installed");
+    if (shop_choice_already_fitted(it->action, shop_item_fitted(it))) {
+        snprintf(m->message, sizeof m->message, "Already installed");
         return;
     }
     if (it->locked) { snprintf(m->message, sizeof m->message, "%s", it->why[0] ? it->why : "Locked"); return; }
@@ -712,10 +713,10 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
         snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
         if (writable) { cam_mkdir_parents(file); if (!career_save(career, file))
             fprintf(stderr, "Career: could not write %s\n", file); }
-    } else snprintf(m->message, sizeof m->message, "Installed");
+    } else snprintf(m->message, sizeof m->message, "%s", it->action == SHOP_DO_CAR ? "This is your current car" : "Installed");
     printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label,
            result == CAREER_BUY_DONE ? "bought" : "fitted");
-    if (it->action == SHOP_DO_CAR) g_shop_car_chosen = 1;
+    if (it->action == SHOP_DO_CAR) { g_shop_car_chosen = 1; g_shop_car_committed = it->a; }
 }
 #include <sys/stat.h>
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
@@ -9016,12 +9017,15 @@ int main(int argc, char **argv) {
         {
             static int entry_car = -1, was_open;
             int open = shop_ui_is_open(shop_ui) && shop_menu.open && (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE);
-            if (open && !was_open) { entry_car = g_dbg.sel_car; g_shop_car_chosen = 0; }
+            if (open && !was_open) { entry_car = g_dbg.sel_car; g_shop_car_committed = entry_car; g_shop_car_chosen = 0; }
             if (open) {
                 int f = shop_ui_focus_item(shop_ui);
                 if (f >= 0 && shop_menu.item[f].action == SHOP_DO_CAR && shop_menu.item[f].a != g_dbg.sel_car && g_shop_want_car < 0)
                     g_shop_want_car = shop_menu.item[f].a;
-            } else if (was_open && !g_shop_car_chosen && entry_car >= 0 && entry_car != g_dbg.sel_car) g_shop_want_car = entry_car;
+            } else if (was_open) {
+                int restore = shop_car_on_close(entry_car, g_shop_car_chosen, g_shop_car_committed, g_dbg.sel_car, g_shop_want_car);
+                if (restore >= 0) g_shop_want_car = restore;
+            }
             if (!open && was_open) g_shop_car_chosen = 0;
             was_open = open;
         }
