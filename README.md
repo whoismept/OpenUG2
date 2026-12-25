@@ -38,7 +38,8 @@ The source build is named `nfsu2`. Downloaded previews are named `openug2`
 | `Esc` | Pause or resume |
 | `1` | Open the developer menu in a debug build |
 
-The game starts in free roam. See the [playing guide](docs/PLAYING.md) for
+The game opens on the original title and main menu; Career starts or resumes
+free roam. See the [playing guide](docs/PLAYING.md) for
 starting a race, choosing a car, and using the customization menu.
 
 ## Explore and contribute

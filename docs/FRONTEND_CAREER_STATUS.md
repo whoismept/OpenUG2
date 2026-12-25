@@ -161,6 +161,15 @@ The PC language files have a 16-byte string-table header; the reader accepted on
 the 32-byte form, so every authored screen showed its English fallback texts. Both
 forms are read now.
 
+The minimum payload is checked against the selected form: 532 bytes for the PC
+16-byte header, or 548 for the named 32-byte header, including the code-map
+length and all 256 map entries. Small valid PC tables must not be rejected by
+the named form's larger minimum. `test_compact_pc_string_table` covers a
+one-entry table and an empty table using synthetic bytes. Local read-only
+inspection of `/opt/nfsu2/LANGUAGES/English.bin` confirmed header `0x10` and
+3,925 entries; the current loader resolves all 3,925. This is local validation,
+separate from the sandbox collector's gameplay checks.
+
 ## Title, main menu and career start
 
 The game opens on the front end (`src/main_menu.c`), built from the authored
@@ -218,8 +227,15 @@ retail front-end music and camera animation.
 are not decoded unlock counters, and its opening-car/district information is not
 an implementation contract for these screen transitions.
 
-Runtime inspection requires an explicit, reviewed original-UI entry in the
-sandbox collector. The current collector's gameplay entries are not UI entries;
-keep their executable, scene names and result meanings intact. Synthetic parser
-and state tests can proceed locally without game data while that runtime
-contract remains unavailable.
+Local inspection can use the game's existing capture mode with a read-only
+installation, for example on ug2-ctl:
+
+```sh
+xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ./nfsu2 /opt/nfsu2 --no-career \
+  --menu 1 --resolution 640x480 --frames 60 --shot /tmp/frontend-main.png
+```
+
+`--menu 0` selects the title and `--menu 2` the career menu. Full sandbox
+comparisons still use the collector's reviewed entries. A frontend collector
+entry must be added explicitly; retain the game executable, gameplay scene
+names and result meanings of the current entries.
