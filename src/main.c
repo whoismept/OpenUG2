@@ -8207,6 +8207,8 @@ int main(int argc, char **argv) {
                     if (nvista) vista_far *= 2.5f;
                     trackname = next_track; seltrack = requested;
                     g_offer_dirty = 1;
+                    /* The HUD borrows this city's nav graph for its map bakes; the old one was freed above. */
+                    if (hud) city_map_apply(hud, &scene, &world.city, trackname, city_map_size);
                     resident_args.trackname = trackname;
                     resident_args.scenery_event=resident_scenery_applied=scenery_preview_set?scenery_event:-1;
                     memcpy(spawn, next_spawn, sizeof spawn);
