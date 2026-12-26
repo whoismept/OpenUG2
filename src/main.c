@@ -7724,7 +7724,7 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
                 char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
                 g_career_race_ev = g_offer_ev[race_near];
                 printf("Career: offered %s\n", x->name);
                 continue;
@@ -9138,7 +9138,7 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
                 char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
                 g_career_race_ev = g_offer_ev[race_near];
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 shop_open_opt = -1000;   /* once */
@@ -9151,7 +9151,7 @@ int main(int argc, char **argv) {
                 shop_notice = notice;
             } else if (race_near >= 0 && race_near < g_offer_n && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %.40s" : "STOP TO ENTER %.40s",
-                         world.city.ev[g_offer_world[race_near]].info.name);
+                         world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
                 shop_notice = notice;
             }
         }
