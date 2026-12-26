@@ -55,7 +55,8 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c
+SRC += src/hud_race.c src/touch_controls.c
+HDRS += src/touch_controls.h
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
@@ -907,3 +908,9 @@ dir-scan-test: tools/dir_scan_test.c src/dir_scan.h
 data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
+
+touch-controls-test: tools/touch_controls_test.c src/touch_controls.c src/touch_controls.h $(CONTROLS_SRC) $(CONTROLS_HDR) src/controls_sdl.c src/settings.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DTC_TEST_RENDER $(SDL_CFLAGS) -Isrc tools/touch_controls_test.c src/touch_controls.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/touch_controls_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
+	SDL_VIDEODRIVER=dummy ./build/touch_controls_test
+.PHONY: touch-controls-test
