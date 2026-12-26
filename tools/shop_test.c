@@ -205,6 +205,18 @@ int main(int argc, char **argv) {
         CHECK(shop_price_book(d, (long)sizeof d, &b) == 1 && !b.have_perf, "a malformed performance table is ignored");
     }
     /* career progress and unlocks */
+    {   /* a career row that is not kept (stage 9) must not leave its tracks to the next one */
+        static ShopCareer c; unsigned char d[8 + 8 + 32 + 8 + 136 * 2 + 8 + 160] = {0}; uint32_t w; long o = 8;
+        w = 0x80034A10u; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4);
+        w = 0x34A1Du; memcpy(d + o, &w, 4); w = 32; memcpy(d + o + 4, &w, 4); memcpy(d + o + 8, "ROW", 4); o += 8 + 32;
+        w = 0x34A11u; memcpy(d + o, &w, 4); w = 136 * 2; memcpy(d + o + 4, &w, 4);
+        unsigned char *a = d + o + 8, *b = a + 136; o += 8 + 136 * 2;
+        a[55] = 9; a[126] = 4; for (int t = 0; t < 4; t++) a[24 + 4*t] = (unsigned char)(11 + t);
+        b[55] = 1; b[126] = 1; b[24] = 21;
+        w = 0x34A12u; memcpy(d + o, &w, 4); w = 160; memcpy(d + o + 4, &w, 4);
+        CHECK(shop_career_read(d, (long)sizeof d, &c) && c.nev == 1 && c.ev[0].ntrack == 1 && c.ev[0].track[0] == 21,
+              "a skipped career row leaves nothing in the next");
+    }
     {
         static unsigned char d[8 + 8 + 32 + 8 + 136 * 3 + 8 + 160];
         uint32_t w; long o = 0;

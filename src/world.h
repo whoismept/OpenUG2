@@ -96,6 +96,10 @@ typedef struct {
     WRace race;
 } WorldCity;
 
+static inline const char *world_event_caption(const WorldCity *city, int index, const char *fallback) {
+    return index >= 0 && index < city->nev ? city->ev[index].info.name : fallback;
+}
+
 typedef struct {
     WorldNeighborhood neighborhood;
     WorldCity city;

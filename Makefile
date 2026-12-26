@@ -72,6 +72,11 @@ shop-transaction-test: tools/shop_transaction_test.c tools/shop_transaction_chec
 	$(CC) $(CFLAGS) -Isrc -I$(SHOP_TEST_DIR) tools/shop_transaction_test.c -o $(SHOP_TEST_DIR)/shop_transaction_test -lm
 	./$(SHOP_TEST_DIR)/shop_transaction_test $(SHOP_TEST_DIR)
 .PHONY: shop-transaction-test
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
