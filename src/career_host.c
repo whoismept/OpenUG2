@@ -30,18 +30,19 @@ CareerHost *ch_load(const FeProfile *p, const char *name) {
     int ok = fep_directory(p, name, h->directory, sizeof h->directory);
     ok = ok && snprintf(h->career_file, sizeof h->career_file, "%s/career.sav", h->directory) < (int)sizeof h->career_file;
     ok = ok && snprintf(h->garage_file, sizeof h->garage_file, "%s/garage.sav", h->directory) < (int)sizeof h->garage_file;
+    ok = ok && snprintf(h->custom_file, sizeof h->custom_file, "%s/custom.sav", h->directory) < (int)sizeof h->custom_file;
     ok = ok && snprintf(h->laps_file, sizeof h->laps_file, "%s/laps.sav", h->directory) < (int)sizeof h->laps_file;
-    if (ok) ok = readable(h->career_file) && readable(h->garage_file) && readable(h->laps_file);
+    if (ok) ok = readable(h->career_file) && readable(h->garage_file) && readable(h->custom_file) && readable(h->laps_file);
     if (ok) {
-        const char *files[] = { h->career_file, h->garage_file, h->laps_file };
-        for (int i = 0; ok && i < 3; i++) {
+        const char *files[] = { h->career_file, h->garage_file, h->custom_file, h->laps_file };
+        for (int i = 0; ok && i < 4; i++) {
             char tmp[520]; snprintf(tmp, sizeof tmp, "%s.tmp", files[i]);
             ok = readable(tmp);
         }
     }
     if (ok) {
         h->saved = career_load(&h->career, h->career_file);
-        ok = h->saved >= 0 && garage_load(&h->garage, h->garage_file) >= 0 && lap_records_load(&h->laps, h->laps_file) >= 0;
+        ok = h->saved >= 0 && garage_load(&h->garage, h->garage_file) >= 0 && garage_load(&h->custom, h->custom_file) >= 0 && lap_records_load(&h->laps, h->laps_file) >= 0;
     }
     if (!ok) { free(h); return NULL; }
     return h;
@@ -58,9 +59,9 @@ int ch_change(FeProfile *p, const char *name, int operation, const ChBinding *b)
     int ok = cx_profile(b->input, controls, operation != CH_DELETE);
     if (operation == CH_DELETE) { if (ok) ok = fep_delete(p, name); }
     else if (ok) {
-        *b->career = next->career; *b->garage = next->garage; *b->laps = next->laps;
+        *b->career = next->career; *b->garage = next->garage; *b->laps = next->laps; *b->custom = next->custom;
         strcpy(b->career_file, next->career_file); strcpy(b->garage_file, next->garage_file);
-        strcpy(b->laps_file, next->laps_file); *b->saved = next->saved;
+        strcpy(b->laps_file, next->laps_file); strcpy(b->custom_file, next->custom_file); *b->saved = next->saved;
         strcpy(p->active, name);
         if (!fep_remember(p)) fprintf(stderr, "Profiles: could not remember selection.\n");
     }

@@ -33,10 +33,10 @@
 #include "fe_profile.h"
 
 typedef struct MainMenu MainMenu;
-enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_TEXT_ACCEPT };
+enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_DELETE, MM_TEXT_ACCEPT };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
                MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
-typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE,
+typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE, MM_DELETE_CAR,
                MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
@@ -45,7 +45,14 @@ typedef struct {
     int circuit, traffic;   /* driven in laps; its races have traffic */
     char best[16];          /* the player's best lap, empty when there is none */
 } MmTrack;
-typedef struct { char name[32]; float stat[3]; int has_stat; } MmCar;   /* stat: acceleration, top speed, handling, 0..1 */
+typedef struct {
+    char name[32];
+    float stat[3]; int has_stat;   /* acceleration, top speed, handling, 0..1 */
+    int career, custom;            /* the career owns it; it has a setup from Customize */
+} MmCar;
+/* The filters of the car screens, turned with Up and Down. Quick Race has all three; Customize the first two,
+ * where Stock Cars are those not customized yet. A filter without cars is passed over. */
+enum { MM_CARS_STOCK, MM_CARS_MINE, MM_CARS_CAREER, MM_CAR_FILTERS };
 
 /* Quick Race's settings, each an index into the texts its row shows. */
 #define MM_MAX_LAPS 10
@@ -73,6 +80,8 @@ void main_menu_open(MainMenu *m, MmScreen first, int saved_career);
 void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car);
 void main_menu_set_race(MainMenu *m, MmRace *race);   /* lent by the host, edited in place; without it the option screens are left out */
 int  main_menu_car(const MainMenu *m);              /* the car screens and Customize: the car shown, else -1 */
+int  main_menu_car_filter(const MainMenu *m);       /* MM_CARS_*: how the chosen car is to stand */
+void main_menu_cars_changed(MainMenu *m);           /* the host changed career or custom while the menu is open */
 int  main_menu_shop(const MainMenu *m);             /* Customize: the shop (shop.h's kind) chosen or in focus, else -1 */
 int  main_menu_track(const MainMenu *m);            /* the chosen track's id, 0 before one was chosen */
 int  main_menu_is_open(const MainMenu *m);
@@ -85,7 +94,7 @@ int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
 /* Advances the screens; returns what the player chose. The menu has closed for every action except the
- * option and profile actions: the option screens and profile host requests keep the menu open. */
+ * option, customized-car deletion and profile actions: these host requests keep the menu open. */
 MmAction main_menu_update(MainMenu *m, float seconds);
 void main_menu_draw(MainMenu *m, int width, int height);
 const char *main_menu_status(const MainMenu *m);

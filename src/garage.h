@@ -74,6 +74,13 @@ static GarageFit *garage_fit(Garage *g, const char *car) {
     return f;
 }
 
+static int garage_remove(Garage *g, const char *car) {   /* 1 when the car had a record */
+    GarageFit *f = garage_find(g, car);
+    if (!f) return 0;
+    *f = g->fit[--g->n];
+    return 1;
+}
+
 /* A body kit replaces the slots it covers, as the engine does. */
 static void garage_set_kit(GarageFit *f, int kit) {
     if (!f) return;

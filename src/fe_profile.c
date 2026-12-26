@@ -121,7 +121,7 @@ int fep_delete(FeProfile *p, const char *name) {
     if (!p->writable || !name || same_name(name, p->active) || same_name(name, FEP_LEGACY) ||
         !fep_directory(p, name, dir, sizeof dir)) return 0;
     /* Preflight all children before removing anything; unknown files are retained. */
-    const char *files[] = { "career.sav", "garage.sav", "laps.sav", "controls.ini" };
+    const char *files[] = { "career.sav", "garage.sav", "custom.sav", "laps.sav", "controls.ini" };
     DIR *d = opendir(dir); if (!d) return 0;
     struct dirent *e; int ok = 1;
     for (;;) {
@@ -129,7 +129,7 @@ int fep_delete(FeProfile *p, const char *name) {
         if (!e) { if (errno) ok = 0; break; }
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         int known = !strcmp(e->d_name, "OPENUG2");
-        for (int i = 0; i < 4; i++) known |= !strcmp(e->d_name, files[i]);
+        for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) known |= !strcmp(e->d_name, files[i]);
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
         if (!known || entry(path, !strcmp(e->d_name, "OPENUG2")) != 1) ok = 0;
     }
@@ -148,7 +148,7 @@ int fep_delete(FeProfile *p, const char *name) {
         if (!ok) return 0;
     }
     if (st_profile_status(dir, "OPENUG2") == ST_OK && st_profile_delete(dir, "OPENUG2") != ST_OK) return 0;
-    for (int i = 0; i < 4; i++) {
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         snprintf(path, sizeof path, "%s/%s", dir, files[i]);
         if (remove(path) && errno != ENOENT) return 0;
     }
