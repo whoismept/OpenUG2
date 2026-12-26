@@ -88,6 +88,15 @@ void music_player_mode(MusicPlayer *p, MusicMode mode)
     SDL_AtomicSet(&p->volume, (int)(p->gain[mode] * 32768));
     flush(p); next_song(p);
 }
+void music_player_play(MusicPlayer *p, int song)
+{
+    if (!p || song < 0 || song >= ST_TRAX_COUNT || SDL_AtomicGet(&p->paused)) return;
+    flush(p);
+    music_stream_close(p->stream); p->stream = NULL; p->song = -1;
+    p->stream = music_stream_open(&p->file, music_song_stream(&p->file, song), &p->rate, &p->channels);
+    if (p->stream) { p->song = song; p->serial++; p->phase = 0; p->previous = p->current = 0; }
+    else next_song(p);
+}
 void music_player_pause(MusicPlayer *p, int paused) { if (p) SDL_AtomicSet(&p->paused, !!paused); }
 int music_player_song(const MusicPlayer *p) { return p ? p->song : -1; }
 unsigned music_player_serial(const MusicPlayer *p) { return p ? p->serial : 0; }

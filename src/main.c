@@ -8099,7 +8099,7 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
-        music_player_pause(music, pause_frame || pending_car >= 0 || pending_track >= 0);
+        music_player_pause(music, (pause_frame && !pause_menu_trax_open(pause_menu)) || pending_car >= 0 || pending_track >= 0);
         if (pending_car >= 0) {
             sim_reset=1;
             int requested = pending_car;
@@ -9443,7 +9443,8 @@ int main(int argc, char **argv) {
 #ifdef OPENUG2_MENU
             || frontend_open
 #endif
-        , pause_frame || pending_car >= 0 || pending_track >= 0);
+        , (pause_frame && !pause_menu_trax_open(pause_menu)) || pending_car >= 0 || pending_track >= 0);
+        music_player_play(music, pause_menu_take_song(pause_menu));
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();

@@ -26,7 +26,97 @@ static FeAction settle_ms(PauseMenu *p, int ms) {
 }
 static const char *view_name(const PauseMenu *p) { return p->scr.loaded ? p->scr.name : "(none)"; }
 
+static void trax_view_checks(void) {
+    Pkg *pkg = calloc(1, sizeof *pkg); assert(pkg);
+    const uint32_t row_keys[] = {0xe454e9a5u, 0x66646fc4u, 0x2890c8afu, 0x77bd189eu,
+        0xf3ebdc4eu, 0xde635f7cu, 0x7bcd6704u, 0x7c51b6d7u};
+    for (int i = 0; i < FTX_ROWS; i++) for (int k = 0; k < 8; k++) {
+        float x = k == 6 ? -250 : k == 7 ? 220 : 1000;
+        UgFngObject *o = add(pkg, UG_OBJ_TEXT, NULL, x, 80 * i - 100, 10, 10);
+        o->name_hash = row_keys[k] + (uint32_t)i;
+    }
+    const uint32_t keys[] = {0xca74a2fau, 0xcf6f0439u, 0xaba93d3fu, 0x444969fdu,
+        0x444969feu, 0x3fbb7a4eu, 0x688a1551u, 0x00163bdbu};
+    for (int k = 0; k < 8; k++) {
+        UgFngObject *o = add(pkg, UG_OBJ_TEXT, NULL, k == 1 ? -200 : k == 2 ? 200 : 1000,
+                             k == 1 || k == 2 ? -180 : 1000, 10, 100);
+        o->name_hash = keys[k];
+    }
+    finish(pkg);
+    GvScreen screen = {0}; screen.handler = -1; screen.loaded = 1;
+    assert(ug_scene_init(&screen.scene, &pkg->pk, NULL)); ug_scene_update(&screen.scene, 0);
+    StProfile profile = {0}; st_profile_defaults(&profile, 0);
+    FeTrax t; ftx_open(&t, &profile); assert(ftx_bind(&t, &screen));
+    ChyronSong songs[CHYRON_SONGS] = {0};
+    strcpy(songs[0].text[0], "Test title"); strcpy(songs[0].text[1], "Test artist");
+    strcpy(songs[0].text[2], "Test album"); ftx_sync(&t, songs);
+    assert(!strcmp(screen.scene.nodes[t.number[0]].text_override, "01"));
+    assert(!strcmp(screen.scene.nodes[t.title[0]].text_override, "\"Test title\""));
+    assert(!strcmp(screen.scene.nodes[t.artist[0]].text_override, "Test artist"));
+    assert(!strcmp(screen.scene.nodes[t.album[0]].text_override, "Test album"));
+    assert(!strcmp(screen.scene.nodes[t.mode[0]].text_override, "All"));
+    assert(ftx_tap(&t, -250, -100) == 1 && t.entry[0].mode == 2);
+    assert(ftx_tap(&t, 0, -100) == 2);
+    assert(ftx_tap(&t, -200, -180) == 1 && !t.order);
+    ftx_grab(&t); ftx_move(&t, 1); assert(profile.trax[1].track == 0);
+    ug_scene_free(&screen.scene); screen.loaded = 0;
+    assert(!ftx_tap(&t, -200, -180) && !ftx_tap(&t, 0, -100));
+    assert(!ftx_bind(&t, &screen) && !t.scr);
+    free(pkg);
+}
+
+static void trax_checks(void) {
+    trax_view_checks();
+    PauseMenu *p = calloc(1, sizeof *p);
+    CxInput cx = {0}; StProfile profile = {0}, loaded;
+    st_profile_defaults(&profile, 0); strcpy(profile.name, "OPENUG2");
+    cx.profile = &profile; cx.have_root = cx.profile_writable = 1;
+    strcpy(cx.profile_root, "build/scratch/trax-test");
+    strcpy(cx.config_path, "build/scratch/trax-test-controls.ini");
+    cx.keyboard_writable = 1; p->cx = &cx; p->open = 1;
+    pause_open_hub(p); pause_views_update(p, 0);
+    for (int i = 0; i < 4; i++) pause_key(p, PMK_RIGHT);
+    assert(om_hub_entry_of(&p->options, 4)->page == 5);
+    pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
+    assert(pause_menu_trax_open(p) && p->trax.focus == 0);
+    ftx_move(&p->trax, -1); assert(p->trax.focus == 0);
+    for (int i = 0; i < ST_TRAX_COUNT; i++) ftx_move(&p->trax, 1);
+    assert(p->trax.focus == ST_TRAX_COUNT - 1 && p->trax.top == ST_TRAX_COUNT - FTX_ROWS);
+    ftx_mode(&p->trax, 1); assert(p->trax.entry[p->trax.focus].mode == 0);
+    ftx_mode(&p->trax, 1); assert(p->trax.entry[p->trax.focus].mode == 1);
+    ftx_mode(&p->trax, 1); assert(p->trax.entry[p->trax.focus].mode == 2);
+    ftx_mode(&p->trax, 1); assert(p->trax.entry[p->trax.focus].mode == 3);
+    ftx_order(&p->trax); assert(p->trax.order == 0);
+    ftx_grab(&p->trax); ftx_move(&p->trax, 1); assert(p->trax.focus == ST_TRAX_COUNT - 1);
+    ftx_move(&p->trax, -1); assert(profile.trax[ST_TRAX_COUNT-2].track == ST_TRAX_COUNT-1);
+    assert(profile.audio.trax_order == 0);
+    ftx_mode(&p->trax, 1); pause_key(p, PMK_START);
+    assert(pause_menu_update(p, .4f) == FE_ACTION_RESUME);
+    assert(profile.trax[ST_TRAX_COUNT-2].mode == 3);
+    p->open = 1; pause_open_hub(p); pause_views_update(p, 0);
+    for (int i = 0; i < 4; i++) pause_key(p, PMK_RIGHT);
+    pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
+    pause_key(p, PMK_RIGHT); pause_key(p, PMK_ACCEPT);
+    assert(pause_menu_take_song(p) == (int)profile.trax[0].track);
+    assert(pause_menu_take_song(p) == -1);
+    pause_key(p, PMK_BACK); pause_menu_update(p, .4f);
+    assert(p->options.screen == OM_SCREEN_HUB);
+    assert(st_profile_load(cx.profile_root, "OPENUG2", &loaded) == ST_OK);
+    assert(loaded.trax[0].mode == 0 && loaded.trax[ST_TRAX_COUNT-2].track == ST_TRAX_COUNT-1);
+    OmConfig front; om_config_default(&front, OM_CTX_FRONTEND); front.profile = &profile;
+    om_open_frontend_hub(&p->options, &front, NULL, NULL, NULL); p->front = p->open = 1;
+    pause_views_update(p, 0);
+    for (int i = 0; i < 4; i++) pause_key(p, PMK_RIGHT);
+    pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
+    assert(pause_menu_trax_open(p) && p->options.cfg.ctx == OM_CTX_FRONTEND);
+    pause_key(p, PMK_START); assert(!p->options.exiting);
+    pause_key(p, PMK_LEFT); assert(p->trax.entry[0].mode == 3);
+    om_close(&p->options); assert(profile.trax[0].mode == 0);
+    pause_drop_view(p); free(p);
+}
+
 static void options_checks(void) {
+    trax_checks();
     /* without settings the catalogue has no Options entry: Return to Explore Mode, Replay, Quit */
     PauseMenu *plain = (PauseMenu *)calloc(1, sizeof *plain);
     plain->assets.main_face = -1;

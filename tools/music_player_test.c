@@ -79,6 +79,19 @@ int main(void)
     assert(music_player_serial(p) == ++serial);
     memset(samples, 0, sizeof samples); render(p, samples, 1); music_player_pump(p); render(p, samples, 32);
     assert(samples[31] > 4000 && samples[31] < 4100);
+    music_player_pause(p, 1); music_player_play(p, 7); assert(music_player_song(p) == 3);
+    music_player_pause(p, 0); music_player_play(p, 7); assert(music_player_song(p) == 7);
+    assert(music_player_serial(p) == ++serial);
+    memset(samples, 0, sizeof samples); render(p, samples, 1); music_player_pump(p); render(p, samples, 32);
+    assert(samples[31] > 8000 && samples[31] < 8100);
+    for (int i = 0; i < 64; i++) render(p, samples, 1024);
+    empty = 1; music_player_pump(p); empty = 0;
+    assert(music_player_song(p) == 3); /* end of preview returns to world playlist */
+    serial = music_player_serial(p);
+    music_player_play(p, -1); music_player_play(p, ST_TRAX_COUNT);
+    assert(music_player_song(p) == 3 && music_player_serial(p) == serial);
+    only_song = 3; music_player_play(p, 7); only_song = -1;
+    assert(music_player_song(p) == 3 && music_player_serial(p) == ++serial);
     profile.audio.master = 0; music_player_configure(p, &profile);
     memset(samples, 0, sizeof samples); render(p, samples, 32); assert(!samples[31]);
     profile.audio.master = 1; music_player_configure(p, &profile);

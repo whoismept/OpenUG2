@@ -11,6 +11,7 @@ void music_player_destroy(MusicPlayer *p);
 void music_player_configure(MusicPlayer *p, const StProfile *profile);
 void music_player_mode(MusicPlayer *p, MusicMode mode);
 void music_player_pause(MusicPlayer *p, int paused);
+void music_player_play(MusicPlayer *p, int song);
 /* Main thread only: reads files, decodes and fills the single-producer ring. */
 void music_player_pump(MusicPlayer *p);
 /* Host frame hook: apply settings, choose the list and preserve paused playback. */
