@@ -684,6 +684,48 @@ car textures may be raw BGRA, DXT1, DXT3 or DXT5 after decompression. Decoders
 populate `N2Tex.rgb` and retain a separate alpha plane only when at least one
 pixel is not fully opaque.
 
+**Streamed indexed texture slots (UI reader).** The image and palette fields
+share an origin: within a decoded image slot, the palette starts at `P - I`,
+where `P` is its stored palette offset and `I` its stored image offset. This
+interpretation was first learned from original-program disassembly. Independent
+read-only local inspection supports the displacement: 85 streamed packs,
+58,637 decoded slots with matching declared sizes, and 55,443 key-verified
+indexed records. Each has a 1,024-byte palette and an image extent equal to
+width × height summed over its mip levels. Of these, 27,746 carry the UI
+reader's P8 tag; the other 27,697 have the same size identity and palette layout.
+All 55,443 place the complete palette before the trailing record without
+pixel overlap. No asset contents are reproduced; file occurrences are counted
+without deduplication.
+
+Twelve slots have no matching key at the tested record position and remain
+unclassified. Every slot declares the same header distance, so that field does
+not resolve them. Six of those slots produce apparent palette extents at the
+assumed record position. The table retains these six candidates for transparency;
+they are excluded from the format conclusion. No texture-pack chunk region was
+truncated; nine malformed regions were outside texture packs.
+
+For each candidate below, positions are relative to the decoded image start;
+`S` is the declared image extent and `B` the start of the trailing record.
+Counts cover all 55,449 apparent palette declarations, including the six
+unclassified candidates. “In body” requires the complete declared palette before
+`B`; “mip end” means its start equals the dimension-derived 8-bit mip sum.
+
+| Palette start hypothesis | In body | Ends at record | Intersects pixels | At mip end |
+|---|---:|---:|---:|---:|
+| Shared origin: `P - I` | 55,443 | 55,443 | 6 | 27 |
+| Relative to image start: `P` | 31 | 31 | 2 | 0 |
+| Relative to image end: `S + P` | 0 | 0 | 0 | 0 |
+| Backward from image end: `S - P` | 0 | 0 | 37 | 0 |
+| Relative to trailing record: `B + P` | 0 | 0 | 2 | 0 |
+| Backward from trailing record: `B - P` | 31 | 0 | 34 | 0 |
+
+The shared-origin displacement leaves a gap after the mip data in 55,416 verified
+records; the recorded position must be retained. These relationships cannot
+identify the absolute common origin, so they do not distinguish a pack base
+from another shared base. The public-reference notes below cite Nikki for header
+fields, but do not independently establish streamed offset semantics. Runtime
+appearance and the twelve unclassified slots remain outside this conclusion.
+
 **Track TPK (uncompressed table).** Header block `0xb3310000` holds fixed
 `0x7c`-byte records. The record is the NFSU2 texture header (per the Nikki
 library, minus a `0x0C` padding prefix that this in-place variant omits):

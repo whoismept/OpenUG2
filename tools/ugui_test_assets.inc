@@ -256,6 +256,59 @@ static void test_tpk_slots(void) {
     free(bin);
 }
 
+static void slot_put32(uint8_t *p, uint32_t v) {
+    for (unsigned i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8*i));
+}
+static void test_tpk_slot_palette(void) {
+    /* Synthetic indexed image with three mip levels and a palette after the
+     * indices. Moving the pack origin must not change any decoded pixels. */
+    enum { IMAGE = 21, BODY = IMAGE + 1024, DECODED = BODY + 156 };
+    for (int variant = 0; variant < 9; variant++) {
+        uint8_t decoded[DECODED] = {0}, encoded[DECODED * 2] = {0};
+        uint8_t *rec = decoded + BODY;
+        memset(decoded, 1, IMAGE);
+        memcpy(decoded + IMAGE + 4, "\x33\x22\x11\x44", 4);
+        uint32_t origin = variant ? 0x123400u : 0;
+        uint32_t palette = origin + IMAGE;
+        if (variant == 2) palette = origin - 1;
+        if (variant == 3) palette++;
+        if (variant == 4) palette = UINT32_MAX;
+        if (variant == 6) palette = origin + BODY;
+        if (variant == 7) palette = origin;       /* aliases top-level pixels */
+        if (variant == 8) palette = origin + 16;  /* aliases only the mip tail */
+        slot_put32(rec + 48, origin);
+        slot_put32(rec + 52, palette);
+        slot_put32(rec + 56, IMAGE);
+        slot_put32(rec + 60, variant == 5 ? 0 : 1024);
+        rec[68] = rec[70] = 4;
+        rec[74] = UG_PF_P8; rec[78] = 3;
+        memcpy(encoded, "JDLZ", 4);
+        slot_put32(encoded + 8, DECODED);
+        size_t used = 16;
+        for (size_t i = 0; i < DECODED; i++) {
+            if (i % 8 == 0) encoded[used++] = 0;
+            if (i == 0) encoded[used++] = 0;
+            encoded[used++] = decoded[i];
+        }
+        slot_put32(encoded + 12, (uint32_t)used);
+        UgTexLib lib = {0};
+        lib.t = calloc(1, sizeof *lib.t);
+        CHECK(lib.t != NULL);
+        if (!lib.t) return;
+        lib.n = lib.cap = 1;
+        lib.t[0].comp = encoded; lib.t[0].comp_len = used;
+        const uint8_t *rgba = ug_texlib_pixels(&lib, 0);
+        CHECK((rgba != NULL) == (variant < 2));
+        if (rgba) {
+            for (int i = 0; i < 16; i++)
+                CHECK(!memcmp(rgba + 4*i, "\x11\x22\x33\x44", 4));
+        } else {
+            CHECK(lib.t[0].failed);
+        }
+        ug_texlib_free(&lib);
+    }
+}
+
 /* pixel-data base is found by alignment, not by skipping 0x11 filler (15.5) */
 static void test_tpk_data_base(void) {
     size_t len;
@@ -731,6 +784,7 @@ static void run_asset_tests(void) {
     RUN(test_bundle_vectors);
     RUN(test_tpk_table);
     RUN(test_tpk_slots);
+    RUN(test_tpk_slot_palette);
     RUN(test_tpk_data_base);
     RUN(test_font_chunk_and_layout);
     RUN(test_face_text_metrics);
