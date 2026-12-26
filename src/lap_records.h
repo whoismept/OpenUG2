@@ -13,7 +13,8 @@
 #include "save_replace.h"
 #include "save_text.h"
 
-#define LAP_RECORDS_MAX 256
+#define LAP_BACKWARD 10000       /* added to the track id for its reverse direction */
+#define LAP_RECORDS_MAX 512
 #define LAP_RECORDS_MAGIC "openug2-laps 1"
 typedef struct { int id; double seconds; } LapRecord;
 typedef struct { int n; LapRecord r[LAP_RECORDS_MAX]; } LapRecords;

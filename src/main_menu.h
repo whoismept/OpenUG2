@@ -43,7 +43,8 @@ typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OP
 typedef struct {
     int id, kind, metres;
     int circuit, traffic;   /* driven in laps; its races have traffic */
-    char best[16];          /* the player's best lap, empty when there is none */
+    int reverse;            /* can be driven backward */
+    char best[2][16];       /* the player's best lap forward and backward, empty when there is none */
 } MmTrack;
 typedef struct {
     char name[32];
@@ -62,6 +63,7 @@ typedef struct {
     int catch_up;           /* off, on */
     int laps;               /* count - 1, of up to MM_MAX_LAPS */
     int traffic;            /* none, low, medium, high */
+    int reverse;            /* forward, reverse; only where the track has it */
 } MmRace;
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */

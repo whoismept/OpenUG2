@@ -46,7 +46,7 @@ choose **Career**: **Resume Career** goes on with the saved career, **Start New
 Career** begins again with an empty bank and garage (it asks before it overwrites a
 saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
 and choose your first car there, free. **Quick Race** races any of the game's tracks in any
-car: choose the mode, the opponents and their difficulty, the track, its laps and traffic, and the car. It leaves the career alone, and the
+car: choose the mode, the opponents and their difficulty, the track, its laps, direction and traffic, and the car. It leaves the career alone, and the
 track list comes back after the result. **Customize** fits any car out in the four shops for free;
 Quick Race then offers it under My Cars, beside Stock Cars and Career Cars (Up / Down changes the filter),
 and the career's cars stay as they are. Delete removes a customized car. **Options** opens the same Audio, Display, Gameplay, Player
