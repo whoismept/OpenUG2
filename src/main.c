@@ -14221,5 +14221,8 @@ int main(int argc, char **argv) {
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
+#ifdef N2_IOS
+    exit(final_status);   /* SDL's UIKit host keeps the app open after main returns */
+#endif
     return final_status;
 }
