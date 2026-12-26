@@ -72,6 +72,16 @@ int main(void) {
     /* The +2 attribute byte is exposed as stored, not translated (S5-11). */
     assert(out.polygons[0].attribute==data[72+2] && out.polygons[1].attribute==data[104+2]);
     assert(out.polygons[1].attribute==(unsigned char)0x34 && out.polygons[1].metadata[2]==out.polygons[1].attribute);
+    /* Byte +3 flag 4: stored -127..127, stands for a barrier past any road. Without the flag the heights stay. */
+    memcpy(bad,data,size);f32(bad+8+8+24,-128);f32(bad+8+8+40,128);
+    u16(bad+72+4,0);for(int k=0;k<4;k++)u16(bad+72+24+2*k,(unsigned)(k==1 || k==2?127*256:-127*256));
+    UG2TrackCollision tall={0};
+    assert(ug2_track_collision_read(bad,size,&activation,NULL,&tall) && tall.polygons[0].corners[0][2]==-127 && tall.polygons[0].corners[1][2]==127);
+    bad[72+3]|=UG2_TC_ANY_HEIGHT;
+    assert(ug2_track_collision_read(bad,size,&activation,NULL,&tall));
+    for(int k=0;k<4;k++)assert(tall.polygons[0].corners[k][2]==(k==1 || k==2?UG2_TC_HEIGHT_LIMIT:-UG2_TC_HEIGHT_LIMIT));
+    assert(tall.polygons[1].corners[2][2]==12);
+    ug2_track_collision_free(&tall);
     float bounds[]={1.9f,-.2f,2.1f,.2f};assert(ug2_track_collision_read(data,size,&activation,bounds,&out));
     assert(out.count==1 && out.total==3 && out.polygons[0].source_offset==104);
     UG2TrackPolygon *saved=out.polygons;
