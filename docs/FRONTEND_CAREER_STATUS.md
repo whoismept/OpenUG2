@@ -179,12 +179,13 @@ and `UI_StartCareer.fng`. Both menus are the standard icon carousel
 (`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
 `gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
 Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
-language labels; only Career, Quick Race and Options work, so the others stay at the
+language labels; Career, Quick Race, Customize and Options work, the others stay at the
 carousel's disabled alpha and focus skips them. Options opens the pause menu's
 option screens through the front-end packages (`UI_OptionsMain.fng`, then
 `UI_Options.fng`, `UI_PC_Customize_Options.fng`, `UI_Options_PC_Controller.fng`)
-over the same backdrop, with Quit Game and Back on the PC bar; Audio and Player
-stay inert, as in the pause menu. With no saved graphics settings the screens
+over the same backdrop, with Quit Game and Back on the PC bar. Audio, Gameplay
+and Player edit the player's profile (PROVENANCE FE-04). Resolution lists the window
+sizes that fit the desktop and resizes the window at once (FE-05). With no saved graphics settings the screens
 start from the first run's detected preset instead of zeros. The Career screen lists Resume
 Career (when a career is saved), Start New Career and Load Career (disabled: the
 engine keeps no profiles). Escape goes back; on the Main Menu it asks

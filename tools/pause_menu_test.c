@@ -32,6 +32,29 @@ static void save_result_checks(void) {
     om_open(&p.options, &cfg, &gfx, &caps, &store, 0);
     om_input(&p.options, OM_IN_BACK); pause_menu_update(&p, 1.0f);
     assert(pause_menu_take_save_result(&p) == -1); /* controls failure beats later graphics success */
+    /* Make the real profile writer fail while the isolated controls store works. */
+    char root[] = "build/profile-notice-XXXXXX"; assert(mkdtemp(root));
+    const char *old_config = getenv("XDG_CONFIG_HOME");
+    char *saved_config = old_config ? strdup(old_config) : NULL;
+    assert(!setenv("XDG_CONFIG_HOME", root, 1));
+    CxInput input = {0}; StProfile profile; st_profile_defaults(&profile, 1);
+    cb_bindings_defaults(&input.b);
+    input.profile = &profile; input.have_root = input.profile_writable = 1;
+    assert(snprintf(input.profile_root, sizeof input.profile_root, "%s/blocked", root) < (int)sizeof input.profile_root);
+    FILE *blocked = fopen(input.profile_root, "wb"); assert(blocked && !fclose(blocked));
+    p.cx = &input;
+    p.options.events[p.options.nevents++] = OM_EV_PROFILE_CHANGED;
+    pause_menu_update(&p, 0); /* Audio, Gameplay and Player saves share this event. */
+    assert(pause_menu_take_save_result(&p) == -1);
+    assert(pause_menu_take_save_result(&p) == 0);
+    p.options.events[p.options.nevents++] = OM_EV_PROFILE_CHANGED;
+    pause_menu_update(&p, 0);
+    om_open(&p.options, &cfg, &gfx, &caps, &store, 0);
+    om_input(&p.options, OM_IN_BACK); pause_menu_update(&p, 1.0f);
+    assert(pause_menu_take_save_result(&p) == -1); /* profile failure beats graphics success */
+    p.cx = NULL;
+    if (saved_config) { assert(!setenv("XDG_CONFIG_HOME", saved_config, 1)); free(saved_config); }
+    else assert(!unsetenv("XDG_CONFIG_HOME"));
     st_reg_close(&store);
 }
 
