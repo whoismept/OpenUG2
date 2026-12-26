@@ -136,6 +136,7 @@ typedef struct OmConfig {
     int row1_label_has_caret;    /* localized "Car Reflection Update Rate" contains '^' (4.1) */
     int cpu_mhz;                 /* inputs of the performance level (SPEC 4.5) */
     double gpu_score;
+    const OmHostRow *resolution; /* optional: the window sizes of this machine, in place of the retail six */
     int *mouse_look;             /* optional OpenUG2 setting; host owns persistence */
     StProfile *profile;          /* optional: its Audio, Gameplay and Player options; edited in place */
     int *camera;                 /* optional: the driving camera (camera.h's option), on the Player page */

@@ -207,6 +207,7 @@ static void refresh_res_text(OptionsMenu *m) {
 static void build_display(OptionsMenu *m) {
     OmRow *r = add_row(m, OM_ROW_CHOICE, OM_ID_RESOLUTION, 0xA9A76BBAu, "Resolution");
     r->gfx = ST_GFX_RESOLUTION; r->vt = OM_VT_RESOLUTION; r->needs_reinit = 1;
+    if (m->cfg.resolution) { r->host = m->cfg.resolution; r->vt = OM_VT_NONE; }
     r = add_row(m, OM_ROW_SLIDER, OM_ID_LEVEL, 0xB55E7665u, "Level Of Detail");
     r->gfx = ST_GFX_PERF_LEVEL; r->min = 1; r->max = 5; r->needs_reinit = 1;
     add_row(m, OM_ROW_BUTTON, OM_ID_CUSTOMIZE, OM_KEY_TITLE_CUSTOMIZE, "Customize Display Settings");
@@ -543,7 +544,7 @@ static void row_adjust(OptionsMenu *m, int dir) {
         if(m->cfg.mouse_look)*m->cfg.mouse_look=!*m->cfg.mouse_look;
     } else if (r->host) {
         int n = r->host->ntext, was = om_row_value(m, m->list.focus);
-        int to = r->kind == OM_ROW_SLIDER ? clampi(was + (dir < 0 ? -1 : 1), 0, n - 1) : (was + (dir < 0 ? n - 1 : 1)) % n;
+        int to = r->kind == OM_ROW_SLIDER || r->id == OM_ID_RESOLUTION ? clampi(was + (dir < 0 ? -1 : 1), 0, n - 1) : (was + (dir < 0 ? n - 1 : 1)) % n;
         *r->host->value = to;
         const OmField *f = r->field;
         if (f && to != was) {                               /* in the profile at once: a volume is heard while it moves */
@@ -575,7 +576,7 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK || (r->host && r->kind==OM_ROW_CHOICE))row_adjust(m,1);
+    if(r->id==OM_ID_MOUSE_LOOK || (profile_page(m->screen) && r->kind==OM_ROW_CHOICE))row_adjust(m,1);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
         changed(m, r);
