@@ -45,7 +45,7 @@ UGUI_IMAGE_LIBS := $(shell pkg-config --libs libpng libcrypto)
 override CFLAGS += $(UGUI_CFLAGS)
 # engine modules: orchestrator + Renderer/Physics/AI/Audio/Resources/World
 GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
-SRC  := src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
+SRC  := src/nitro_flame.c src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
 HDRS := src/race_ai_source.h src/world_collision_rules.h src/world_collision.h src/race_log.h src/race.h src/traffic_heatmap.h src/asset_chunks.h src/car_config.h src/car_mod.h src/nfsu2.h src/render.h src/physics.h src/ai.h src/audio.h src/resource.h src/debug.h src/world.h src/world_instance.h src/world_resident.h src/world_mesh.h src/world_capture_policy.h src/world_group_reader.h src/world_scenery.h src/ground_motion.h src/hud.h src/hud_asset.h src/hud_texture.h src/hud_baseline.h src/hud_host.h src/rhi_gl_state.h src/rhi.h src/rhi_gl.h src/render_params.h src/camera.h src/tex_override.h
 HDRS += src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
 
@@ -54,7 +54,10 @@ GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_d
 GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
+HDRS += src/nitro_flame.h src/exhaust_flame_draw.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
+SRC += src/tyre_fx.c
+HDRS += src/tyre_fx_drive.h src/tyre_fx.h src/tyre_fx_draw.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
@@ -194,6 +197,14 @@ tire-marks-test: tools/tire_marks_test.c tools/test_json.h src/tire_marks.c src/
 	./build/tire_marks_test "$(TIRE_MARKS_VECTORS)"
 
 .PHONY: tire-marks-test
+
+# Synthetic emitter, per-wheel state and optional installed-bundle checks.
+TYRE_FX_DATA ?=
+tyre-fx-test: src/tyre_fx_drive.h tools/tyre_fx_test.c src/tyre_fx.c src/tyre_fx.h src/nitro_flame.c src/nitro_flame.h src/asset_chunks.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/tyre_fx_test.c src/tyre_fx.c src/nitro_flame.c -o build/tyre_fx_test -lz -lm
+	./build/tyre_fx_test "$(TYRE_FX_DATA)"
+.PHONY: tyre-fx-test
 
 # GL regression of the mark pass (SPEC TM-15): hidden SDL/GL window, no game data.
 tire-marks-render-test: tools/tire_marks_render_test.c tools/test_json.h src/tire_marks.c src/tire_marks.h src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/render.h src/nfsu2.h src/generated_shaders.h
@@ -785,6 +796,18 @@ drive-presentation-test: tools/drive_presentation_test.c src/drive_presentation.
 	$(CC) $(CFLAGS) -Isrc tools/drive_presentation_test.c src/body_response.c src/contact.c src/resistance.c src/braking.c -o build/drive_presentation_test -lm
 	./build/drive_presentation_test
 .PHONY: drive-presentation-test
+
+nitro-flame-test: tools/nitro_flame_test.c src/nitro_flame.c src/nitro_flame.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/nitro_flame_test.c src/nitro_flame.c -o build/nitro_flame_test -lm
+	./build/nitro_flame_test "$(FLAME_DATA)"
+.PHONY: nitro-flame-test
+
+exhaust-flame-test: tools/exhaust_flame_test.c tools/nitro_flame_test.c src/exhaust_flame_draw.h src/nitro_flame.c src/nitro_flame.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/exhaust_flame_test.c src/nitro_flame.c -o build/exhaust_flame_test -lm
+	./build/exhaust_flame_test
+.PHONY: exhaust-flame-test
 
 DRIVE_TEST_SRC := src/drive_stage1.c src/drive_contact.c src/body_response.c src/contact.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/physics.c
 tire-marks-drive-test: tools/tire_marks_drive_test.c tools/drive_stage5_test.c src/tire_marks.c src/tire_marks_drive.h $(DRIVE_TEST_SRC) $(HDRS)
