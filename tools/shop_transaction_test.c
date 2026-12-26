@@ -12,6 +12,7 @@ static struct {
     char body_kit_status[128];
 } g_dbg;
 static Garage g_garage, g_custom;
+static int g_fit_pending; static GarageFit g_fit_restore;
 static int g_custom_on = 1, g_customizing, g_fit_custom;
 static char g_custom_file[512];
 static int g_garage_on = 1, g_shop_car_chosen;
@@ -37,7 +38,7 @@ static void begin(int kit, int price, const char *key) {
     career_new(&career); career.money = 10000;
     career_new(&other); other.money = 9000;
     garage_new(&g_garage);
-    g_shop_txn = g_shop_txn_result = 0;
+    g_shop_txn = g_shop_txn_result = 0; g_fit_pending = g_fit_custom = 0;
     g_dbg.car_name = "CAR_A";
     g_dbg.body_kit_request = g_dbg.mod_request_slot = -1;
     shop_menu_begin(&menu, 0, SHOP_BODY);
@@ -87,7 +88,8 @@ int main(int argc, char **argv) {
     CHECK(other.money == 9000 && career.money == 10000 && !g_garage.n && !g_shop_txn, "foreign career cannot receive or pay for request");
     begin(0, 600, "TEST/FOREIGN-PENDING"); settle(&other);
     CHECK(other.money == 9000 && !g_garage.n && !g_shop_txn && g_dbg.mod_request_slot == -1, "foreign career discards unresolved engine request");
-    begin(0, 600, "TEST/RESET"); test_new_career(&career);
+    begin(0, 600, "TEST/RESET"); g_fit_pending = 5; test_new_career(&career);
+    CHECK(!g_fit_pending, "New Career discards the old setup still waiting to restore");
     CHECK(!g_shop_txn && g_dbg.mod_request_slot == -1, "New Career clears request before replacing owner");
     g_shop_txn_result = 1; settle(&career);
     CHECK(career.money == 0 && !g_garage.n, "late result for removed owner has no effect");
@@ -115,6 +117,19 @@ int main(int argc, char **argv) {
     CHECK(garage_find(&g_custom, "CAR_A") && garage_find(&g_custom, "CAR_A")->parts[1] == 7 && !g_garage.n, "it lands in the Customize setup, not the career's");
     CHECK(career.money == 10000 && !g_shop_txn, "and costs nothing");
     { Garage disk; CHECK(garage_load(&disk, g_custom_file) == 1 && garage_find(&disk, "CAR_A"), "Customize setup saved to disk"); }
+    for (int custom = 0; custom < 2; custom++) {
+        g_customizing = custom; garage_new(&g_custom);
+        begin(0, 0, "");
+        GarageFit *fit = garage_fit(custom ? &g_custom : &g_garage, "CAR_A");
+        fit->kit = 1; fit->parts[1] = 2;
+        g_fit_restore = *fit; g_fit_pending = 5; g_fit_custom = custom;
+        g_shop_txn_result = 1; settle(&career);
+        CHECK(g_fit_pending == 5 && g_fit_restore.kit == 1 && g_fit_restore.parts[1] == 7,
+            "purchase updates delayed restore while keeping the rest of the saved setup");
+        test_car_loaded();
+        CHECK(!g_fit_pending, "loading another car cancels the previous car's delayed restore");
+    }
+    g_customizing = 0;
     CHECK(test_settles_before_menu, "completed install settles before New Career or menu action");
     CHECK(test_settles_at_shutdown && test_cancels_at_shutdown, "quit settles completed work and discards unresolved work");
     remove(career_file); remove(g_garage_file); remove(g_custom_file);

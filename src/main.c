@@ -665,6 +665,8 @@ static void shop_remember_car(const ShopItem *it, const char *car, int custom) {
     case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
     default: return;
     }
+    if (g_fit_pending && custom == g_fit_custom && !strcmp(g_fit_restore.car, car))
+        g_fit_restore = *f;
     const char *file = custom ? g_custom_file : g_garage_file;
     if (custom && !g_custom_on) return;   /* kept for this session only */
     cam_mkdir_parents(file);
@@ -8191,6 +8193,7 @@ int main(int argc, char **argv) {
                            swap starts the new car without that decal. */
                         clear_car_vinyl();
                         carname = next_car; selcar = requested; kit_cursor = 0;
+                        g_fit_pending = 0;
                         if(g_stage1_requested) {
                             stage1_drive_init(&g_stage1,&next_stage1,&next_resistance,0);
                             stage3_drive_brakes(&g_stage1,&next_brakes,0,0);
@@ -9285,6 +9288,7 @@ int main(int argc, char **argv) {
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
                 shop_cancel();
+                g_fit_pending = 0;
                 career_new(&career);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
