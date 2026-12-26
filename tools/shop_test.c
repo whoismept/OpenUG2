@@ -205,6 +205,18 @@ int main(int argc, char **argv) {
         CHECK(shop_price_book(d, (long)sizeof d, &b) == 1 && !b.have_perf, "a malformed performance table is ignored");
     }
     /* career progress and unlocks */
+    {   /* a career row that is not kept (stage 9) must not leave its tracks to the next one */
+        static ShopCareer c; unsigned char d[8 + 8 + 32 + 8 + 136 * 2 + 8 + 160] = {0}; uint32_t w; long o = 8;
+        w = 0x80034A10u; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4);
+        w = 0x34A1Du; memcpy(d + o, &w, 4); w = 32; memcpy(d + o + 4, &w, 4); memcpy(d + o + 8, "ROW", 4); o += 8 + 32;
+        w = 0x34A11u; memcpy(d + o, &w, 4); w = 136 * 2; memcpy(d + o + 4, &w, 4);
+        unsigned char *a = d + o + 8, *b = a + 136; o += 8 + 136 * 2;
+        a[55] = 9; a[126] = 4; for (int t = 0; t < 4; t++) a[24 + 4*t] = (unsigned char)(11 + t);
+        b[55] = 1; b[126] = 1; b[24] = 21;
+        w = 0x34A12u; memcpy(d + o, &w, 4); w = 160; memcpy(d + o + 4, &w, 4);
+        CHECK(shop_career_read(d, (long)sizeof d, &c) && c.nev == 1 && c.ev[0].ntrack == 1 && c.ev[0].track[0] == 21,
+              "a skipped career row leaves nothing in the next");
+    }
     {
         static unsigned char d[8 + 8 + 32 + 8 + 136 * 3 + 8 + 160];
         uint32_t w; long o = 0;
@@ -292,6 +304,8 @@ int main(int argc, char **argv) {
         Garage h; CHECK(garage_load(&h, "build/garage_spec.sav") == 1, "and loads");
         const GarageFit *r = garage_find(&h, "RX8");
         CHECK(r && r->spec[SPEC_TINT] == 9 && r->spec[SPEC_HEADLIGHT] == 4 && r->spec[SPEC_DOORS] == -1, "specialties kept");
+        garage_fit(&h, "MIATA"); garage_fit(&h, "A3");
+        CHECK(garage_remove(&h, "RX8") && !garage_find(&h, "RX8") && h.n == 2 && garage_find(&h, "MIATA") && garage_find(&h, "A3") && !garage_remove(&h, "RX8"), "a removed car leaves the others");
         FILE *o = fopen("build/garage_old.sav", "w");
         if (o) { fprintf(o, "openug2-garage 1\ncar MIATA kit -1 parts -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 wheel -1 -1 paint -1 0 0 0 neon -1 0 0 0 rim -1 0 0 0 vinyl -1 perf -1 -1\n"); fclose(o); }
         CHECK(garage_load(&h, "build/garage_old.sav") == 1 && garage_find(&h, "MIATA")->spec[0] == -1, "older garage files still load");

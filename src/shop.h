@@ -297,6 +297,7 @@ typedef struct { char title[40]; int first, count; char icon[24]; int cam; } Sho
 
 typedef struct {
     int open, site, kind;
+    int free;            /* the front end's Customize: nothing is sold, so no prices */
     int first_car;       /* car lot of the career's opening: a free first car, and no leaving without one */
     int ncat, nitem;
     ShopCategory cat[SHOP_MAX_CATS];
@@ -527,7 +528,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
             for (long r = 0; r + 136 <= nev && c->nev < SHOP_CAREER_EVENTS; r += 136) {
                 const unsigned char *b = ev + r;
                 ShopCareerEvent *x = &c->ev[c->nev];
-                memset(x, 0, sizeof *x);
+                memset(x, 0, sizeof *x);   /* a row that was not kept leaves nothing behind */
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
