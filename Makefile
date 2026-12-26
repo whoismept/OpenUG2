@@ -939,3 +939,10 @@ dir-scan-test: tools/dir_scan_test.c src/dir_scan.h
 data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
+
+# Headless navigation notifications for filtered cars and deletion.
+menu-sound-filter-test: tools/menu_sound_filter_test.c src/main_menu.c src/gui_view.c $(GUI_ART_SRC) $(UGUI_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/menu_sound_filter_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/menu_sound_filter_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm -lz
+	./build/menu_sound_filter_test
+.PHONY: menu-sound-filter-test
