@@ -59,6 +59,12 @@ SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
+LAN_SRC := src/lan.c
+SRC += $(LAN_SRC)
+HDRS += src/lan.h src/lan_race.h
+LAN_LIBS := $(if $(WINDOWS),-lws2_32)
+SDL_LIBS += $(LAN_LIBS)
+
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
@@ -332,6 +338,23 @@ race-ai-test: tools/race_ai_test.c src/ai.c src/world.c src/resource.c src/world
 race-events-check: tools/race_events_check.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_events_check.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/race_events_check $(SDL_LIBS) $(GL_LIBS) -lz -lm
+
+build/lan_test$(EXEEXT): tools/lan_test.c src/lan.c src/lan.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/lan_test.c -o $@ -lm $(LAN_LIBS)
+build/lan_race_test$(EXEEXT): tools/lan_race_test.c src/lan.c src/lan.h src/lan_race.h $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/lan_race_test.c -o $@ -lm $(SDL_LIBS)
+lan-test: build/lan_test$(EXEEXT) build/lan_race_test$(EXEEXT)
+	./build/lan_test$(EXEEXT) --no-sockets
+	./build/lan_race_test$(EXEEXT)
+lan-socket-test: build/lan_test$(EXEEXT)
+	./build/lan_test$(EXEEXT) --sockets
+build/lan_peer$(EXEEXT): tools/lan_peer.c $(LAN_SRC) src/lan.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/lan_peer.c $(LAN_SRC) -o $@ -lm $(SDL_LIBS)
+lan-peer: build/lan_peer$(EXEEXT)
+.PHONY: lan-test lan-socket-test lan-peer
 
 world-group-test: tools/world_group_test.c src/world_group_reader.h
 	@mkdir -p build
@@ -877,7 +900,7 @@ VK_GAME_SRC  := $(filter-out src/rhi_gl.c src/rhi_gl_state.c src/ugui/ugui_gl.c,
 # VK_CFLAGS already carries -DN2_VULKAN, the SDL2 includes and -Isrc; add the game's -O2 and the
 # nfsu2.h unused-static silence. The game also links libpng, libcrypto and zlib (system, or $(VK_SYSROOT)).
 VK_GAME_CFLAGS := $(VK_CFLAGS) $(if $(VK_SYSROOT),,$(UGUI_CFLAGS)) -O2 -Wno-unused-function
-VK_GAME_LIBS   := $(VK_LIBS) $(if $(VK_SYSROOT),-lpng16 -lcrypto,$(UGUI_IMAGE_LIBS)) -lz -lm
+VK_GAME_LIBS   := $(VK_LIBS) $(if $(VK_SYSROOT),-lpng16 -lcrypto,$(UGUI_IMAGE_LIBS)) -lz -lm $(if $(VK_SYSROOT),$(LAN_LIBS))
 
 nfsu2-vk: $(VK_GAME_SRC) $(HDRS) $(GEN) src/generated_shaders_vk.h
 	$(CC) $(VK_GAME_CFLAGS) $(VK_GAME_SRC) -o nfsu2-vk$(EXEEXT) $(VK_GAME_LIBS)
