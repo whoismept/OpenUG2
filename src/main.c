@@ -4856,6 +4856,10 @@ int main(int argc, char **argv) {
         if (!nloops && engbank != 0) { engbank = 0; nloops = audio_load_engine_bank(dataroot, 0); }
     }
     SDL_AudioDeviceID adev = audio_init();
+    if (!shot && !sshot && !raudit && !resident_route_audit) {
+        audio_menu_start(adev, dataroot);
+        audio_race_start(adev, dataroot);
+    }
     printf("engine audio: %s (%s)\n", adev ? "on" : "unavailable",
            nsweep ? "Gnsu20 sweeps" : nloops ? "game sample bank" : "procedural synth");
     if (nsweep) printf("engine sweeps: %d for %s (%.0f-%.0f rpm)\n", nsweep, carname,
@@ -7768,7 +7772,7 @@ int main(int argc, char **argv) {
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
                     SDL_SetRelativeMouseMode(SDL_FALSE); mlook = 0;
-                    if (adev) SDL_PauseAudioDevice(adev, 1);
+                    audio_pause(adev, 1);
                     printf("pause: opened at (%.3f %.3f %.3f), speed %.3f\n",
                            carpos[0], carpos[1], carpos[2], speed);
                 } else fprintf(stderr, "pause: unable to create menu\n");
@@ -8129,7 +8133,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            if (adev) SDL_PauseAudioDevice(adev, 0);
+            audio_pause(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
@@ -14372,6 +14376,8 @@ int main(int argc, char **argv) {
     free(aipath.xy);
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
+    audio_menu_stop();
+    audio_race_stop();
     if (adev) SDL_CloseAudioDevice(adev);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);

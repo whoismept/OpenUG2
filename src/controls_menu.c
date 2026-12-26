@@ -1,6 +1,7 @@
 /* controls_menu.c -- see controls_menu.h. Rules: CONTROLS_SPEC 3.8 (layout), 4.2-4.5 (selector,
  * input map, window, capture), 4.6 (reset request), 4.7 (leaving). */
 #include "controls_menu.h"
+#include "gui_nav.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +71,7 @@ int cm_is_open(const ControlsMenu *m) { return m->open; }
 static int cur_pad(const ControlsMenu *m) { return m->dev[m->cur].pad; }
 
 static void begin_capture(ControlsMenu *m, int pulse) {
+    gui_nav_notify(GUI_NAV_ACCEPT);
     m->capturing = 1;
     m->locked = 1;                                                 /* all menu input is disabled (4.5 step 3) */
     m->end_stage = 0;
@@ -140,6 +142,7 @@ static void move_row(ControlsMenu *m, int dir) {
 
 void cm_input(ControlsMenu *m, CmInput in) {
     if (!m->open || m->locked) return;
+    int row = m->focus_row, col = m->focus_col, dev = m->cur;
     switch (in) {
     case CM_IN_UP: move_row(m, -1); break;
     case CM_IN_DOWN: move_row(m, 1); break;
@@ -154,10 +157,11 @@ void cm_input(ControlsMenu *m, CmInput in) {
     case CM_IN_ACCEPT:
         if (m->focus_row >= 0 && m->nrows) begin_capture(m, 1);
         break;
-    case CM_IN_BACK: m->want_leave = 1; break;
-    case CM_IN_RESET: m->want_reset = 1; break;
+    case CM_IN_BACK: gui_nav_notify(GUI_NAV_BACK); m->want_leave = 1; break;
+    case CM_IN_RESET: gui_nav_notify(GUI_NAV_ACCEPT); m->want_reset = 1; break;
     default: break;
     }
+    if (row != m->focus_row || col != m->focus_col || dev != m->cur) gui_nav_notify(GUI_NAV_MOVE);
 }
 
 /* ---- pointer ---------------------------------------------------------------------------------------- */

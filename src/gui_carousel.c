@@ -1,6 +1,7 @@
 /* gui_carousel.c -- see gui_carousel.h. Rules: SPEC_GUI_ART 3.2 (layout, tween, navigation, tab,
  * arrows) and 3.3 (edge fade). */
 #include "gui_carousel.h"
+#include "gui_nav.h"
 
 #include <math.h>
 #include <string.h>
@@ -67,6 +68,7 @@ int gc_step(GuiCarousel *c, int dir) {
     c->t = 0;
     c->scroll = s;
     c->tweening = 1;
+    gui_nav_notify(GUI_NAV_MOVE);
     return 1;
 }
 

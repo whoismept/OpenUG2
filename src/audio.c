@@ -1,5 +1,8 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
+#include "sfx_fe.h"
+#include "sfx_game.h"
+#include "gui_nav.h"
 #include <assert.h>
 #include <math.h>
 #include <ctype.h>
@@ -7,6 +10,83 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Menu bus is independent of engine state and any future music hook. */
+static SfxFe *menu_sounds;
+static SDL_AudioDeviceID menu_device;
+static int engine_paused;
+static float menu_gain = 1.0f;
+
+static void menu_event(void *user, int event) {
+    static const int map[] = { SFX_FE_MOVE, SFX_FE_ACCEPT, SFX_FE_BACK, SFX_FE_ERROR };
+    (void)user;
+    if (!menu_device || event < 0 || event >= (int)(sizeof map / sizeof *map)) return;
+    SDL_LockAudioDevice(menu_device);
+    sfx_fe_event(menu_sounds, map[event]);
+    SDL_UnlockAudioDevice(menu_device);
+}
+
+void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || menu_device) return;
+    SfxFe *sounds = sfx_fe_create(root, 44100); /* audio_init requests an exact format */
+    if (!sounds) return;
+    SDL_LockAudioDevice(device);
+    menu_sounds = sounds;
+    menu_gain = 1.0f;
+    menu_device = device;
+    SDL_UnlockAudioDevice(device);
+    gui_nav_set_hook(menu_event, NULL);
+}
+
+void audio_menu_volume(float gain) {
+    if (!menu_device) return;
+    SDL_LockAudioDevice(menu_device);
+    menu_gain = !(gain >= 0.0f) ? 0.0f : gain > 1.0f ? 1.0f : gain;
+    SDL_UnlockAudioDevice(menu_device);
+}
+
+void audio_pause(SDL_AudioDeviceID device, int paused) {
+    if (!device) return;
+    if (device != menu_device) { SDL_PauseAudioDevice(device, paused); return; }
+    SDL_LockAudioDevice(device);
+    engine_paused = paused;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_menu_stop(void) {
+    if (!menu_device) return;
+    gui_nav_set_hook(NULL, NULL);
+    SDL_LockAudioDevice(menu_device);
+    SfxFe *sounds = menu_sounds;
+    menu_sounds = NULL;
+    SDL_UnlockAudioDevice(menu_device);
+    menu_device = 0;
+    sfx_fe_destroy(sounds);
+}
+
+/* Race clips are decoded before publication and detached before destruction. */
+static SfxGame *race_sounds;
+static SDL_AudioDeviceID race_device;
+
+void audio_race_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || race_device) return;
+    SfxGame *sounds = sfg_create(root, 44100);
+    if (!sounds) return;
+    SDL_LockAudioDevice(device);
+    race_sounds = sounds;
+    race_device = device;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_race_stop(void) {
+    if (!race_device) return;
+    SDL_LockAudioDevice(race_device);
+    SfxGame *sounds = race_sounds;
+    race_sounds = NULL;
+    SDL_UnlockAudioDevice(race_device);
+    race_device = 0;
+    sfg_destroy(sounds);
+}
 
 /* band center RPMs (idle / powerband / scream) */
 static const float ENG_CENTER[3] = { 1500.0f, 4000.0f, 7000.0f };
@@ -389,7 +469,7 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
-static void audio_cb(void *ud, Uint8 *stream, int len) {
+static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
     int16_t *out = (int16_t *)stream;
@@ -398,6 +478,8 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     EngineSynthState *e = &g_engine;
     float target = e->target_rpm, load = e->load, master = e->master_volume;
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
+    float new_hit = g_hit;
+    if (race_sounds) hit = g_hit = 0.0f;
     float vol = g_vol_master, vol_eng = g_vol_engine, vol_tire = g_vol_tire, vol_sfx = g_vol_sfx;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
@@ -566,6 +648,15 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+    SfgInput effects = { new_hit, vol * vol_sfx };
+    sfg_render(race_sounds, &effects, out, n);
+}
+
+static void audio_cb(void *ud, Uint8 *stream, int len) {
+    if (engine_paused) memset(stream, 0, (size_t)len);
+    else driving_audio_cb(ud, stream, len);
+    sfx_fe_set_volume(menu_sounds, menu_gain * g_vol_master * g_vol_sfx);
+    sfx_fe_render(menu_sounds, (int16_t *)stream, len / 2);
 }
 
 /* asserts the crossfade math: pure bands at the centers, 50/50 at the
@@ -611,6 +702,7 @@ void audio_selftest(void) {
 }
 
 SDL_AudioDeviceID audio_init(void) {
+    engine_paused = 0;
     SDL_AudioSpec want; SDL_memset(&want, 0, sizeof want);
     want.freq = 44100; want.format = AUDIO_S16SYS; want.channels = 1;
     want.samples = 1024; want.callback = audio_cb;
