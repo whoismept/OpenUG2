@@ -90,6 +90,8 @@ RhiResult rhi_prepare_window(RhiBackend backend) {
 #ifdef N2_GLES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    /* GLES frame copies into RGBA textures require an alpha channel. */
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
 #elif !defined(__APPLE__)
     /* Desktop Linux/Windows: request a GL 3.3 *compatibility* context so SDL
        creates it through (wgl/glX)CreateContextAttribs, which frame-capture
@@ -1479,6 +1481,8 @@ static const GLenum k_snapshot_caps[] = { GL_DEPTH_TEST, GL_BLEND, GL_CULL_FACE,
 
 typedef struct {
     int32_t   pipeline;
+    RhiBuffer vertex[RHI_MAX_VERTEX_STREAMS], index;
+    uint32_t vertex_offset[RHI_MAX_VERTEX_STREAMS];
     GLint     blend[4], blend_eq[2], array_buffer, depth_func, viewport[4], program, framebuffer, renderbuffer, active;
     GLint     texture[RHI_STATE_TEXTURE_SLOTS];
     GLfloat   clear_color[4], clear_depth, line_width;
@@ -1494,6 +1498,9 @@ void rhi_cmd_save_state(RhiStateSnapshot *out) {
     if (!out) return;
     memset(&g, 0, sizeof g);
     g.pipeline = g_cmd.pipeline;
+    memcpy(g.vertex, g_cmd.vertex, sizeof g.vertex);
+    memcpy(g.vertex_offset, g_cmd.vertex_offset, sizeof g.vertex_offset);
+    g.index = g_cmd.index;
     gls_get_integerv(GL_BLEND_SRC_RGB, &g.blend[0]); gls_get_integerv(GL_BLEND_DST_RGB, &g.blend[1]);
     gls_get_integerv(GL_BLEND_SRC_ALPHA, &g.blend[2]); gls_get_integerv(GL_BLEND_DST_ALPHA, &g.blend[3]);
     gls_get_integerv(GL_BLEND_EQUATION_RGB, &g.blend_eq[0]); gls_get_integerv(GL_BLEND_EQUATION_ALPHA, &g.blend_eq[1]);
@@ -1537,6 +1544,9 @@ void rhi_cmd_restore_state(const RhiStateSnapshot *state) {
     rhi_cmd_save_state(&current);
     memcpy(&now, &current, sizeof now);
     g_cmd.pipeline = g.pipeline;
+    memcpy(g_cmd.vertex, g.vertex, sizeof g.vertex);
+    memcpy(g_cmd.vertex_offset, g.vertex_offset, sizeof g.vertex_offset);
+    g_cmd.index = g.index;
     if (now.framebuffer != g.framebuffer) glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)g.framebuffer);
     if (now.renderbuffer != g.renderbuffer) glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)g.renderbuffer);
     if (memcmp(now.viewport, g.viewport, sizeof g.viewport))
