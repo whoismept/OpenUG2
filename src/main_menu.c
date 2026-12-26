@@ -2,6 +2,7 @@
  * (gui_view.c): a screen is a loaded package, its icon carousel is bound by the authored object names
  * and the state machine (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "main_menu.h"
+#include "gui_nav.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -520,7 +521,7 @@ void main_menu_key(MainMenu *m, int key) {
     }
     if (m->shown == MM_OPTIONS) return;   /* the option screens take the keys */
     if (m->shown == MM_SPLASH) {
-        if (key == MM_ACCEPT) load_screen(m, MM_MAIN, 0);
+        if (key == MM_ACCEPT) { gui_nav_notify(GUI_NAV_ACCEPT); load_screen(m, MM_MAIN, 0); }
         else if (key == MM_BACK) open_dialog(m, DLG_QUIT);
         return;
     }
@@ -531,7 +532,10 @@ void main_menu_key(MainMenu *m, int key) {
     if (key == MM_LEFT || key == MM_RIGHT) {
         int dir = key == MM_RIGHT ? 1 : -1;
         if (car_screen(m)) {
-            if (m->at + dir >= 0 && m->at + dir < m->npick) m->qcar = m->pick[m->at += dir];
+            if (m->at + dir >= 0 && m->at + dir < m->npick) {
+                m->qcar = m->pick[m->at += dir];
+                gui_nav_notify(GUI_NAV_MOVE);
+            }
             return;
         }
         if (m->shown == MM_QR_TRACK) qr_window(m, qr_pos(m));   /* keep the focus amid the ten slots */
@@ -539,13 +543,22 @@ void main_menu_key(MainMenu *m, int key) {
         return;
     }
     if (car_screen(m) && (key == MM_UP || key == MM_DOWN)) {   /* the next filter that has cars */
-        for (int k = 1; k < MM_CAR_FILTERS; k++)
-            if (cars_filter(m, (m->filter[m->cust] + (key == MM_DOWN ? k : MM_CAR_FILTERS - k)) % MM_CAR_FILTERS)) break;
+        for (int k = 1; k < MM_CAR_FILTERS; k++) {
+            if (cars_filter(m, (m->filter[m->cust] + (key == MM_DOWN ? k : MM_CAR_FILTERS - k)) % MM_CAR_FILTERS)) {
+                gui_nav_notify(GUI_NAV_MOVE);
+                break;
+            }
+        }
         drop_bar(m);
         return;
     }
-    if (key == MM_DELETE) { if (can_delete(m)) open_dialog(m, DLG_DELETE); return; }
+    if (key == MM_DELETE) {
+        if (can_delete(m)) { gui_nav_notify(GUI_NAV_ACCEPT); open_dialog(m, DLG_DELETE); }
+        else gui_nav_notify(GUI_NAV_REFUSED);
+        return;
+    }
     if (key == MM_BACK) {
+        gui_nav_notify(GUI_NAV_BACK);
         if (m->shown == MM_CAREER) load_screen(m, MM_MAIN, 0);
         else if (m->shown == MM_CUST_SHOP) load_screen(m, MM_CUST_CAR, 0);
         else if (m->shown == MM_CUST_CAR) load_screen(m, MM_MAIN, 4);
@@ -558,6 +571,13 @@ void main_menu_key(MainMenu *m, int key) {
         return;
     }
     if (key != MM_ACCEPT) return;
+    int selected = focused(m);
+    if ((m->shown == MM_MAIN || m->shown == MM_CAREER || m->shown == MM_QR_MODE) &&
+        selected >= 0 && (m->entry[selected].act == DO_NONE ||
+        (m->entry[selected].act == DO_QUICK && !qr_available(m)))) {
+        gui_nav_notify(GUI_NAV_REFUSED); return;
+    }
+    gui_nav_notify(GUI_NAV_ACCEPT);
     if (m->shown == MM_QR_TRACK) {
         if (qr_pos(m) >= m->nlist) return;
         m->track = m->list[qr_pos(m)];
