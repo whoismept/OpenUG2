@@ -55,6 +55,7 @@
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
+#include "rear_mirror.h"
 #include "camera.h"
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
@@ -4953,6 +4954,7 @@ int main(int argc, char **argv) {
     RhiBuffer rain_vbo = {0};
     RhiBuffer wall_debug_vbo = {0};
     RoadReflections road_reflections = {0};
+    RearMirror rear_mirror = {0};
     CarEnvironment car_environment={0};
     CarShadow player_shadow={0},opponent_shadow={0};
 
@@ -11076,6 +11078,61 @@ int main(int argc, char **argv) {
             g_dbg.show_track && !g_debug_mode && !g_dbg.show_uv_checker?nbatch:0,
             skybatch,nsky,probe_pos,g_dbg.car_reflection_detail,g_dbg.car_reflection_rate);
 
+        rear_mirror_reset(&rear_mirror);
+        if (rear_mirror_supported(rhi_caps()->backend) && hud &&
+            (hud_opt || world.city.race.active || ai_race) && gcam_on &&
+            !shot && !sshot && !sstatic && !poseshot && !raudit && !daudit &&
+            !resident_route_audit && !resident_drive_audit && !drive_trace_path && !pause_shot &&
+            rear_mirror_visible(g_cx.profile ? &g_cx.profile->gameplay : NULL, gc.settings.opt[0],
+                pause_frame || pause_menu_is_open(pause_menu) || shop_ui_is_open(shop_ui) || main_menu_is_open(main_menu),
+                race_state==2 || race_state==3, free_active || orbit_active || mlook || follow_roam_ai,
+                passmode!=0 || g_debug_mode || g_dbg.show_uv_checker)) {
+            RearMirrorActor actors[N_WORLD_AI]; int na=0;
+            for(int k=0;k<draw_nai && na<N_WORLD_AI;k++) {
+                if(!ai_actor_present(k,ai_race,nai,traffic_routes))continue;
+                int visual=ai_actor_visual(k,ai_race,nai,world.city.race.active);
+                const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
+                RearMirrorActor *a=&actors[na++];
+                memset(a,0,sizeof *a);
+                a->scene=tv?&tv->scene:&opponent_car; a->gpu=tv?tv->gpu:opponent_cgm;
+                memcpy(a->pos,render_ais[k].pos,sizeof a->pos);memcpy(a->color,render_ais[k].col,sizeof a->color);
+                a->heading=render_ais[k].head;
+                if(tv)memcpy(a->bounds,tv->bb,sizeof a->bounds);
+                else for(int axis=0;axis<3;axis++) {
+                    a->bounds[axis]=opponent_profile.body[axis*2];
+                    a->bounds[axis+3]=opponent_profile.body[axis*2+1];
+                }
+                a->ride=tv?ai_body_ride(&tv->profile,tv->body_floor,&tv->wheel,1):
+                    ai_body_ride(&opponent_profile,opponent_floor,&opponent_wheel,1);
+                a->tex_keys=tv?tv->tex_keys:opponent_mapkey;
+                a->textures=tv?tv->textures:opponent_maptex;
+                a->alpha=tv?tv->alpha:opponent_mapalpha;
+                a->mode=tv?tv->mode:opponent_mapmode;
+                a->ntextures=tv?tv->ntextures:opponent_nmap;
+                a->stock_wheel=tv?tv->stock_wheel:opponent_stock_wheel;
+                a->wheels=g_dbg.show_tires;a->night=g_dbg.night_mode;a->braking=render_ais[k].braking;
+                a->body_spec=g_dbg.body_spec;
+                const N2CarConfig *config=tv?&tv->config:&opponent_config;
+                a->head_gain=light_variant_gain(config->parts[N2_PART_HEADLIGHT]);
+                a->tail_gain=light_variant_gain(config->parts[N2_PART_TAILLIGHT]);
+                const VehicleWheelConfig *wheel=tv?&tv->wheel:&opponent_wheel;
+                const N2CarProfile *profile=tv?&tv->profile:&opponent_profile;
+                float scale=g_dbg.wheel_scale>.05f?g_dbg.wheel_scale:1.f;
+                float wt[4][16],bt[4][16],wm[16],up[3]={0,0,1};
+                ai_wheel_matrices(wheel,scale,render_ais[k].wheel_angle,render_ais[k].steer*.5f,
+                    render_ais[k].ride_ready?&render_ais[k].ride:NULL,wt,bt);
+                if(render_ais[k].ride_ready)phys_ride_up(&render_ais[k].ride,render_ais[k].head,up);
+                mat_car(render_ais[k].pos,render_ais[k].head,up,profile->ride*scale,wm);
+                for(int w=0;w<4;w++)mat_mul(wm,wt[w],a->wheel_world[w]);
+                GpuMesh *fallback=tv?&traffic_wheelmesh[visual]:&opponent_wheelmesh;
+                a->fallback_wheel=have_wheel?(fallback->vbo.id?fallback:&wheelmesh):NULL;
+                a->fallback_texture=texWheel;
+            }
+            rear_mirror_render(&rear_mirror,&rp,&wpipe,&cpipe,wbatch,g_dbg.show_track?nbatch:0,
+                skybatch,nsky,actors,na,render_player.pos,render_player.head,car_body_ride+carbb[5],
+                g_dbg.vcolor,g_dbg.night_mode && g_dbg.world_prelit?g_dbg.world_gain:0);
+        }
+
         float lamp_model[16],body_up[3]={render_up[0],render_up[1],render_up[2]};
         if(render_player.ride_ready && !showroom && (follow_roam_ai || (!sstatic && !capture_policy.freeze_motion)))
             phys_ride_body_up(&render_player.ride,render_player.head,body_up);
@@ -11096,7 +11153,7 @@ int main(int argc, char **argv) {
         /* M132-R: ONE reset for the whole frame, before any pass. The old reset
            sat between the vista and world passes and silently discarded every
            sky and vista draw from the total. */
-        g_dbg.drawn = environment_draws>0?environment_draws:0;
+        g_dbg.drawn = (environment_draws>0?environment_draws:0) + rear_mirror.scene_draws;
         int skydraws = 0, vistadraws = 0, districtdraws = 0;
         /* Authored sky: SKYDOME is a world-space shell split by its proven
            0x134B02 material ranges into an opaque dome and alpha cap. Draw it
@@ -13397,6 +13454,7 @@ int main(int argc, char **argv) {
             hud_last_state = hs;
             if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
+        g_dbg.drawn += rear_mirror_draw(&rear_mirror, W, H);
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
             if (pause_menu_is_open(pause_menu)) pause_menu_draw(pause_menu, W, H);
@@ -14379,6 +14437,7 @@ int main(int argc, char **argv) {
     cx_shutdown(&g_cx);
     if (controller) SDL_GameControllerClose(controller);
     world_texture_cache_clear();
+    rear_mirror_destroy(&rear_mirror);
     free_road_reflections(&road_reflections);
     free_car_environment(&car_environment);
     free_car_shadow(&player_shadow);free_car_shadow(&opponent_shadow);

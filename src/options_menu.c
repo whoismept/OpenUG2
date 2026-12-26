@@ -47,7 +47,7 @@ static const CustRow k_customize[] = {
 #define N_CUSTOMIZE ((int)(sizeof k_customize / sizeof k_customize[0]))
 
 /* The profile's options, SPEC 5.2-5.4 (their label keys, fields and domains). Only those the engine carries out
- * have a row: no music or speech is mixed, there is no mirror, jump camera, split time, leaderboard or force
+ * have a row: no music or speech is mixed, there is no jump camera, split time, leaderboard or force
  * feedback yet, and the mixer is mono. */
 typedef struct OmField { OmScreen page; uint32_t key; const char *label; size_t at; const OmText *text; int n; } OmField;
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
@@ -64,6 +64,7 @@ static const OmField k_field[] = {
     { OM_SCREEN_GAMEPLAY, 0xF86A6272u, "Speedometer Units", offsetof(StProfile, gameplay.speedo_units), t_units, 2 },
     { OM_SCREEN_GAMEPLAY, 0x9FA5EC9Eu, "Race Map Mode", offsetof(StProfile, gameplay.race_map_mode), t_map, 3 },
     { OM_SCREEN_GAMEPLAY, 0xC6269082u, "Explore Map Mode", offsetof(StProfile, gameplay.explore_map_mode), t_map, 3 },
+    { OM_SCREEN_PLAYER, 0x85A6CE05u, "Rearview Mirror", offsetof(StProfile, gameplay.rearview_mirror), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0xAC148579u, "Gauges", offsetof(StProfile, player[0].gauges), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },

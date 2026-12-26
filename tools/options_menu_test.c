@@ -915,12 +915,43 @@ static void test_profile_pages(void) {
     om_input(&f.m, OM_IN_BACK); settle(&f);
     CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
     om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
-    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 5 && !strcmp(om_row_value_text(&f.m, 4, NULL), "Far"), "Player ends with the camera");
-    press(&f, OM_IN_DOWN, 4); om_input(&f.m, OM_IN_LEFT);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 6 && !strcmp(om_row_value_text(&f.m, 5, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 5); om_input(&f.m, OM_IN_LEFT);
     CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
     om_input(&f.m, OM_IN_START); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
     fx_close(&f);
+}
+
+static void test_rear_mirror_setting(void) {
+    for (int ctx = OM_CTX_FRONTEND; ctx <= OM_CTX_INGAME; ctx++) {
+        Fx f; fx_open(&f, (OmContext)ctx, 0);
+        StProfile profile; st_profile_defaults(&profile, 0);
+        StGameplay before = profile.gameplay; StGraphics graphics = f.g;
+        int mouse = 0, camera = 1;
+        f.cfg.profile = &profile; f.cfg.mouse_look = &mouse; f.cfg.camera = &camera;
+        if (ctx == OM_CTX_FRONTEND) om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        press(&f, OM_IN_RIGHT, 3); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER, "Player opens");
+        int row = -1;
+        for (int i = 0; i < om_row_count(&f.m); i++) if (om_row(&f.m, i)->label_key == 0x85A6CE05u) row = i;
+        CHECK(row >= 0, "mirror appears on Player");
+        if (row >= 0) {
+            press(&f, OM_IN_DOWN, row);
+            CHECK(profile.gameplay.rearview_mirror == 1, "mirror defaults on");
+            om_input(&f.m, OM_IN_LEFT); CHECK(!profile.gameplay.rearview_mirror, "left disables mirror");
+            om_input(&f.m, OM_IN_RIGHT); CHECK(profile.gameplay.rearview_mirror, "right enables mirror");
+            om_input(&f.m, OM_IN_ACCEPT); CHECK(!profile.gameplay.rearview_mirror, "accept disables mirror");
+            before.rearview_mirror = 0;
+            CHECK(!memcmp(&profile.gameplay, &before, sizeof before) && !memcmp(&f.g, &graphics, sizeof graphics) && !mouse && camera == 1,
+                  "mirror changes only the profile mirror field");
+            om_input(&f.m, OM_IN_BACK); settle(&f);
+            CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE,
+                  "leaving Player requests one profile save");
+        }
+        fx_close(&f);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -937,6 +968,7 @@ int main(int argc, char **argv) {
     test_mouse_look_setting();
     test_host_rows();
     test_profile_pages();
+    test_rear_mirror_setting();
     test_window_sizes();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
