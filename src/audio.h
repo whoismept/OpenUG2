@@ -79,6 +79,7 @@ extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
+extern volatile float g_vol_master, g_vol_engine, g_vol_tire, g_vol_sfx;   /* the Audio options, 0..1 */
 extern volatile float g_scrape;     /* quiet, continuous world-wall friction */
 void audio_wall_contact(float inward_mps,float tangent_mps,float dt);
 
@@ -116,6 +117,8 @@ SDL_AudioDeviceID audio_init(void);
  * are implemented. The engine and music buses have independent ownership. */
 void audio_menu_start(SDL_AudioDeviceID device, const char *root);
 void audio_menu_volume(float gain);
+/* Apply the active profile levels to the driving and menu buses. */
+void audio_profile_volumes(float master, float engine, float tire, float sfx);
 void audio_menu_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);

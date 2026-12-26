@@ -103,9 +103,9 @@ sfx-fe-test: tools/sfx_fe_test.c tools/sfx_test_bank.h $(SFX_SRC) $(SFX_HDR)
 	$(CC) $(CFLAGS) -Isrc tools/sfx_fe_test.c $(SFX_SRC) -o build/sfx_fe_test -lm
 	./build/sfx_fe_test build
 .PHONY: sfx-fe-test
-sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
+sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) $(SFX_HDR)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/gui_nav.c $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/sfx_audio_test build
 .PHONY: sfx-audio-test
 

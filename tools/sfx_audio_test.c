@@ -1,6 +1,7 @@
 /* Exercise callback lifetime and locking with SDL's dummy device. */
 #include "../src/audio.c"
 #include "gui_nav.h"
+#include "options_menu.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -60,6 +61,39 @@ int main(int argc,char **argv) {
         for (int k=0;k<128;k++) assert(out[k] == 0);
         SDL_CloseAudioDevice(device);
     }
+    /* Drive the actual Audio page, apply the profile as the host does, and
+     * hear the resulting navigation event through the paused callback. */
+    StProfile profile; st_profile_defaults(&profile, 1);
+    StGraphics gfx; st_gfx_defaults(&gfx);
+    StGfxCaps caps; st_gfx_caps_full(&caps, 5);
+    StRegStore store; assert(st_reg_open_memory(&store) == ST_OK);
+    OmConfig cfg; om_config_default(&cfg, OM_CTX_INGAME); cfg.profile = &profile;
+    OptionsMenu menu; om_open_hub(&menu, &cfg, &gfx, &caps, &store);
+    om_input(&menu, OM_IN_ACCEPT); om_update(&menu, 1.0f);
+    assert(om_screen(&menu) == OM_SCREEN_AUDIO);
+    SDL_AudioDeviceID device = audio_init(); assert(device);
+    audio_menu_start(device, root); audio_pause(device, 1); SDL_PauseAudioDevice(device, 1);
+    int16_t out[128];
+    om_input(&menu, OM_IN_LEFT);
+    audio_profile_volumes(profile.audio.master, profile.audio.engine, profile.audio.tire, profile.audio.sfx);
+    audio_cb(NULL, (Uint8 *)out, sizeof out);
+    assert(out[0] > 4200 && out[0] < 4400);
+    om_input(&menu, OM_IN_DOWN); om_input(&menu, OM_IN_LEFT);
+    audio_profile_volumes(profile.audio.master, profile.audio.engine, profile.audio.tire, profile.audio.sfx);
+    gui_nav_notify(GUI_NAV_ACCEPT); audio_cb(NULL, (Uint8 *)out, sizeof out);
+    assert(out[0] > 4350 && out[0] < 4500);
+    for (int j = 0; j < 19; j++) om_input(&menu, OM_IN_LEFT);
+    audio_profile_volumes(profile.audio.master, profile.audio.engine, profile.audio.tire, profile.audio.sfx);
+    audio_cb(NULL, (Uint8 *)out, sizeof out);
+    for (int j = 0; j < 128; j++) assert(out[j] == 0);
+    om_input(&menu, OM_IN_UP);
+    for (int j = 0; j < 19; j++) om_input(&menu, OM_IN_LEFT);
+    om_input(&menu, OM_IN_DOWN);
+    for (int j = 0; j < 20; j++) om_input(&menu, OM_IN_RIGHT);
+    audio_profile_volumes(profile.audio.master, profile.audio.engine, profile.audio.tire, profile.audio.sfx);
+    audio_cb(NULL, (Uint8 *)out, sizeof out);
+    for (int j = 0; j < 128; j++) assert(out[j] == 0);
+    audio_menu_stop(); SDL_CloseAudioDevice(device); st_reg_close(&store);
     SDL_Quit(); assert(remove(path)==0);
     puts("sfx_audio_test: PASS (dummy callback, missing bank, lock, gain and four device lifetimes)");
     return 0;
