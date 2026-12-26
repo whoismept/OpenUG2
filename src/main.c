@@ -9314,12 +9314,10 @@ int main(int argc, char **argv) {
                 quick_car_flags(quick_car, nquick_car, &career, career_on);
                 main_menu_cars_changed(main_menu);
             }
-            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
-            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
-                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
-                else SDL_ShowCursor(menu_cursor_before);
-                menu_cursor_shown = want_cursor;
-            }
+            /* One visibility owner across shop, Customize and front-end transitions. */
+            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing || shop_ui_inside(shop_ui);
+            if (want_cursor && !menu_cursor_shown) SDL_SetRelativeMouseMode(SDL_FALSE);
+            shop_cursor_update(want_cursor, &menu_cursor_shown, &menu_cursor_before);
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
@@ -9401,14 +9399,6 @@ int main(int argc, char **argv) {
                 printf("SHOP: Quit Game confirmed\n");
                 if (menu_opt && !menu_failed) { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
                 else running = 0;
-            }
-            {   /* the pointer is shown while a shop screen is up */
-                static int cursor_shown, cursor_before; int want = shop_ui_inside(shop_ui) && !g_customizing;
-                if (want != cursor_shown) {
-                    if (want) { cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
-                    else SDL_ShowCursor(cursor_before);
-                    cursor_shown = want;
-                }
             }
             if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
                 const ShopItem *it = &g_shop_txn_item;

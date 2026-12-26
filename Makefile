@@ -65,6 +65,12 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
+shop-cursor-test: tools/shop_cursor_test.c tools/shop_cursor_frame.py src/shop_ui.h src/main.c
+	@mkdir -p build
+	python3 tools/shop_cursor_frame.py src/main.c build/shop_cursor_frame.inc
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -Ibuild tools/shop_cursor_test.c -o build/shop_cursor_test
+	./build/shop_cursor_test
+.PHONY: shop-cursor-test
 race-caption-test: tools/race_caption_test.c src/world.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)

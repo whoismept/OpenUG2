@@ -16,7 +16,18 @@
 #ifndef OPENUG2_SHOP_UI_H
 #define OPENUG2_SHOP_UI_H
 #include <stdint.h>
+#include <SDL.h>
 #include "shop.h"
+
+/* Show the pointer while a shop or front-end screen is up, then put it back as it was.
+ * Call once per frame with their combined visibility and one shared saved state. */
+static inline void shop_cursor_update(int inside, int *shown, int *before) {
+    if (inside != *shown) {
+        if (inside) { *before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
+        else SDL_ShowCursor(*before);
+        *shown = inside;
+    }
+}
 
 /* The button bar is hidden while a screen fills the bottom strip itself: not drawn, and not clickable. */
 static inline int shop_bar_visible(int loaded, int inside, int strip) {
