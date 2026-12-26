@@ -72,6 +72,7 @@ enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
 static int g_fit_setup;          /* what the loaded car wears */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
+static Career *g_shop_txn_career; static char g_shop_txn_car[32]; static int g_shop_txn_custom;
 static void shop_key_text(char *out, size_t cap, const char *s) {   /* career key characters only */
     size_t n = 0;
     for (; s && *s && n + 1 < cap; s++)
@@ -644,12 +645,11 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
 static int shop_owned(const ShopItem *it) {
     return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
 }
-static void shop_remember(const ShopItem *it) {
+static void shop_remember_car(const ShopItem *it, const char *car, int custom) {
     GarageFit *f = NULL;
-    if (g_customizing) f = garage_fit(&g_custom, g_dbg.car_name);
-    else if (g_garage_on) f = garage_fit(&g_garage, g_dbg.car_name);
+    if (custom) f = garage_fit(&g_custom, car);
+    else if (g_garage_on) f = garage_fit(&g_garage, car);
     if (!f) return;
-    g_fit_setup = g_customizing ? SETUP_CUSTOM : SETUP_CAREER;
     switch (it->action) {
     case SHOP_DO_KIT:      garage_set_kit(f, it->a); break;
     case SHOP_DO_PART:     if (it->a >= 0 && it->a < GARAGE_PARTS) f->parts[it->a] = it->b; break;
@@ -663,11 +663,19 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
     default: return;
     }
-    const char *file = g_customizing ? g_custom_file : g_garage_file;
-    if (g_customizing && !g_custom_on) return;   /* kept for this session only */
+    int setup = custom ? SETUP_CUSTOM : SETUP_CAREER;
+    if (g_fit_pending && setup == g_fit_setup && !strcmp(g_fit_restore.car, car))
+        g_fit_restore = *f;
+    if (!strcmp(g_dbg.car_name, car)) {
+        if (g_fit_pending && setup != g_fit_setup) g_fit_pending = 0;
+        g_fit_setup = setup;
+    }
+    const char *file = custom ? g_custom_file : g_garage_file;
+    if (custom && !g_custom_on) return;   /* kept for this session only */
     cam_mkdir_parents(file);
-    if (!garage_save(g_customizing ? &g_custom : &g_garage, file)) fprintf(stderr, "Garage: could not write %s\n", file);
+    if (!garage_save(custom ? &g_custom : &g_garage, file)) fprintf(stderr, "Garage: could not write %s\n", file);
 }
+static void shop_remember(const ShopItem *it) { shop_remember_car(it, g_dbg.car_name, g_customizing); }
 /* Fit a Car Specialties option; the tint carries its colour and depth for the glass pass. */
 static void spec_set(int slot, int option) {
     if (slot < 0 || slot >= SPEC_COUNT || option < 0) return;
@@ -711,6 +719,8 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
         /* Body work loads on the next frame and can fail: hold the money until it is installed. */
         if (needs_buy && it->price > career->money) { snprintf(m->message, sizeof m->message, "Not enough cash: $%d", it->price); return; }
         g_shop_txn = 1; g_shop_txn_item = *it; g_shop_txn_buy = needs_buy; g_shop_txn_result = 0;
+        g_shop_txn_career = career; g_shop_txn_custom = g_customizing;
+        snprintf(g_shop_txn_car, sizeof g_shop_txn_car, "%s", g_dbg.car_name);
         snprintf(m->message, sizeof m->message, "Installing...");
     } else if (needs_buy) result = career_buy(career, it->key, it->price);
     if (result == CAREER_BUY_FUNDS) {
@@ -728,6 +738,41 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label,
            result == CAREER_BUY_DONE ? "bought" : "fitted");
     if (it->action == SHOP_DO_CAR) g_shop_car_chosen = 1;
+}
+/* Discard a request before its career/garage is replaced or the session ends. */
+static void shop_cancel(void) {
+    if (g_shop_txn && !g_shop_txn_result) {
+        g_dbg.body_kit_request = -1; g_dbg.mod_request_slot = -1;
+    }
+    g_shop_txn = g_shop_txn_result = 0;
+    g_shop_txn_career = NULL; g_shop_txn_car[0] = 0;
+}
+/* A kit or part request came back from the engine: charge it, save it and say so. Called every frame: the
+ * player may have left the shop before the part was on the car. */
+static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, const char *file) {
+    if (!g_shop_txn) return;
+    if (career != g_shop_txn_career) { shop_cancel(); return; }
+    if (!g_shop_txn_result) return;
+    const ShopItem *it = &g_shop_txn_item;
+    if (g_shop_txn_result > 0) {
+        int result = g_shop_txn_buy ? career_buy(career, it->key, it->price) : CAREER_BUY_OWNED;
+        if (result == CAREER_BUY_FAIL || result == CAREER_BUY_FUNDS) {
+            snprintf(m->message, sizeof m->message, "This part could not be bought");
+            if (shop_ui_is_open(ui)) shop_ui_notice(ui, m->message);
+            shop_cancel(); return;
+        }
+        int bought = result == CAREER_BUY_DONE;
+        if (bought && writable) { cam_mkdir_parents(file); career_save(career, file); }
+        shop_remember_car(it, g_shop_txn_car, g_shop_txn_custom);
+        if (bought) snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
+        else snprintf(m->message, sizeof m->message, "Installed");
+        printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label, bought ? "bought" : "fitted");
+    } else {
+        snprintf(m->message, sizeof m->message, "%.63s", g_dbg.body_kit_status);
+        printf("SHOP: %s %s refused: %s\n", shop_kinds[m->kind].label, it->label, g_dbg.body_kit_status);
+    }
+    if (shop_ui_is_open(ui)) shop_ui_notice(ui, m->message);
+    shop_cancel();
 }
 #include <sys/stat.h>
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
@@ -7942,7 +7987,7 @@ int main(int argc, char **argv) {
                         break;
                     }
                 }
-                else if (k == SDLK_k && !e.key.repeat && nkit_ids>0 && !kbound) {
+                else if (k == SDLK_k && !e.key.repeat && nkit_ids>0 && !kbound && !g_shop_txn) {
                     g_dbg.body_kit_request=kit_ids[(kit_cursor+1)%nkit_ids];
                 }
                 else if (race_state == 3) {   /* pre-race menu navigation */
@@ -8164,7 +8209,8 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
-        if (pending_car >= 0) {
+        /* Keep the requesting car loaded until its body work has settled. */
+        if (pending_car >= 0 && !g_shop_txn) {
             sim_reset=1;
             int requested = pending_car;
             pending_car = -1;
@@ -8251,6 +8297,7 @@ int main(int argc, char **argv) {
                            swap starts the new car without that decal. */
                         clear_car_vinyl();
                         carname = next_car; selcar = requested; kit_cursor = 0;
+                        g_fit_pending = 0;
                         if(g_stage1_requested) {
                             stage1_drive_init(&g_stage1,&next_stage1,&next_resistance,0);
                             stage3_drive_brakes(&g_stage1,&next_brakes,0,0);
@@ -8268,7 +8315,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (pending_track >= 0) {
+        if (pending_track >= 0 && !g_shop_txn) {
             sim_reset=1;
             int requested = pending_track;
             pending_track = -1;
@@ -9046,7 +9093,7 @@ int main(int argc, char **argv) {
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         int front_car = quick_previewing || quick_ev || g_customizing;
-        if ((g_garage_on || front_car) && g_dbg.car_name[0]) {
+        if (!g_shop_txn && (g_garage_on || front_car) && g_dbg.car_name[0]) {
             static int start_done; static char loaded_car[32];
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
@@ -9212,9 +9259,10 @@ int main(int argc, char **argv) {
             } else { memcpy(carpos, quick_home_pos, sizeof carpos); heading = quick_home_heading; g_ride_ready = 0; }
             printf("Quick Race: over\n");
         }
+        /* Settle against the old career before menu actions can replace it. A part still on its way when a shop
+           of Customize is left settles on a later frame, into the car's Customize setup. */
+        shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
         if (g_customizing && !shop_ui_is_open(shop_ui)) {   /* out of a shop of Customize: choose another */
-            if (g_shop_txn && g_shop_txn_result > 0) shop_remember(&g_shop_txn_item);   /* a part fitted as the shop was left */
-            g_shop_txn = g_shop_txn_result = 0;
             g_customizing = 0;
             if (menu_reopen < 0) menu_reopen = MM_CUST_SHOP;
         }
@@ -9305,6 +9353,7 @@ int main(int argc, char **argv) {
                 g_dbg.vinyl_catalog_request = 1;   /* the Graphics Shop lists this car's vinyls */
             if (act == MM_DELETE_CAR && main_menu_car(main_menu) >= 0) {
                 const char *name = quick_car[main_menu_car(main_menu)].name;
+                if (g_shop_txn && g_shop_txn_custom && !strcmp(g_shop_txn_car, name)) shop_cancel();
                 if (garage_remove(&g_custom, name) && g_custom_on && !garage_save(&g_custom, g_custom_file)) fprintf(stderr, "Garage: could not write %s\n", g_custom_file);
                 printf("Customize: %s deleted\n", name);
             }
@@ -9359,6 +9408,8 @@ int main(int argc, char **argv) {
             }
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
+                shop_cancel();
+                g_fit_pending = 0;
                 career_new(&career);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
@@ -9409,22 +9460,6 @@ int main(int argc, char **argv) {
                     else SDL_ShowCursor(cursor_before);
                     cursor_shown = want;
                 }
-            }
-            if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
-                const ShopItem *it = &g_shop_txn_item;
-                if (g_shop_txn_result > 0) {
-                    int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
-                    if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
-                    shop_remember(it);
-                    if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
-                    else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
-                    printf("SHOP: %s %s (%s)\n", shop_kinds[shop_menu.kind].label, it->label, bought ? "bought" : "fitted");
-                } else {
-                    snprintf(shop_menu.message, sizeof shop_menu.message, "%.63s", g_dbg.body_kit_status);
-                    printf("SHOP: %s %s refused: %s\n", shop_kinds[shop_menu.kind].label, it->label, g_dbg.body_kit_status);
-                }
-                shop_ui_notice(shop_ui, shop_menu.message);
-                g_shop_txn = g_shop_txn_result = 0;
             }
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
@@ -14306,6 +14341,8 @@ int main(int argc, char **argv) {
         }
     }
 
+    shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
+    shop_cancel();
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
