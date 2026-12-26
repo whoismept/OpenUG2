@@ -1129,7 +1129,10 @@ whose two grids are at different ends, the Forward grid is the one at gate 0.
 On divided freeway circuits (L4RA 4001–4006, 4083) the two grids sit on opposite
 carriageways; the Backward one starts the field across the median. The loader
 therefore keeps only Forward slots when an event ships them, sorted by slot
-index. The fallback accepts unnamed positions; StartLine markers are always
+index. A backward race (Quick Race's Track Direction, `--event N --reverse`)
+keeps only the Backward ones, turned 180 degrees on circuits and at the far end
+on sprints, reads its lanes from `Routes<id>B.bin` instead of `...F.bin`, and
+walks the outline from its end. The fallback accepts unnamed positions; StartLine markers are always
 excluded. Four-car fields prefer four abreast, then two rows of two; six-car
 URL fields use three rows of two. The player occupies the last selected slot.
 The entire formation must pass ground, wheel support, body clearance,
