@@ -71,6 +71,11 @@ shop-cursor-test: tools/shop_cursor_test.c tools/shop_cursor_frame.py src/shop_u
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -Ibuild tools/shop_cursor_test.c -o build/shop_cursor_test
 	./build/shop_cursor_test
 .PHONY: shop-cursor-test
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
