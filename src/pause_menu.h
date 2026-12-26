@@ -53,6 +53,8 @@ int pause_menu_dialog_visual_available(const PauseMenu *p);
 const char *pause_menu_dialog_status(const PauseMenu *p);
 /* Empty unless the language table is unavailable (English fallback captions are used). */
 const char *pause_menu_caption_status(const PauseMenu *p);
+/* Returns 0 when no settings write finished, 1 for success, -1 for failure. */
+int pause_menu_take_save_result(PauseMenu *p);
 FeAction pause_menu_update(PauseMenu *p, float seconds);
 void pause_menu_draw(PauseMenu *p, int width, int height);
 /* Deterministic verification-only UI replay and populated authored reference. Replay events are
