@@ -66,6 +66,13 @@ career-test: tools/career_test.c src/career.h src/save_replace.h
 .PHONY: career-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
@@ -76,6 +83,12 @@ shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/save_repla
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
 .PHONY: shop-test
+
+shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
+	./build/shop_bar_test
+.PHONY: shop-bar-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
