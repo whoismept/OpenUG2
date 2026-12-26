@@ -40,6 +40,8 @@ layout(set = 0, binding = 0, std140) uniform UG2Params {
        with the sampler objects below; the body never reads them. */
     int uTex_unit, uEnvCube_unit, uReflectionColor_unit, uReflectionDepth_unit;
     int uHeadShadowMap0_unit, uHeadShadowMap1_unit;
+    float uPoolOn; int uHeadPool_unit;
+    vec4 uPoolOrigin, uPoolFwd, uPoolRight, uPoolShape, uPoolColor;
 } u;
 
 /* Separate sampler descriptors. binding = (sampler unit from render.c) + 1:
@@ -51,6 +53,7 @@ layout(set = 0, binding = 3) uniform sampler2D   uHeadShadowMap1;
 layout(set = 0, binding = 4) uniform sampler2D   uReflectionColor;
 layout(set = 0, binding = 5) uniform sampler2D   uReflectionDepth;
 layout(set = 0, binding = 6) uniform samplerCube uEnvCube;
+layout(set = 0, binding = 7) uniform sampler2D uHeadPool;
 
 layout(location = 0) in vec2  vUV;
 layout(location = 1) in vec3  vN;
@@ -120,6 +123,15 @@ vec4 roadReflection(vec3 N,vec3 V,float wet,float puddle){
 }
 /* exp^2 distance fog: fades far batches into the sky colour (which is
    cleared to u.uFogColor, so the horizon and the haze always agree) */
+float poolClipTexel(float i){
+  if(i<33.0 || i>=48.0)return 0.0;
+  return floor(255.0*sqrt(max(0.0,1.0-(i-33.0)/15.0)))/255.0;
+}
+float poolClip(float depth){
+  float x=clamp(0.5+0.005*depth,0.0,1.0)*64.0-0.5;
+  float i=floor(x);
+  return mix(poolClipTexel(i),poolClipTexel(i+1.0),x-i);
+}
 void main(){
 /* diagnostic UV visualization: bypasses lighting/texture/fog entirely.
    R=u, G=v (raw, unclamped -- a mesh whose UVs run outside [0,1] shows
@@ -275,7 +287,20 @@ void main(){
 /* World prelight uses MODULATE2X (0.5 neutral); textureless vehicle assets
    use the same byte slot as direct diffuse color for windows and trim. */
   if(u.uVColor>1.5) lit *= vColor.rgb;
-  else if(u.uVColor>0.001) lit *= clamp(vColor.rgb*2.0, 0.0, 1.6);
+  else if(u.uVColor>0.001) lit *= u.uPoolOn>0.5 ? vColor.rgb*2.0 : clamp(vColor.rgb*2.0, 0.0, 1.6);
+  if(u.uPoolOn>0.5){
+    float poolGain=u.uPoolOn>1.5?2.0:1.0;
+    vec3 pd=vPos-u.uPoolOrigin.xyz;
+    float depth=dot(pd,u.uPoolFwd.xyz);
+    if(depth>=u.uPoolShape.z && depth<=u.uPoolShape.w){
+      vec3 up=cross(u.uPoolRight.xyz,u.uPoolFwd.xyz);
+      vec2 uv=vec2(0.5+dot(pd,u.uPoolRight.xyz)*u.uPoolShape.x/depth,
+                   0.5+dot(pd,up)*u.uPoolShape.y/depth);
+      if(uv.x>=0.0 && uv.x<=1.0 && uv.y>=0.0 && uv.y<=1.0)
+        lit+=poolGain*base*texture(uHeadPool,uv).rgb*u.uPoolColor.rgb*poolClip(depth);
+    }
+    lit=clamp(lit,0.0,1.0);
+  }
   if(wet>0.001){
     lit*=1.0-0.32*wet;
     float wf=0.025+0.975*pow(1.0-max(dot(N,V),0.0),5.0);
@@ -348,6 +373,7 @@ void main(){
    The 0.55 floor keeps the lamp clearly lit all over. */
   if(dot(u.uEmissive,u.uEmissive)>0.0) lit += u.uEmissive*(0.55+0.45*clamp(dot(N,V),0.0,1.0));
   float outA = u.uTextureAlpha>0.5 ? t.a*u.uAlpha : u.uAlpha;
+  if(u.uPoolOn>0.5 && u.uUseTex>0.5) outA=t.a*vColor.a*u.uAlpha;
 /* Glass (u.uFresnel, the car glass pass only). A flat per-pass alpha is what
    made the cabin read as a still pool: every window sat at one constant
    opacity regardless of angle, so it looked like a filled surface rather

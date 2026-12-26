@@ -1069,9 +1069,9 @@ int texture_record_tests(void) {
                  free(tex.rgb); free(tex.alpha); free(tex.dxt); }
             }
 
-    /* T11: unknown format tag (M135-R) -- not one of the three proven values
-       (0x08 P8, 0x22 DXT1, 0x24 DXT3), and not one of the two named-but-
-       unsupported ones (0x20 BGRA8, 0x26 DXT5) either. Must be rejected, not
+    /* T11: unknown format tag (M135-R) -- not one of the decoded values
+       (0x08 P8, 0x20 BGRA8, 0x22 DXT1, 0x24 DXT3), and not the named-but-
+       unsupported one (0x26 DXT5) either. Must be rejected, not
        guessed at via the old size heuristic. */
     {
         Buf px; px.n = 0; dxt1_block(&px, 0xFFFFu, 0x0000u, 0u);
@@ -1080,6 +1080,22 @@ int texture_record_tests(void) {
         N2Tpk t = build_tpk(&tpk, &r, 1);
         N2Tex tex; int ok = n2_tpk_decode(tpk.b, tpk.n, t, 0x100Du, &tex);
         chk("T11 unknown format tag (0x99) rejected, not guessed at", ok == 0);
+    }
+
+    /* Uncompressed BGRA8: four bytes a pixel, no palette. */
+    {
+        unsigned char px[2 * 2 * 4] = { 10,20,30,40, 50,60,70,80, 90,100,110,120, 130,140,150,160 };
+        Buf tpk;
+        TexRec r = { "RAW_BGRA", 0x1012u, 0, sizeof px, 0, 2, 2, 0,0,0,1, 0x20, px, sizeof px, 0 };
+        N2Tpk t = build_tpk(&tpk, &r, 1);
+        N2Tex tex; int ok = n2_tpk_decode(tpk.b, tpk.n, t, 0x1012u, &tex);
+        chk("BGRA8 decodes to RGB with its alpha", ok && tex.rgb && tex.alpha &&
+            tex.rgb[0] == 30 && tex.rgb[1] == 20 && tex.rgb[2] == 10 && tex.alpha[0] == 40 &&
+            tex.rgb[9] == 150 && tex.rgb[10] == 140 && tex.rgb[11] == 130 && tex.alpha[3] == 160);
+        if (ok) { free(tex.rgb); free(tex.alpha); free(tex.dxt); }
+        patch_field(&tpk, t, 0x1012u, 0x24, 4);     /* one pixel past the end */
+        chk("BGRA8 pixels beyond the file are rejected", !n2_tpk_decode(tpk.b, tpk.n, t, 0x1012u, &tex));
+        free(t.blk);
     }
 
     /* T12: contradictory tag -- claims DXT1 (0x22) but carries a real 1024-

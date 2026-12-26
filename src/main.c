@@ -4872,6 +4872,7 @@ int main(int argc, char **argv) {
     render_car_pipelines(&rp, &cpipe);
     const UG2OverlayPipelines *ovp = render_overlay_pipelines(&rp);   /* HUD, menu, nitro */
     HeadlightShadows headlight_shadows = {0};
+    RhiTexture world_headlight_tex = {0};
     RhiTexture headlight_pool_tex = {0};   /* 2PLAYERHEADLIGHT1, original-style lights */
     RhiTexture shop_icon_tex[SHOP_KINDS]; memset(shop_icon_tex, 0, sizeof shop_icon_tex);   /* SHOP_ICON_* */
     static const char *const race_icon_name[7] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", "MODE_ICON_DRAG",
@@ -5652,6 +5653,14 @@ int main(int argc, char **argv) {
         long globlen=0; unsigned char *globdata=load_global_car_data(dataroot,&globlen);
         N2Tpk globaltpk = globdata ? n2_tpk_open(globdata, globlen) : (N2Tpk){0};
         if(globdata)nck+=n2_tpk_keys(globdata,globaltpk,ckeys+nck,2048-nck);
+        if (globdata && !world_headlight_tex.id) {
+            N2Tex pool;
+            if (n2_tpk_decode(globdata, globlen, globaltpk, shop_hash("HEADLIGHTS"), &pool)) {
+                world_headlight_tex=upload_tex(&pool);
+                render_texture_clamp_edges(world_headlight_tex);
+                free(pool.rgb); free(pool.alpha); free(pool.dxt);
+            }
+        }
         if(globdata && !headlight_pool_tex.id) {
             N2Tex pool;
             if(n2_tpk_decode(globdata,globlen,globaltpk,0x45374719u,&pool)) {
@@ -11193,6 +11202,12 @@ int main(int argc, char **argv) {
             } else { defblend = nb2; defadd = na2; defdist = nd2; defcap = nbatch; }
         }
         int ndefblend = 0, ndefadd = 0;
+        int world_pool = 0;
+        float po[3]={0}, pf[3]={0}, pr[3], ps[4];
+        float pool_mode = (g_dbg.night_mode && g_dbg.world_prelit &&
+                           g_dbg.vcolor > 0.001f && g_dbg.vcolor <= 1.5f) ? 2.0f : 1.0f;
+        rp.p->uPoolOn=0.0f;
+
         if (g_debug_mode == 0 || !dbgshader.id) {   /* --- default textured world pass --- */
         RhiTexture lasttex = {UINT32_MAX};
         int lastmode = -1;
@@ -11202,6 +11217,21 @@ int main(int argc, char **argv) {
            exposure. Cars keep the shared pair, restored after the world. */
         if (g_dbg.night_mode && g_dbg.world_prelit && g_dbg.vcolor > 0.001f) {
             rp.p->uAmbient = g_dbg.world_gain / 1.35f; rp.p->uDiffuse = 0.0f;
+        }
+        world_pool=original_lights && beam_gain>0 && world_headlight_tex.id;
+        if (world_pool) {
+            int hl=g_dbg.spec[SPEC_HEADLIGHT]>0 && g_dbg.spec[SPEC_HEADLIGHT]<9 ? g_dbg.spec[SPEC_HEADLIGHT] : 0;
+            float gain=2.0f*beam_gain*g_dbg.pool_strength;   /* the setting was tuned for the flat sheet */
+            render_headlight_projector(render_player.pos,lamp_model,po,pf,pr,ps);
+            ug2_vec4(rp.p->uPoolOrigin,po[0],po[1],po[2],0);
+            ug2_vec4(rp.p->uPoolFwd,pf[0],pf[1],pf[2],0);
+            ug2_vec4(rp.p->uPoolRight,pr[0],pr[1],pr[2],0);
+            ug2_vec4(rp.p->uPoolShape,ps[0],ps[1],ps[2],ps[3]);
+            ug2_vec4(rp.p->uPoolColor,gain*g_dbg.pool_tint[0]*spec_headlight_rgb[hl][0],
+                     gain*g_dbg.pool_tint[1]*spec_headlight_rgb[hl][1],
+                     gain*g_dbg.pool_tint[2]*spec_headlight_rgb[hl][2],0);
+            rp.p->uHeadPool=6;
+            rhi_cmd_bind_texture(6,world_headlight_tex);
         }
         rhi_cmd_bind_pipeline(wpipe.opaque);
         for (int k = 0; g_dbg.show_track && (passmode == 0 || passmode == 1) && k < nbatch; k++) {
@@ -11261,6 +11291,7 @@ int main(int argc, char **argv) {
                 lastmode = b->drawmode;
             }
             rp.p->uWetness = b->wettable ? g_dbg.road_wetness : 0;
+            rp.p->uPoolOn=world_pool && render_headlight_pool_batch(b,po,pf) ? pool_mode : 0.0f;
             render_draw_batch(b);
             for (int sc=0; sc<8; sc++) vis_scen[sc] += b->scen_count[sc];
             g_dbg.drawn++; wbdrawn++;
@@ -11301,6 +11332,7 @@ int main(int argc, char **argv) {
                         rhi_cmd_bind_pipeline(b->drawmode == N2_DRAW_ADD ? wpipe.add : wpipe.blend);
                         lastmode2 = b->drawmode;
                     }
+                    rp.p->uPoolOn=world_pool && render_headlight_pool_batch(b,po,pf) ? pool_mode : 0.0f;
                     render_draw_batch(b);
                     for (int sc=0; sc<8; sc++) vis_scen[sc] += b->scen_count[sc];
                     ndrawn += b->nmesh; g_dbg.drawn++; wbdrawn++;
@@ -11309,6 +11341,7 @@ int main(int argc, char **argv) {
             }
             rp.p->uTextureAlpha = 0.0f;
         }
+        rp.p->uPoolOn=0.0f;
         if (nrep) {   /* diagnostic overlay: where the restored geometry is */
             rp.p->uUseTex = 0.0f;
             rp.p->uUnlit = 1.0f;
@@ -11327,7 +11360,7 @@ int main(int argc, char **argv) {
             ndrawn += nbatch; g_dbg.drawn += nbatch; wbdrawn += nbatch;
         }
 
-        if (original_lights && beam_gain > 0 && g_dbg.show_track && (passmode == 0 || passmode == 1)) {
+        if (!world_pool && original_lights && beam_gain > 0 && g_dbg.show_track && (passmode == 0 || passmode == 1)) {
             float origin[3], fwd[3], right[3], size[2];
             float corners[(RENDER_POOL_ROWS+1)*(RENDER_POOL_COLS+1)*3];
             int hl = g_dbg.spec[SPEC_HEADLIGHT] > 0 && g_dbg.spec[SPEC_HEADLIGHT] < 9 ? g_dbg.spec[SPEC_HEADLIGHT] : 0;   /* bulbs (SHOP-09) */
@@ -14219,6 +14252,7 @@ int main(int argc, char **argv) {
     g_ai_contact_hook=NULL;
     ai_roads_free(&roam_roads);
     n2_free_scene(&wheellib);
+    if (world_headlight_tex.id) rhi_texture_destroy(world_headlight_tex);
     if (rimtex.id) rhi_texture_destroy(rimtex);
     free(wldata); free(wtdata);
     if(cgm!=opponent_cgm){free_scene_gpu(cgm,ncar);n2_free_scene(&car);}
