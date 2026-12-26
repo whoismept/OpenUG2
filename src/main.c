@@ -9358,10 +9358,10 @@ int main(int argc, char **argv) {
                     career_recorded = career_pay = career_race_live = 0; g_dbg.gps_n = 0;
                     quick_previewing = 0; quick_home_car = -1;
                     loan_car = -1; loan_guided = 0; memset(&lap_timer, 0, sizeof lap_timer);
-                    for (int k = 0; k < nquick_track; k++) {
-                        char text[64] = ""; double best = lap_record(&laps, quick_track[k].id);
+                    for (int k = 0; k < nquick_track * 2; k++) {   /* forward and backward, as when the tracks were listed */
+                        char text[64] = ""; double best = lap_record(&laps, quick_track[k/2].id + (k & 1) * LAP_BACKWARD);
                         if (best > 0) hud_race_time(best, text);
-                        snprintf(quick_track[k].best, sizeof quick_track[k].best, "%.15s", text);
+                        snprintf(quick_track[k/2].best[k & 1], sizeof quick_track[0].best[0], "%.15s", text);
                     }
                 }
                 main_menu_profile_result(main_menu, ok, career_saved);
