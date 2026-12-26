@@ -30,11 +30,13 @@ swap = source[swap_start:source.index("if(g_stage1_requested)", swap_start)]
 fit_reset = "\n".join(line for line in swap.splitlines() if "g_fit_pending" in line)
 car_gate = re.search(r"if \((pending_car >= 0[^\n]*?)\) \{", source).group(1)
 track_gate = re.search(r"if \((pending_track >= 0[^\n]*?)\) \{", source).group(1)
+delete_cancel = next(line.strip() for line in source.splitlines() if "if (g_shop_txn && g_shop_txn_custom" in line)
 settle = source.index("shop_settle(&shop_menu")
 menu = source.index("else if (act == MM_NEW_CAREER)")
 shutdown = source[source.rindex("    race_log_stop(&race_log)") - 200:source.rindex("    race_log_stop(&race_log)")]
 out.write_text(state + "\n" + functions + "\n" + f'''
 static void test_car_loaded(void) {{ {fit_reset} }}
+static void test_delete(const char *name) {{ {delete_cancel} garage_remove(&g_custom, name); }}
 static int test_car_can_change(int pending_car) {{ return {car_gate}; }}
 static int test_track_can_change(int pending_track) {{ return {track_gate}; }}
 static void test_new_career(Career *career) {{

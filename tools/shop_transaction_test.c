@@ -13,7 +13,8 @@ static struct {
 } g_dbg;
 static Garage g_garage, g_custom;
 static int g_fit_pending; static GarageFit g_fit_restore;
-static int g_custom_on = 1, g_customizing, g_fit_custom;
+enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
+static int g_custom_on = 1, g_customizing, g_fit_setup;
 static char g_custom_file[512];
 static int g_garage_on = 1, g_shop_car_chosen;
 static char g_garage_file[512];
@@ -32,20 +33,21 @@ static int failed, checks;
 static ShopMenu menu;
 static ShopUi ui;
 static Career career, other;
+static int test_career_on = 1;
 static char career_file[512];
 
 static void begin(int kit, int price, const char *key) {
     career_new(&career); career.money = 10000;
     career_new(&other); other.money = 9000;
     garage_new(&g_garage);
-    g_shop_txn = g_shop_txn_result = 0; g_fit_pending = g_fit_custom = 0;
+    g_shop_txn = g_shop_txn_result = 0; g_fit_pending = g_fit_setup = 0;
     g_dbg.car_name = "CAR_A";
     g_dbg.body_kit_request = g_dbg.mod_request_slot = -1;
     shop_menu_begin(&menu, 0, SHOP_BODY);
     shop_menu_category(&menu, "Body");
     shop_menu_item(&menu, "Test part", key, kit ? SHOP_DO_KIT : SHOP_DO_PART, kit ? 2 : 1, 7, price);
     ui.open = 1; ui.notices = 0;
-    shop_choose(&menu, 0, &career, 1, 1, career_file);
+    shop_choose(&menu, 0, &career, test_career_on, 1, career_file);
     CHECK(g_shop_txn && !g_shop_txn_result && career.money == 10000, "request holds the money until installation");
     menu.depth = 1;
     shop_menu_input(&menu, SHOP_IN_BACK); shop_menu_input(&menu, SHOP_IN_BACK);
@@ -122,14 +124,32 @@ int main(int argc, char **argv) {
         begin(0, 0, "");
         GarageFit *fit = garage_fit(custom ? &g_custom : &g_garage, "CAR_A");
         fit->kit = 1; fit->parts[1] = 2;
-        g_fit_restore = *fit; g_fit_pending = 5; g_fit_custom = custom;
+        g_fit_restore = *fit; g_fit_pending = 5; g_fit_setup = custom ? SETUP_CUSTOM : SETUP_CAREER;
         g_shop_txn_result = 1; settle(&career);
         CHECK(g_fit_pending == 5 && g_fit_restore.kit == 1 && g_fit_restore.parts[1] == 7,
             "purchase updates delayed restore while keeping the rest of the saved setup");
         test_car_loaded();
         CHECK(!g_fit_pending, "loading another car cancels the previous car's delayed restore");
     }
-    g_customizing = 0;
+    g_customizing = 1; garage_new(&g_custom);
+    begin(0, 0, "");
+    GarageFit *career_fit = garage_fit(&g_garage, "CAR_A");
+    career_fit->parts[1] = 3; g_fit_restore = *career_fit; g_fit_pending = 5; g_fit_setup = SETUP_CAREER;
+    g_customizing = 0; g_shop_txn_result = 1; settle(&career);
+    CHECK(!g_fit_pending && g_fit_restore.parts[1] == 3, "different setup restore is cancelled without being overwritten");
+    CHECK(g_fit_setup == SETUP_CUSTOM && garage_find(&g_custom, "CAR_A")->parts[1] == 7,
+        "first customized part creates an independent setup");
+    test_delete("CAR_A"); CHECK(!garage_find(&g_custom, "CAR_A"), "completed customized setup can be deleted");
+    settle(&career); CHECK(!garage_find(&g_custom, "CAR_A"), "settlement does not recreate a deleted setup");
+    g_customizing = 1; garage_new(&g_custom);
+    begin(0, 0, ""); garage_fit(&g_custom, "CAR_A");
+    test_delete("CAR_A"); CHECK(!g_shop_txn && g_dbg.mod_request_slot == -1, "Delete cancels unfinished work for that custom car");
+    g_shop_txn_result = 1; settle(&career); CHECK(!g_custom.n, "late completion cannot recreate the deleted setup");
+    g_customizing = 1; g_custom_on = 0; test_career_on = 0; garage_new(&g_custom);
+    begin(0, 0, ""); g_customizing = 0; g_shop_txn_result = 1; settle(&career);
+    CHECK(garage_find(&g_custom, "CAR_A") && !g_garage.n && career.money == 10000,
+        "customization works without career persistence");
+    g_custom_on = 1; test_career_on = 1; g_customizing = 0;
     CHECK(test_settles_before_menu, "completed install settles before New Career or menu action");
     CHECK(test_settles_at_shutdown && test_cancels_at_shutdown, "quit settles completed work and discards unresolved work");
     remove(career_file); remove(g_garage_file); remove(g_custom_file);
