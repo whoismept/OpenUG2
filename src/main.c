@@ -50,6 +50,7 @@
 #include "career.h"
 #include "shop.h"
 #include "shop_ui.h"
+#include "shop_controller.h"
 #include "main_menu.h"
 #include "lap_records.h"
 #include "shop_cam.h"
@@ -7701,8 +7702,7 @@ int main(int argc, char **argv) {
                              cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE))) in = SHOP_UI_ACCEPT;
                 } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                     int bt = e.cbutton.button;
-                    in = bt == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? SHOP_UI_LEFT : bt == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? SHOP_UI_RIGHT :
-                         bt == SDL_CONTROLLER_BUTTON_A ? SHOP_UI_ACCEPT : bt == SDL_CONTROLLER_BUTTON_B ? SHOP_UI_BACK : -1;
+                    in = shop_controller_button(bt);
                 } else if (pad_edge & (1u<<CB_ACT_ENTER_RACE)) in = SHOP_UI_ACCEPT;
                 if (in >= 0) shop_ui_key(shop_ui, in);
                 /* the mouse: the PC button bar and the quit confirmation; right click goes back */
