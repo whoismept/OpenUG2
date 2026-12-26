@@ -52,6 +52,7 @@
 #include "shop_ui.h"
 #include "main_menu.h"
 #include "lap_records.h"
+#include "career_host.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
@@ -63,6 +64,7 @@ static int g_shop_car_chosen;      /* the player bought or selected the car show
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
+static int g_profile_changed;
 static int g_fit_pending; static GarageFit g_fit_restore;
 /* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
    reaches the career's cars. */
@@ -7325,6 +7327,14 @@ int main(int argc, char **argv) {
             else printf("Garage: %d car(s) with installed parts%s%s\n", g_garage.n, g_garage.current[0] ? ", last driven " : "", g_garage.current);
         }
     }
+    FeProfile profiles;
+    int profiles_on = career_on && fep_init(&profiles, career_file, 1);
+    if (profiles_on && !shot && !sshot && !pause_shot) {
+        char last[ST_NAME_MAX + 1];
+        ChBinding binding = { &career, &g_garage, &laps, &g_cx, career_file, g_garage_file, laps_file, &career_saved, &g_custom, g_custom_file };
+        if (fep_last(&profiles, last) && ch_change(&profiles, last, CH_LOAD, &binding))
+            career_writable = g_garage_on = laps_writable = g_custom_on = 1;
+    }
     apply_detail_policy(detail_policy(&saved_gfx), vehicle_quality_explicit, road_reflections_explicit);
     /* Last frame's HUD state. The minimap pick must invert the SAME transform
        the player clicked on, so it reads the state that was actually drawn
@@ -7660,6 +7670,10 @@ int main(int argc, char **argv) {
                     if (!used) pause_menu_event(pause_menu, &e, win);
                     continue;
                 }
+                if (e.type == SDL_TEXTINPUT) main_menu_text(main_menu, e.text.text);
+                if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_BACKSPACE && main_menu_screen(main_menu) == MM_PROFILE_NAME) {
+                    main_menu_erase(main_menu); continue;
+                }
                 int in = -1;
                 if (e.type == SDL_KEYDOWN) {
                     SDL_Keycode k = e.key.keysym.sym;
@@ -7669,7 +7683,8 @@ int main(int argc, char **argv) {
                     else if (k == SDLK_DOWN) in = MM_DOWN;
                     else if (!e.key.repeat && (k == SDLK_ESCAPE || k == SDLK_BACKSPACE)) in = MM_BACK;
                     else if (!e.key.repeat && k == SDLK_DELETE) in = MM_DELETE;
-                    else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) in = MM_ACCEPT;
+                    else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER))
+                        in = main_menu_screen(main_menu) == MM_PROFILE_NAME ? MM_TEXT_ACCEPT : MM_ACCEPT;
                 } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                     int bt = e.cbutton.button;
                     in = bt == SDL_CONTROLLER_BUTTON_DPAD_UP ? MM_UP : bt == SDL_CONTROLLER_BUTTON_DPAD_DOWN ? MM_DOWN : bt == SDL_CONTROLLER_BUTTON_X ? MM_DELETE :
@@ -9046,8 +9061,10 @@ int main(int argc, char **argv) {
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         int front_car = quick_previewing || quick_ev || g_customizing;
-        if ((g_garage_on || front_car) && g_dbg.car_name[0]) {
+        if ((g_garage_on || front_car) && g_dbg.car_name[0] && (!g_profile_changed || !strcmp(g_dbg.car_name, carname))) {
             static int start_done; static char loaded_car[32];
+            int profile_load = g_profile_changed;
+            if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; }
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
@@ -9071,7 +9088,7 @@ int main(int argc, char **argv) {
                 }
                 char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
                 int previewing = front_car || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
-                if (!previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
+                if (!profile_load && !previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
                 }
@@ -9092,7 +9109,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && !g_profile_changed && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9268,6 +9285,7 @@ int main(int argc, char **argv) {
                     quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
+                    main_menu_set_profiles(main_menu, profiles_on ? &profiles : NULL);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
@@ -9319,6 +9337,36 @@ int main(int argc, char **argv) {
                 if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
                 else SDL_ShowCursor(menu_cursor_before);
                 menu_cursor_shown = want_cursor;
+            }
+            if (act == MM_PROFILE_LOAD || act == MM_PROFILE_CREATE || act == MM_PROFILE_DELETE) {
+                const char *name = main_menu_profile_name(main_menu);
+                if (profiles_on && act == MM_PROFILE_CREATE) cam_mkdir_parents(career_file);
+                ChBinding binding = { &career, &g_garage, &laps, &g_cx, career_file, g_garage_file, laps_file, &career_saved, &g_custom, g_custom_file };
+                int operation = act == MM_PROFILE_CREATE ? CH_CREATE : act == MM_PROFILE_DELETE ? CH_DELETE : CH_LOAD;
+                int ok = profiles_on && ch_change(&profiles, name, operation, &binding);
+                if (ok && act != MM_PROFILE_DELETE) {
+                    career_writable = g_garage_on = g_custom_on = 1;
+                    quick_car_flags(quick_car, nquick_car, &career, career_on);
+                    main_menu_cars_changed(main_menu);
+                    laps_writable = 1;
+                    g_fit_pending = 0; g_profile_changed = 1; car_reload_force = 1;
+                    speed = vel[0] = vel[1] = 0; sim_reset = 1;
+                    pending_car = selcar; g_shop_want_car = -1;
+                    for (int k = 0; k < ncars; k++)
+                        if (!strcmp(carlist[k], g_garage.current)) pending_car = k;
+                    g_shop_txn = g_shop_txn_buy = g_shop_txn_result = g_shop_car_chosen = 0;
+                    g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
+                    g_offer_dirty = 1; g_career_race_ev = g_career_switch_ev = -1; g_career_return_pending = g_career_away = 0;
+                    career_recorded = career_pay = career_race_live = 0; g_dbg.gps_n = 0;
+                    quick_previewing = 0; quick_home_car = -1;
+                    loan_car = -1; loan_guided = 0; memset(&lap_timer, 0, sizeof lap_timer);
+                    for (int k = 0; k < nquick_track * 2; k++) {   /* forward and backward, as when the tracks were listed */
+                        char text[64] = ""; double best = lap_record(&laps, quick_track[k/2].id + (k & 1) * LAP_BACKWARD);
+                        if (best > 0) hud_race_time(best, text);
+                        snprintf(quick_track[k/2].best[k & 1], sizeof quick_track[0].best[0], "%.15s", text);
+                    }
+                }
+                main_menu_profile_result(main_menu, ok, career_saved);
             }
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
@@ -13228,7 +13276,7 @@ int main(int argc, char **argv) {
             hs.have_nitro_tank = 0;   /* no capacity/depletion system exists */
             hs.have_boost = 0;        /* no turbo pressure anywhere in src/ */
             hs.have_money = (unsigned char)career_on;   /* career.h bank balance */
-            hs.money = (long)career.money;
+            hs.money = (long)(career.money > LONG_MAX ? LONG_MAX : career.money);
 
             /* Two independent things can mean "in a race": the authored event
                tracker (gates + laps, which needs no AI opponents at all) and

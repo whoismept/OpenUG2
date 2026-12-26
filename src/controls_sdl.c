@@ -4,6 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "controls_store.h"
 
@@ -68,7 +73,7 @@ void cx_init(CxInput *c) {
     int units_chosen = 0;
     if (st_default_config_path(path, sizeof path) == ST_OK && st_reg_open_ini(&s, path) == ST_OK) {
         units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
-        cs_kb_load(&s, &c->b.kb);
+        c->keyboard_writable = cs_kb_load(&s, &c->b.kb) || !st_reg_exists(&s, CS_KB_VALUE);
         st_reg_close(&s);
     }
     c->profile = (StProfile *)calloc(1, sizeof *c->profile);
@@ -104,7 +109,9 @@ int cx_save(CxInput *c) {
     int rc = 0;
     char path[1024];
     StRegStore s;
-    if (st_default_config_path(path, sizeof path) == ST_OK && st_reg_open_ini(&s, path) == ST_OK) {
+    int have_path = c->config_path[0] ? snprintf(path, sizeof path, "%s", c->config_path) < (int)sizeof path :
+        st_default_config_path(path, sizeof path) == ST_OK;
+    if (c->keyboard_writable && have_path && st_reg_open_ini(&s, path) == ST_OK) {
         if (cs_kb_save(&s, &c->b.kb) != ST_OK || st_reg_set_dword(&s, UNITS_CHOSEN, 1) != ST_OK) rc = -1;
         st_reg_close(&s);
     } else rc = -1;
@@ -113,6 +120,70 @@ int cx_save(CxInput *c) {
         if (st_profile_save(c->profile_root, c->profile) != ST_OK) rc = -1;
     } else rc = -1;
     return rc;
+}
+
+int cx_profile(CxInput *c, const char *directory, int apply) {
+    char root[512], config[512];
+    if (directory) {
+        if (snprintf(root, sizeof root, "%s", directory) >= (int)sizeof root ||
+            snprintf(config, sizeof config, "%s/controls.ini", directory) >= (int)sizeof config) return 0;
+    } else if (st_default_profile_root(root, sizeof root) != ST_OK ||
+               st_default_config_path(config, sizeof config) != ST_OK) return 0;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(config);
+    int config_exists = attrs != INVALID_FILE_ATTRIBUTES;
+    if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) return 0;
+    if (attrs == INVALID_FILE_ATTRIBUTES && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) return 0;
+    if (config_exists) {
+        HANDLE h = CreateFileA(config, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                               FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (h == INVALID_HANDLE_VALUE) return 0;
+        BY_HANDLE_FILE_INFORMATION info;
+        int ok = GetFileInformationByHandle(h, &info) && info.nNumberOfLinks == 1 &&
+                 !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+        CloseHandle(h); if (!ok) return 0;
+    }
+#else
+    struct stat info;
+    int config_exists = lstat(config, &info) == 0;
+    if (config_exists) {
+        if (!S_ISREG(info.st_mode) || info.st_nlink != 1) return 0;
+    } else if (errno != ENOENT) return 0;
+#endif
+    StProfile *next = calloc(1, sizeof *next);
+    if (!next) return 0;
+    int rc = st_profile_load(root, CS_PROFILE_NAME, next);
+    if (rc == ST_E_NOTFOUND && st_profile_status(root, CS_PROFILE_NAME) == ST_E_NOTFOUND) {
+        st_profile_defaults(next, 0); strcpy(next->name, CS_PROFILE_NAME); rc = ST_OK;
+    }
+    if (rc == ST_OK && strcmp(next->name, CS_PROFILE_NAME)) rc = ST_E_CORRUPT;
+    CbBindings b; cb_bindings_defaults(&b);
+    for (int i = 0; i < CB_MAX_PADS; i++) {
+        b.pad[i] = c->b.pad[i];
+        cb_pad_defaults(&b.pad[i].dev, &b.pad[i].info);
+    }
+    StRegStore s;
+    int units_chosen = 0;
+    if (rc == ST_OK) {
+        rc = st_reg_open_ini(&s, config);
+        if (rc == ST_OK) {
+            units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
+            if (directory && config_exists && !st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
+            if (!cs_kb_load(&s, &b.kb) && st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
+            st_reg_close(&s);
+        }
+    }
+    if (rc == ST_OK && apply) {
+        if (!units_chosen) next->gameplay.speedo_units = 1;
+        cs_pads_load(next, &b);
+        free(c->profile); c->profile = next; next = NULL;
+        c->b = b; strcpy(c->profile_root, root);
+        snprintf(c->config_path, sizeof c->config_path, "%s", directory ? config : "");
+        c->have_root = c->profile_writable = 1;
+        c->keyboard_writable = 1;
+    }
+    free(next);
+    return rc == ST_OK;
 }
 
 /* ---- names (D2) ---------------------------------------------------------------------------------------- */

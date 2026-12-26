@@ -12,6 +12,7 @@
 #include "ugui/ugui_scene.h"
 #include "ugui/ugui_ui.h"
 #include "rhi.h"
+#include <SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,24 +51,23 @@ static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8
 static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };
 
 /* One carousel entry: its icon (stored texture name), label and what it does. */
-typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_CUSTOMIZE } MmDo;
+typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_CUSTOMIZE, DO_PROFILES, DO_SELECT, DO_CREATE, DO_DELETE } MmDo;
 typedef struct { const char *icon; uint32_t key; const char *en; MmDo act; } MmEntry;
 
-/* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Career, Quick Race, Customize and Options work; the
-   engine has no mode for the others yet. */
+/* Career, Quick Race, Customize, Profile Manager and Options work; other modes stay disabled. */
 static const MmEntry main_entries[] = {
     { "MAIN_ICON_CAREER",        K_CAREER,    "Career",          DO_CAREER },
     { "MAIN_ICON_QUICK_RACE",    0x24909FD7u, "Quick Race",      DO_QUICK },
     { "MAIN_ICON_GO_ONLINE",     0x7B63FF85u, "Online",          DO_NONE },
     { "MAIN_ICON_LAN",           0x84E79DFFu, "Online LAN",      DO_NONE },
     { "MAIN_ICON_CUSTOMIZE_CAR", 0xA53039A3u, "Customize",       DO_CUSTOMIZE },
-    { "MAIN_ICON_PROFILE_MANAG", 0xBCB18F38u, "Profile Manager", DO_NONE },
+    { "MAIN_ICON_PROFILE_MANAG", 0xBCB18F38u, "Profile Manager", DO_PROFILES },
     { "MAIN_ICON_OPTIONS",       0xED1F0B2Cu, "Options",         DO_OPTIONS },
 };
-/* The career screen. Load Career needs profiles, which the engine does not keep. */
+/* Load Career shares the profile chooser. */
 static const MmEntry career_resume = { "MAIN_ICON_CAREER", K_RESUME, "Resume Career", DO_RESUME };
 static const MmEntry career_new_e  = { "MAIN_ICON_NEW_CAREER", K_NEW, "Start New Career", DO_NEW };
-static const MmEntry career_load   = { "MAIN_ICON_LOAD_CAREER", K_LOAD, "Load Career", DO_NONE };
+static const MmEntry career_load   = { "MAIN_ICON_LOAD_CAREER", K_LOAD, "Load Career", DO_SELECT };
 
 /* Customize: the shops, in shop.h's order, with their icons and names. */
 static const MmEntry cust_shop[] = {
@@ -118,7 +118,7 @@ static const struct { uint32_t key; const char *en; } car_filter[MM_CAR_FILTERS]
     { 0xE798A2F7u, "Stock Cars" }, { 0xE7AB43D3u, "My Cars" }, { 0x8D0DAFECu, "Career Cars" } };
 #define S_SHOW        0x001CA7C0u
 
-enum { DLG_NONE, DLG_QUIT, DLG_OVERWRITE, DLG_DELETE };
+enum { DLG_NONE, DLG_QUIT, DLG_OVERWRITE, DLG_DELETE, DLG_PROFILE_DELETE, DLG_ERROR };
 
 struct MainMenu {
     UgAssets assets;
@@ -144,6 +144,9 @@ struct MainMenu {
     GuiDialog dlg; int dlg_kind;
     GvDialog dlg_v; int dlg_loaded, dlg_failed, dlg_dimmed;
     MmAction pending;
+    FeProfile *profiles;
+    int profile_operation, profile_selected, key_focus, nkeys, key_nodes[96];
+    char edit_name[ST_NAME_MAX + 1], question[160];
     /* Quick Race */
     const MmTrack *tracks; int ntracks;
     const MmCar *cars; int ncars;
@@ -212,6 +215,10 @@ static void open_dialog(MainMenu *m, int kind) {
     GdSpec spec; gd_spec(&spec, GD_DEFAULTS, NULL);
     spec.message_key = kind == DLG_QUIT ? K_ASK_QUIT : kind == DLG_DELETE ? K_ASK_DELETE : K_ASK_OVER;
     spec.message = kind == DLG_QUIT ? "Are you sure you want to quit?" : kind == DLG_DELETE ? "Would you like to delete this customized car?" : "Overwrite Existing Save Game?";
+    if (kind == DLG_PROFILE_DELETE || kind == DLG_ERROR) {
+        if (kind == DLG_ERROR) gd_spec(&spec, GD_NOTICE, NULL);
+        spec.message_key = 0; spec.message = m->question;
+    }
     gd_open(&m->dlg, &spec);
     m->dlg_kind = kind;
     m->dlg_failed = 0;
@@ -220,6 +227,7 @@ static void open_dialog(MainMenu *m, int kind) {
 static void drop_screen(MainMenu *m) {
     if (m->scr.loaded) gv_screen_free(&m->scr);
     m->visual = 0;
+    m->nkeys = m->key_focus = 0;
 }
 
 static void build_entries(MainMenu *m, MmScreen s) {
@@ -230,6 +238,14 @@ static void build_entries(MainMenu *m, MmScreen s) {
         if (m->saved) m->entry[m->n++] = career_resume;
         m->entry[m->n++] = career_new_e;
         m->entry[m->n++] = career_load;
+    } else if (s == MM_PROFILE) {
+        m->entry[m->n++] = (MmEntry){ "MAIN_ICON_PROFILE_MANAG", 0, "Create", DO_CREATE };
+        m->entry[m->n++] = (MmEntry){ "MAIN_ICON_LOAD_CAREER", K_LOAD, "Load", DO_SELECT };
+        m->entry[m->n++] = (MmEntry){ "MAIN_ICON_PROFILE_MANAG", 0, "Delete", DO_DELETE };
+    } else if (s == MM_PROFILE_PICK && m->profiles) {
+        int first = m->profile_selected / GC_MAX * GC_MAX;
+        for (int i = first; i < m->profiles->count && m->n < GC_MAX; i++)
+            m->entry[m->n++] = (MmEntry){ "MAIN_ICON_PROFILE_MANAG", 0, m->profiles->names[i], DO_SELECT };
     } else if (s == MM_CUST_SHOP) {
         for (size_t i = 0; i < sizeof cust_shop / sizeof *cust_shop; i++) m->entry[m->n++] = cust_shop[i];
     } else if (s == MM_QR_MODE) {
@@ -335,16 +351,37 @@ static void cars_open(MainMenu *m, int customize) {
 static void load_screen(MainMenu *m, MmScreen s, int focus) {
     drop_screen(m);
     drop_bar(m);
+    if (m->shown == MM_PROFILE_NAME && s != MM_PROFILE_NAME) SDL_StopTextInput();
     m->shown = s;
     build_entries(m, s);
+    /* Keep keyboard/pad navigation live when authored art is missing. */
+    gc_init(&m->car, GC_RAIL_HUB);
+    int disabled_logic[GC_MAX] = {0};
+    for (int i = 0; i < m->n; i++) disabled_logic[i] = m->entry[i].act == DO_NONE ||
+        (m->entry[i].act == DO_QUICK && !qr_available(m)) ||
+        (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m)) ||
+        ((m->entry[i].act == DO_PROFILES || m->entry[i].act == DO_SELECT) && !m->profiles);
+    gc_set_entries(&m->car, m->n, disabled_logic);
+    if (focus >= 0 && focus < m->n) gc_snap_to(&m->car, focus);
+    if (s == MM_QR_CAR || s == MM_CUST_CAR) cars_open(m, s == MM_CUST_CAR);
     if (!m->assets_open || !m->compatible) return;
     if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
     const char *name = s == MM_SPLASH ? "UG_LS_Splash.fng" : s == MM_MAIN ? "UI_Main.fng" :
                        s == MM_QR_MODE ? "UI_QRModeSelect.fng" : s == MM_QR_TRACK ? "UI_QRTrackSelect.fng" :
                        s == MM_QR_CAR || s == MM_CUST_CAR ? "UI_QRCarSelect.fng" : s == MM_CUST_SHOP ? "UI_ChooseCustomizeCategory.fng" :
+                       s == MM_PROFILE_NAME ? "UI_VirtualKeyboard.fng" :
+                       s == MM_PROFILE || s == MM_PROFILE_PICK ? "UI_ProfileManager.fng" :
                        s == MM_QR_MODE_OPT ? "UI_QRModeOptions.fng" : s == MM_QR_TRACK_OPT ? "UI_QRTrackOptions.fng" : "UI_StartCareer.fng";
     int ok = gv_screen_load(&m->scr, &m->assets, name);
-    if (ok && s == MM_SPLASH) {
+    if (ok && s == MM_PROFILE_NAME) {
+        m->nkeys = 0; m->key_focus = 0;
+        for (int i = 0; i < m->scr.scene.n && m->nkeys < 96; i++) {
+            const UgFngObject *o = m->scr.scene.nodes[i].obj;
+            if (o->type == UG_OBJ_TEXT && o->parent_guid == 0x1130e && o->text)
+                m->key_nodes[m->nkeys++] = i;
+        }
+        ok = m->nkeys > 0 && ug_scene_find_name(&m->scr.scene, 0x5dfa6642u) >= 0;
+    } else if (ok && s == MM_SPLASH) {
         gv_set_text(&m->scr, N_PRESS, gv_text(&m->assets, K_PRESS_ENTER, "Press Enter Key"));
         gv_set_hidden(&m->scr, N_LICENSED, 1);
         int g = ug_scene_find_guid(&m->scr.scene, G_PRESS_GROUP);
@@ -371,7 +408,6 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         gv_set_hidden(&m->scr, N_QC_CUSTOM_B, 1);
         gv_set_hidden(&m->scr, N_QC_ACCEPT, 1);
         gv_set_hidden(&m->scr, 0xD999B6E7u, 1);          /* a second filter text, above the screen */
-        cars_open(m, s == MM_CUST_CAR);
         int mode = ug_scene_find_guid(&m->scr.scene, 925526);   /* the Race Mode box */
         if (mode >= 0 && s == MM_CUST_CAR) m->scr.scene.nodes[mode].app_hidden = 1;
         else if (mode >= 0) ug_scene_start_script(&m->scr.scene, mode, S_FADE_IN);
@@ -384,8 +420,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         ok = gv_carousel_bind(&m->cv, &m->scr, &m->car);
         if (ok) {
             int disabled[GC_MAX] = { 0 };
-            for (int i = 0; i < m->n; i++) disabled[i] = m->entry[i].act == DO_NONE || (m->entry[i].act == DO_QUICK && !qr_available(m)) ||
-                                                           (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m));
+            for (int i = 0; i < m->n; i++) disabled[i] = disabled_logic[i];
             gc_set_entries(&m->car, m->n, disabled);
             if (focus >= 0 && focus < m->n && !disabled[focus]) gc_snap_to(&m->car, focus);
             for (int k = m->n; k < m->cv.nslots; k++) m->scr.scene.nodes[m->cv.slot[k]].app_hidden = 1;
@@ -403,7 +438,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     if (!ok) {
         snprintf(m->status, sizeof m->status, "%s", m->scr.status);
         fprintf(stderr, "main menu: %s; screen not drawn (no native fallback)\n", m->status);
-        if (m->scr.loaded) gv_screen_free(&m->scr);
+        drop_screen(m);
     }
 }
 
@@ -469,6 +504,7 @@ void main_menu_close(MainMenu *m) {
     drop_screen(m);
     drop_bar(m);
     m->open = 0;
+    SDL_StopTextInput();
 }
 const char *main_menu_status(const MainMenu *m) { return m ? m->status : "main menu unavailable"; }
 
@@ -511,13 +547,72 @@ static void finish(MainMenu *m, MmAction a) {
     m->pending = a;
 }
 
+void main_menu_set_profiles(MainMenu *m, FeProfile *p) { if (m) m->profiles = p; }
+const char *main_menu_profile_name(const MainMenu *m) { return m ? m->edit_name : ""; }
+void main_menu_profile_result(MainMenu *m, int ok, int saved) {
+    if (!m) return;
+    m->saved = saved;
+    if (ok) { SDL_StopTextInput(); load_screen(m, MM_PROFILE, 0); }
+    else {
+        snprintf(m->question, sizeof m->question, "Unable to change profile. Check the name and save files. Active and Player profiles are retained.");
+        open_dialog(m, DLG_ERROR);
+    }
+}
+void main_menu_text(MainMenu *m, const char *text) {
+    if (!main_menu_is_open(m) || m->shown != MM_PROFILE_NAME || m->dlg.open || !text) return;
+    size_t n = strlen(m->edit_name), add = strlen(text);
+    for (size_t i = 0; i < add; i++) if ((unsigned char)text[i] < 32 || (unsigned char)text[i] > 126) return;
+    if (add <= ST_NAME_MAX - n) memcpy(m->edit_name + n, text, add + 1);
+}
+void main_menu_erase(MainMenu *m) {
+    if (main_menu_is_open(m) && m->shown == MM_PROFILE_NAME && !m->dlg.open) {
+        size_t n = strlen(m->edit_name); if (n) m->edit_name[n - 1] = 0;
+    }
+}
+static void profile_pick(MainMenu *m, int operation) {
+    if (!m->profiles || !fep_refresh(m->profiles) || !m->profiles->count) return;
+    m->profile_operation = operation; m->profile_selected = 0;
+    load_screen(m, MM_PROFILE_PICK, 0);
+}
 void main_menu_key(MainMenu *m, int key) {
     if (!main_menu_is_open(m)) return;
     if (m->dlg.open) {   /* the confirmation owns the keys while it is up */
+        if (key == MM_TEXT_ACCEPT) key = MM_ACCEPT;
         static const GdInput map[6] = { GD_IN_LEFT, GD_IN_RIGHT, GD_IN_UP, GD_IN_DOWN, GD_IN_ACCEPT, GD_IN_BACK };
         if (key >= 0 && key < 6) gd_input(&m->dlg, map[key]);
         return;
     }
+    if (m->shown == MM_PROFILE_NAME) {
+        if (key == MM_TEXT_ACCEPT) { m->pending = MM_PROFILE_CREATE; return; }
+        if (key == MM_BACK) { SDL_StopTextInput(); load_screen(m, MM_PROFILE, 0); }
+        else if (key == MM_ACCEPT) {
+            const char *label = m->nkeys && m->visual ? m->scr.scene.nodes[m->key_nodes[m->key_focus]].obj->text : "DONE";
+            if (!strcmp(label, "DONE")) m->pending = MM_PROFILE_CREATE;
+            else if (!strcmp(label, "BACK")) main_menu_erase(m);
+            else if (!strcmp(label, "SPACE")) main_menu_text(m, " ");
+            else if (strlen(label) == 1) main_menu_text(m, label);
+        } else if (m->nkeys && key >= MM_LEFT && key <= MM_DOWN) {
+            int step = key == MM_RIGHT ? 1 : key == MM_LEFT ? -1 : key == MM_DOWN ? 10 : -10;
+            m->key_focus = (m->key_focus + step % m->nkeys + m->nkeys) % m->nkeys;
+        }
+        return;
+    }
+    if (m->shown == MM_PROFILE_PICK) {
+        if (key == MM_BACK) load_screen(m, MM_PROFILE, 0);
+        else if (key == MM_ACCEPT) {
+            strcpy(m->edit_name, m->profiles->names[m->profile_selected]);
+            if (m->profile_operation == DO_DELETE) {
+                snprintf(m->question, sizeof m->question, "Delete the profile named %s?", m->edit_name);
+                open_dialog(m, DLG_PROFILE_DELETE);
+            } else m->pending = MM_PROFILE_LOAD;
+        } else if (key >= MM_LEFT && key <= MM_DOWN) {
+            int step = key == MM_RIGHT || key == MM_DOWN ? 1 : -1;
+            m->profile_selected = (m->profile_selected + step + m->profiles->count) % m->profiles->count;
+            load_screen(m, MM_PROFILE_PICK, m->profile_selected % GC_MAX);
+        }
+        return;
+    }
+    if (m->shown == MM_PROFILE && key == MM_BACK) { load_screen(m, MM_MAIN, 5); return; }
     if (m->shown == MM_OPTIONS) return;   /* the option screens take the keys */
     if (m->shown == MM_SPLASH) {
         if (key == MM_ACCEPT) load_screen(m, MM_MAIN, 0);
@@ -579,6 +674,11 @@ void main_menu_key(MainMenu *m, int key) {
     }
     if (m->shown == MM_CUST_SHOP) { m->shop = f; finish(m, MM_CUSTOMIZE); return; }
     switch (m->entry[f].act) {
+    case DO_PROFILES: load_screen(m, MM_PROFILE, 0); break;
+    case DO_SELECT: profile_pick(m, DO_SELECT); break;
+    case DO_DELETE: profile_pick(m, DO_DELETE); break;
+    case DO_CREATE:
+        m->edit_name[0] = 0; load_screen(m, MM_PROFILE_NAME, 0); SDL_StartTextInput(); break;
     case DO_CUSTOMIZE: if (cars_available(m)) load_screen(m, MM_CUST_CAR, 0); break;
     case DO_QUICK: load_screen(m, MM_QR_MODE, m->mode); break;
     case DO_CAREER: load_screen(m, MM_CAREER, 0); break;
@@ -596,6 +696,14 @@ int main_menu_pointer(MainMenu *m, float x, float y, int click) {
     if (!main_menu_is_open(m)) return 0;
     if (m->dlg.open) { if (click) gd_pointer_click(&m->dlg, x - 320.0f, y - 240.0f); return click; }
     if (m->shown == MM_SPLASH) { if (click) main_menu_key(m, MM_ACCEPT); return click; }
+    if (m->shown == MM_PROFILE_NAME && m->visual && click) {
+        for (int i = 0; i < m->nkeys; i++) {
+            UgNode *n = &m->scr.scene.nodes[m->key_nodes[i]];
+            if (fabsf(x - 320.0f - n->we) < 20 && fabsf(y - 240.0f - n->wf) < 14) {
+                m->key_focus = i; main_menu_key(m, MM_ACCEPT); return 1;
+            }
+        }
+    }
     int b = bar_button_at(m, x, y);
     if (m->bar.loaded) bar_glow(m, b);
     if (click && b < 0 && car_screen(m)) {               /* the filter's arrows */
@@ -610,7 +718,7 @@ int main_menu_pointer(MainMenu *m, float x, float y, int click) {
     if (!click || b < 0) return 0;
     if (b == 0) open_dialog(m, DLG_QUIT);
     else if (m->shown == MM_OPTIONS) m->pending = MM_OPTIONS_BACK;
-    else main_menu_key(m, b == 1 ? MM_ACCEPT : b == 4 ? MM_DELETE : MM_BACK);
+    else main_menu_key(m, b == 1 ? (m->shown == MM_PROFILE_NAME ? MM_TEXT_ACCEPT : MM_ACCEPT) : b == 4 ? MM_DELETE : MM_BACK);
     return 1;
 }
 
@@ -633,6 +741,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
     } else if (m->dlg_loaded || m->dlg_dimmed) drop_dialog(m);
     if (gd_poll(&m->dlg) == GD_RES_FIRST) {
         int kind = m->dlg_kind; m->dlg_kind = DLG_NONE;
+        if (kind == DLG_PROFILE_DELETE) { m->pending = MM_PROFILE_DELETE; return done; }
         if (kind == DLG_QUIT) { finish(m, MM_QUIT); return done; }
         if (kind == DLG_OVERWRITE) { finish(m, MM_NEW_CAREER); return done; }
         if (kind == DLG_DELETE && can_delete(m)) m->pending = MM_DELETE_CAR;
@@ -642,6 +751,15 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
     load_bar(m);
     if (m->bar.loaded) gv_screen_update(&m->bar, ms);
     if (m->shown == MM_SPLASH || m->shown == MM_OPTIONS) return done;
+    if (m->shown == MM_PROFILE_NAME) {
+        gv_set_text(&m->scr, 0x42adb44cu, "Create Profile");
+        show_text(m, 0x5dfa6642u, m->edit_name);
+        for (int i = 0; i < m->nkeys; i++) {
+            float color[4] = {255, i == m->key_focus ? 200 : 255, i == m->key_focus ? 0 : 255, 255};
+            ug_scene_app_write(&m->scr.scene, m->key_nodes[i], UG_P_COLOR, 4, color);
+        }
+        return done;
+    }
     if (qr_options(m)) { gv_list_sync(&m->opt_v, &m->opt, ms); return done; }
     if (car_screen(m)) {
         const MmCar *c = &m->cars[m->qcar];
@@ -694,7 +812,11 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         e[i].label = m->label[i];
     }
     const char *header = m->shown == MM_CUST_SHOP ? gv_text(&m->assets, K_CUST, "Customize Car") : m->shown == MM_QR_MODE ? gv_text(&m->assets, K_QR_MODE, "Quick Race Mode Select") : m->shown == MM_MAIN ? gv_text(&m->assets, K_MAIN_MENU, "Main Menu") : gv_text(&m->assets, K_CAREER, "Career");
+    if (m->shown == MM_PROFILE || m->shown == MM_PROFILE_PICK) header = "Profile Manager";
     gv_carousel_apply(&m->cv, &m->car, e, m->n, header, m->move_serial, m->move_dir);
+    if (m->profiles && (m->shown == MM_MAIN || m->shown == MM_CAREER || m->shown == MM_PROFILE)) {
+        gv_set_hidden(&m->scr, N_PLAYER, 0); show_text(m, N_PLAYER, m->profiles->active);
+    }
     return done;
 }
 
