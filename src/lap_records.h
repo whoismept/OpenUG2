@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "save_replace.h"
 
 #define LAP_RECORDS_MAX 256
 #define LAP_RECORDS_MAGIC "openug2-laps 1"
@@ -46,16 +47,7 @@ static int lap_records_save(const LapRecords *l, const char *path) {
     if (!f) return 0;
     fprintf(f, "%s\n", LAP_RECORDS_MAGIC);
     for (int i = 0; i < l->n; i++) fprintf(f, "track %d %.4f\n", l->r[i].id, l->r[i].seconds);
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 /* 1 loaded, 0 no file, -1 not this kind of file (leave it alone). */
 static int lap_records_load(LapRecords *l, const char *path) {

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "save_replace.h"
 
 #define CAREER_MAX_EVENTS 512
 #define CAREER_MAX_OWNED 1024
@@ -161,7 +162,7 @@ static int career_path(char *out, size_t cap) {
     return 0;
 }
 
-/* Written to a sibling file first, so a crash mid-write keeps the old save. */
+/* Written to a sibling file first, so a crash or power cut keeps the old save. */
 static int career_save(const Career *c, const char *path) {
     char tmp[1024];
     if (!c || !path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return 0;
@@ -172,16 +173,7 @@ static int career_save(const Career *c, const char *path) {
         fprintf(f, "event %u %d %d %d\n", (unsigned)c->events[i].id, c->events[i].best_place,
                 c->events[i].wins, c->events[i].starts);
     for (int i = 0; i < c->nowned; i++) fprintf(f, "own %s\n", c->owned[i]);
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);   /* rename does not replace on Windows */
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 
 /* 1 on a valid file, 0 when there is none, -1 when one exists but cannot be

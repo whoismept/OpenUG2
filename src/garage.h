@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "save_replace.h"
 
 #define GARAGE_MAX_CARS 64
 #define GARAGE_PARTS 11          /* N2_PART_COUNT */
@@ -95,16 +96,7 @@ static int garage_save(const Garage *g, const char *path) {
                 x->vinyl, x->engine, x->gearbox);
         fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
     }
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 
 static int garage_colour_ok(const float c[3]) {
