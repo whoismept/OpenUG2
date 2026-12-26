@@ -1,3 +1,4 @@
+#include "data_path.h"
 /* nfsu2.h — single-header loader for NFSU2 track assets.
  * Ports the reverse-engineered .BUN chunk format + DXT1 texture decode to C.
  * Public domain, stdlib only. See README for the format notes.
@@ -255,7 +256,7 @@ static int n2_world_batch_material_group(const N2Mesh *m, int effective_mode) {
 
 /* ---- file I/O ---- */
 static unsigned char *n2_read_file(const char *path, long *out_len) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *buf = (unsigned char *)malloc(n > 0 ? (size_t)n : 1);
