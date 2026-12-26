@@ -3429,6 +3429,8 @@ typedef struct {
     int32_t    pipeline;                 /* index into pipelines, -1 = none */
     int32_t    viewport[4];
     RhiTexture tex2d[RHI_TEXTURE_SLOTS];
+    RhiBuffer vertex[RHI_MAX_VERTEX_STREAMS], index;
+    uint32_t vertex_offset[RHI_MAX_VERTEX_STREAMS];
 } RhiVkSnapshot;
 typedef char rhi_vk_snapshot_fits[sizeof(RhiVkSnapshot) <= sizeof(RhiStateSnapshot) ? 1 : -1];
 typedef char rhi_vk_snapshot_slots[RHI_TEXTURE_SLOTS <= RHI_STATE_TEXTURE_SLOTS ? 1 : -1];
@@ -3441,6 +3443,9 @@ void rhi_cmd_save_state(RhiStateSnapshot *out) {
     v.pipeline = g_vk.bound_pipeline;
     memcpy(v.viewport, g_vk.viewport, sizeof v.viewport);
     memcpy(v.tex2d, g_vk.bound_2d, sizeof v.tex2d);
+    memcpy(v.vertex, g_vk.bound_vertex, sizeof v.vertex);
+    memcpy(v.vertex_offset, g_vk.bound_vertex_offset, sizeof v.vertex_offset);
+    v.index = g_vk.bound_index;
     memset(out, 0, sizeof *out);
     memcpy(out, &v, sizeof v);
 }
@@ -3468,6 +3473,9 @@ void rhi_cmd_restore_state(const RhiStateSnapshot *state) {
     g_vk.bound_pipeline = v.pipeline;
     memcpy(g_vk.viewport, v.viewport, sizeof g_vk.viewport);
     memcpy(g_vk.bound_2d, v.tex2d, sizeof g_vk.bound_2d);
+    memcpy(g_vk.bound_vertex, v.vertex, sizeof g_vk.bound_vertex);
+    memcpy(g_vk.bound_vertex_offset, v.vertex_offset, sizeof g_vk.bound_vertex_offset);
+    g_vk.bound_index = v.index;
 }
 /* Stores the GL-convention rect (origin bottom-left); each draw uses it as a
  * VkViewport with y = gl_y (positive height). See the orientation note at

@@ -1615,6 +1615,30 @@ int main(int argc, char **argv) {
             #define COLOUR(r, g, b) do { fp[16] = (r); fp[17] = (g); fp[18] = (b); fp[19] = 1.0f; } while (0)
             #define PXAT(x, y) (frame + ((size_t)(y) * W + (x)) * 4)
 
+            /* Restore an indexed mesh after a helper changes both bindings. */
+            {
+                static const float padded[] = { 9,9, -1,-1, 0,-1, -1,1, 0,1 };
+                RhiBuffer av = rhi_buffer_create(&(RhiBufferDesc){ RHI_BUFFER_VERTEX, RHI_UPDATE_STATIC, sizeof padded, padded });
+                RhiBuffer ai = rhi_buffer_create(&(RhiBufferDesc){ RHI_BUFFER_INDEX, RHI_UPDATE_STATIC, sizeof idx_left, idx_left });
+                RhiBuffer bi = rhi_buffer_create(&(RhiBufferDesc){ RHI_BUFFER_INDEX, RHI_UPDATE_STATIC, sizeof idx_right, idx_right });
+                RhiStateSnapshot saved;
+                EXPECT(av.id && ai.id && bi.id, "snapshot mesh setup");
+                EXPECT(rhi_frame_begin(NULL) == RHI_OK, "snapshot mesh frame");
+                EXPECT(rhi_cmd_clear_main(black, 1.0f) == RHI_OK, "snapshot mesh clear");
+                rhi_cmd_bind_pipeline(pipe);
+                rhi_cmd_bind_vertex_buffer(0, av, 2 * sizeof(float));
+                rhi_cmd_bind_index_buffer(ai);
+                rhi_cmd_save_state(&saved);
+                rhi_cmd_bind_vertex_buffer(0, qb, 0); rhi_cmd_bind_index_buffer(bi);
+                COLOUR(1, 0, 0); rhi_cmd_draw_indexed(6, 0);
+                rhi_cmd_restore_state(&saved);
+                COLOUR(0, 1, 0); rhi_cmd_draw_indexed(6, 0);
+                EXPECT(rhi_read_pixels(0, 0, W, H, RHI_READ_RGBA8, frame, 0) == RHI_OK, "snapshot mesh read");
+                EXPECT(is_green(PXAT(64, 96)) && is_red(PXAT(192, 96)), "snapshot restores vertex offset and index buffer");
+                EXPECT(rhi_frame_end() == RHI_OK, "snapshot mesh end");
+                rhi_buffer_destroy(av); rhi_buffer_destroy(ai); rhi_buffer_destroy(bi);
+            }
+
             /* 1. update between two draws: each draw shows the contents it was issued with */
             EXPECT(rhi_frame_begin(NULL) == RHI_OK, "stream frame_begin");
             EXPECT(rhi_cmd_clear_main(black, 1.0f) == RHI_OK, "stream clear");
