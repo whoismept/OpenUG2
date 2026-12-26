@@ -82,6 +82,7 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | GUI-04 | `session > 2` means connected; extra online flag is a plain input | inferred | `src/pause_entries.c`, `src/pause_screen.c` | ART 2.4, impl 6 |
 | GUI-05 | Audio/Gameplay/Player hub entries inert; registry write failure silent; Start/Back ignored during exit; hidden slots parked at y=6969; highlight timing | choice | — | ART impl 3, 4, 10, 11; GUI impl 11 |
 | GUI-06 | Dialog/exit-script ordering (AMEND1 B2); group scale/rotation order from FEngLib | inferred | — | AMEND1 B2, A3 |
+| GUI-07 | Completed script leaves later application writes intact; carousel refreshes alpha after entry | recorded original-game icon appearance motivated investigation; package endpoints and current source support the change; lifetime rule inferred | `src/ugui/ugui_scene.c`, `src/gui_view.c` | [Observation and evidence](UI_SCRIPT_WRITES.md) |
 
 Open decision: SPEC_GUI_ART's pause behaviour (static) replaced earlier rules from the user's own
 observation (ART impl 1). Older vectors are skipped by name in the checkers.
