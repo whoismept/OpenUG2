@@ -188,6 +188,9 @@ static void mb_triangle(unsigned char *mask, int s, const float *a, const float 
     if (fabsf(area) < 1e-6f) return;
     float lox = fminf(a[0], fminf(b[0], c[0])), hix = fmaxf(a[0], fmaxf(b[0], c[0]));
     float loy = fminf(a[1], fminf(b[1], c[1])), hiy = fmaxf(a[1], fmaxf(b[1], c[1]));
+    /* Reject boxes wholly outside the plane (and NaN) while still in float: casting a
+       coordinate beyond int range is undefined. The drawn texels are unchanged. */
+    if (!(lox <= s && loy <= s && hix >= -2 && hiy >= -2)) return;
     int x0 = lox < 0 ? 0 : (int)lox, x1 = hix >= s - 1 ? s - 1 : (int)hix + 1;
     int y0 = loy < 0 ? 0 : (int)loy, y1 = hiy >= s - 1 ? s - 1 : (int)hiy + 1;
     for (int y = y0; y <= y1; y++)
@@ -201,8 +204,10 @@ static void mb_triangle(unsigned char *mask, int s, const float *a, const float 
 
 /* True when a world point lies on the road layer, or within r texels of it. */
 static int mb_on_road(const unsigned char *reach, int s, float x, float y, const double origin[3]) {
-    int px = (int)((x - origin[0]) / origin[2] * s), py = (int)((origin[1] - y) / origin[2] * s);
-    return px >= 0 && py >= 0 && px < s && py < s && reach[(long)py * s + px] != 0;
+    double fx = (x - origin[0]) / origin[2] * s, fy = (origin[1] - y) / origin[2] * s;
+    if (!(fx > -1 && fy > -1 && fx < s && fy < s)) return 0;   /* also NaN; the casts stay in range */
+    int px = (int)fx, py = (int)fy;
+    return reach[(long)py * s + px] != 0;
 }
 
 static void mb_stroke(unsigned char *plane, int s, const double origin[3],
@@ -380,6 +385,7 @@ static int map_bake_compose(const unsigned char *src, int w, int h, const unsign
                             const unsigned char *second, const unsigned char *drive,
                             const unsigned char *links, int s, int race, unsigned char *out) {
     long n = (long)s * s, np = (long)w * h;
+    if (np <= 0) return 0;   /* no source texels: the filters below would read planes nothing filled */
     /* Smooth planes are filtered at 1024 and enlarged. Radii are in those texels,
        so the look does not change between detail levels. */
     int sm = s > 1024 ? 1024 : s, grid = sm / 1024 > 0 ? sm / 1024 : 1;
