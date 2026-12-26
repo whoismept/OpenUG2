@@ -55,8 +55,8 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c src/music.c src/music_player.c src/music_trax.c
-HDRS += src/music.h src/music_player.h src/music_mode.h src/music_trax.h third_party/minimp3/minimp3.h
+SRC += src/music_chyron.c src/hud_race.c src/music.c src/music_player.c src/music_trax.c
+HDRS += src/music_chyron.h src/music.h src/music_player.h src/music_mode.h src/music_trax.h third_party/minimp3/minimp3.h
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
@@ -560,6 +560,14 @@ SETTINGS_SPEC ?= docs/cleanroom-settings
 ifeq ($(OS),Windows_NT)
 SETTINGS_LIBS := -ladvapi32
 endif
+
+build/music_chyron_test: tools/music_chyron_test.c src/music_chyron.c src/music_chyron.h $(wildcard src/ugui/*.c) $(wildcard src/ugui/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(UGUI_FLAGS) -Isrc tools/music_chyron_test.c src/music_chyron.c $(UGUI_SRC) -o $@ $(UGUI_IMAGE_LIBS) -lm
+music-chyron-test: build/music_chyron_test
+	./build/music_chyron_test "$(MUSIC_DATA)"
+.PHONY: music-chyron-test
+
 # Synthetic music fixtures; the optional player-data check needs MUSIC_DATA explicitly.
 music-test: tools/music_test.c src/music.c src/music.h third_party/minimp3/minimp3.h
 	@mkdir -p build

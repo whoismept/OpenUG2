@@ -18,4 +18,5 @@ void music_player_update(MusicPlayer *p, const StProfile *profile, int menu_open
 /* Callback only: bounded mixing, no allocation, file access or blocking locks. */
 void music_player_render(MusicPlayer *p, int16_t *out, int frames);
 int music_player_song(const MusicPlayer *p);
+unsigned music_player_serial(const MusicPlayer *p);
 #endif
