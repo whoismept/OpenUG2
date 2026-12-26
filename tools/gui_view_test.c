@@ -1,8 +1,9 @@
 /* gui_view_test -- the authored presentation (src/gui_view.c, ug_scene_app_write) against synthetic
- * in-memory packages. No retail package, texture, font or text is opened: the fixtures only copy the
+ * in-memory packages. By default no retail package, texture, font or text is opened: the fixtures only copy the
  * object names, hashes and the numbers that SPEC_GUI_ART publishes (anchors, sizes, script names).
  *
- *   gui_view_test
+ *   gui_view_test [DATA_ROOT]
+ * With DATA_ROOT, also check UI_Main.fng state read-only through the shared scene and carousel.
  *
  * Also the Controls binder (CONTROLS_SPEC 3) over a synthetic package that copies only the published object
  * names, hashes and numbers.
@@ -38,7 +39,7 @@ static void test_app_write(void) {
     track(p, sl, UG_VT_VEC3, UG_P_POS, base, 2, tm, dv);
     UgScript *other = script(p, a, 0x78, 50);
     const float cbase[4] = { 255, 255, 255, 255 };
-    const float cv[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, 0 } };
+    const float cv[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, -135 } };
     const int t2[2] = { 0, 50 };
     track(p, other, UG_VT_COLOR, UG_P_COLOR, cbase, 2, t2, cv);
     add(p, UG_OBJ_IMAGE, "B", 0, 0, 10, 10);                          /* no scripts */
@@ -69,13 +70,21 @@ static void test_app_write(void) {
     v[0] = 0; v[1] = 0;
     ug_scene_app_write(&s, ia, UG_P_POS, 2, v);
     CHECK(NEAR(s.nodes[ia].props.w[UG_P_POS], 15, 0.001), "write during a running script: base + delta(t) = %.3f", s.nodes[ia].props.w[UG_P_POS]);
+    ug_scene_update(&s, 60);
+    v[0] = 42; v[1] = 7;
+    ug_scene_app_write(&s, ia, UG_P_POS, 2, v);
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_POS], 42, 0.001), "finished position write stands");
     /* colour base: the FadeIn-like script scales from the application alpha */
     float c[4] = { 255, 255, 255, 200 };
     ug_scene_app_write(&s, ia, UG_P_COLOR, 4, c);
     ug_scene_start_script(&s, ia, 0x78);
     ug_scene_update(&s, 25);
-    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 200 - 255 * 0.5, 0.6) || s.nodes[ia].props.w[UG_P_COLOR + 3] >= 72,
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 5, 0.6),
           "colour animates from the application base: %.1f", s.nodes[ia].props.w[UG_P_COLOR + 3]);
+    ug_scene_update(&s, 30);
+    c[3] = 255;
+    ug_scene_app_write(&s, ia, UG_P_COLOR, 4, c);
+    CHECK(NEAR(s.nodes[ia].props.w[UG_P_COLOR + 3], 255, 0.001), "finished alpha write stands");
     /* object without any script: stored data only */
     ug_scene_app_set_size(&s, ib, 33, 44);
     CHECK(s.nodes[ib].props.w[UG_P_SIZE] == 33 && s.nodes[ib].props.w[UG_P_SIZE + 1] == 44 && s.nodes[ib].own == NULL, "no scripts: written to the object's own data");
@@ -108,6 +117,10 @@ static void test_carousel_view(void) {
     fake_init(&f, keys, 4);
     Pkg *p = (Pkg *)calloc(1, sizeof *p);
     build_carousel_pkg(p, 562, 1);
+    /* A menu entry fade can end below full alpha. Use a made-up endpoint. */
+    for (int i = 0; i < p->n; i++)
+        if (p->obj[i].name_hash == hn("option_1"))
+            p->obj[i].scripts[0].tracks[0].keys[1].v[3] = -95;
     GvScreen s;
     CHECK(gv_screen_attach(&s, &p->pk, &f.a, "UI_pause.fng"), "attach: %s", s.status);
     CHECK(s.handler >= 0 && s.scene.pc_build && s.scene.hide_hint_text, "handler found, PC build");
@@ -143,10 +156,19 @@ static void test_carousel_view(void) {
     CHECK(sc->focus == v.slot[0], "the focused slot is the scene focus");
     CHECK(!strcmp(sc->nodes[v.back_button].text_override, "Back"), "Back_button text set (console-only, not drawn)");
     CHECK(!gv_screen_ready(&s), "no font available: the screen is not ready (nothing is drawn)");
-    /* the colour is written as a base: the enter fade ends at the written alpha */
-    gv_screen_update(&s, 400);
-    CHECK(n0->props.w[UG_P_COLOR + 3] == 255, "enter fade ends at 255: %.1f", n0->props.w[UG_P_COLOR + 3]);
+    gv_screen_update(&s, 130);
+    gv_carousel_apply(&v, &ps.car, e, ps.n, "Pause", ps.move_serial, ps.move_dir);
+    CHECK(n0->wcolor.a == 80, "application sync preserves the running entry fade");
+    /* The fade reaches its authored endpoint before the application takes over. */
+    gv_screen_update(&s, 270);
+    CHECK(n0->props.w[UG_P_COLOR + 3] == 160, "enter fade ends at 160: %.1f", n0->props.w[UG_P_COLOR + 3]);
     CHECK(s.enter_done, "the package's enter-complete message was seen after 400 ms");
+    gv_carousel_apply(&v, &ps.car, e, ps.n, "Pause", ps.move_serial, ps.move_dir);
+    CHECK(n0->wcolor.a == 255, "entry complete rewrites cached icon alpha: %u", n0->wcolor.a);
+    ug_scene_app_set_alpha(&s.scene, v.slot[0], 210);
+    gv_carousel_apply(&v, &ps.car, e, ps.n, "Pause", ps.move_serial, ps.move_dir);
+    CHECK(n0->wcolor.a == 210, "entry refresh runs once, preserving later icon state");
+    ug_scene_app_set_alpha(&s.scene, v.slot[0], 255);
 
     /* a move to the right: caption, tab, arrows, blink and the tween */
     ps_input(&ps, PS_IN_RIGHT);
@@ -220,8 +242,89 @@ static void test_carousel_view(void) {
     gv_screen_attach(&s2, &p->pk, &f.a, "UI_pause.fng");
     CHECK(!gv_carousel_bind(&v, &s2, &dummy), "ambiguous names are rejected");
     gv_screen_free(&s2);
+    /* Exit can begin before the first post-entry sync. The entry refresh must
+     * not reclaim the icons from their exit fade. */
+    memset(p, 0, sizeof *p);
+    build_carousel_pkg(p, 562, 1);
+    CHECK(gv_screen_attach(&s2, &p->pk, &f.a, "UI_pause.fng"), "exit scene attach");
+    gc_init(&dummy, GC_RAIL_HUB);
+    gc_set_entries(&dummy, 1, NULL);
+    CHECK(gv_carousel_bind(&v, &s2, &dummy), "exit carousel bind");
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    gv_screen_update(&s2, 400);
+    gv_screen_exit(&s2);
+    gv_screen_update(&s2, 50);
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    CHECK(s2.scene.nodes[v.slot[0]].wcolor.a == 128, "carousel sync preserves exit fade midpoint");
+    gv_screen_update(&s2, 100);
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    CHECK(s2.scene.nodes[v.slot[0]].wcolor.a == 0, "entry refresh does not overwrite the exit endpoint");
+    gv_screen_free(&s2);
+    /* A slot's fade can finish after the package reports entry complete. */
+    memset(p, 0, sizeof *p);
+    build_carousel_pkg(p, 562, 1);
+    for (int i = 0; i < p->n; i++) {
+        if (p->obj[i].name_hash != hn("option_1")) continue;
+        UgScript *fade = &p->obj[i].scripts[0];
+        fade->length = fade->tracks[0].length = 500;
+        fade->tracks[0].keys[1].t = 500;
+        fade->tracks[0].keys[1].v[3] = -95;
+    }
+    CHECK(gv_screen_attach(&s2, &p->pk, &f.a, "UI_pause.fng"), "late fade scene attach");
+    CHECK(gv_carousel_bind(&v, &s2, &dummy), "late fade carousel bind");
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    gv_screen_update(&s2, 400);
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    CHECK(s2.enter_done && s2.scene.nodes[v.slot[0]].pl.running, "slot still fading after package entry");
+    gv_screen_update(&s2, 100);
+    CHECK(s2.scene.nodes[v.slot[0]].wcolor.a == 160, "late fade reaches its authored endpoint");
+    gv_carousel_apply(&v, &dummy, e, 1, "Pause", 0, 0);
+    CHECK(s2.scene.nodes[v.slot[0]].wcolor.a == 255, "late fade releases the slot to its steady alpha");
+    gv_screen_free(&s2);
     free(p);
     fake_free(&f);
+}
+
+static void test_fade_ownership(void) {
+    Pkg *p = (Pkg *)calloc(1, sizeof *p);
+    UgFngObject *o = add(p, UG_OBJ_IMAGE, "icon", 0, 0, 10, 10);
+    const float base[4] = { 255, 255, 255, 255 };
+    const int times[2] = { 0, 100 };
+    const float in[2][4] = { { 0, 0, 0, -255 }, { 0, 0, 0, -95 } };
+    const float out[2][4] = { { 0, 0, 0, 0 }, { 0, 0, 0, -255 } };
+    track(p, script(p, o, hn("FadeIn"), 100), UG_VT_COLOR, UG_P_COLOR, base, 2, times, in);
+    track(p, script(p, o, hn("FadeOut"), 100), UG_VT_COLOR, UG_P_COLOR, base, 2, times, out);
+    finish(p);
+    UgScene s;
+    CHECK(ug_scene_init(&s, &p->pk, NULL), "fade scene init");
+    ug_scene_start_script(&s, 0, hn("FadeIn"));
+    ug_scene_update(&s, 50);
+    CHECK(s.nodes[0].wcolor.a == 80, "normal fade-in midpoint");
+    ug_scene_update(&s, 50);
+    CHECK(!s.nodes[0].pl.running && s.nodes[0].wcolor.a == 160, "normal fade-in endpoint");
+    ug_scene_app_set_alpha(&s, 0, 230);
+    ug_scene_app_set_size(&s, 0, 20, 20);
+    ug_scene_update(&s, 10);
+    CHECK(s.nodes[0].wcolor.a == 230, "later icon alpha survives size write and update");
+    ug_scene_start_script(&s, 0, hn("FadeIn"));
+    ug_scene_relayout(&s);
+    CHECK(s.nodes[0].pl.running && s.nodes[0].wcolor.a == 0, "restart takes over immediately");
+    ug_scene_update(&s, 100);
+    CHECK(s.nodes[0].wcolor.a == 135, "restart uses the new base and authored delta");
+    ug_scene_app_set_alpha(&s, 0, 255);
+    ug_scene_start_script(&s, 0, hn("FadeOut"));
+    ug_scene_update(&s, 50);
+    CHECK(s.nodes[0].wcolor.a == 128, "normal fade-out midpoint");
+    ug_scene_update(&s, 50);
+    ug_scene_app_set_world_pos(&s, 0, 12, 34);
+    ug_scene_update(&s, 10);
+    CHECK(!s.nodes[0].pl.running && s.nodes[0].wcolor.a == 0, "fade-out stays at its endpoint after a position write");
+    ug_scene_app_set_alpha(&s, 0, 210);
+    ug_scene_update(&s, 10);
+    CHECK(s.nodes[0].wcolor.a == 210, "later icon state replaces completed fade-out");
+    CHECK(o->scripts[0].tracks[0].base.v[3] == 255, "package base unchanged");
+    ug_scene_free(&s);
+    free(p);
 }
 
 /* ---- option list ------------------------------------------------------------------------------------------ */
@@ -651,13 +754,74 @@ static void test_controls_view(void) {
     fake_free(&f);
 }
 
-int main(void) {
+/* Optional read-only check of the actual menu package; no renderer or game runs. */
+static void test_menu_package(const char *root) {
+    UgAssets assets;
+    char err[160] = "";
+    if (!ug_assets_open_ingame(&assets, root, NULL, err, sizeof err)) {
+        printf("SKIP menu package: %s\n", err);
+        ug_assets_close(&assets);
+        return;
+    }
+    GvScreen s;
+    if (!gv_screen_load(&s, &assets, "UI_Main.fng")) {
+        CHECK(0, "UI_Main.fng: %s", s.status);
+        ug_assets_close(&assets);
+        return;
+    }
+    GuiCarousel car;
+    gc_init(&car, GC_RAIL_HUB);
+    gc_enable_fade(&car, 1);
+    GvCarousel v;
+    if (!gv_carousel_bind(&v, &s, &car)) {
+        CHECK(0, "main carousel: %s", s.status);
+        gv_screen_free(&s);
+        ug_assets_close(&assets);
+        return;
+    }
+    const int disabled[7] = { 0, 0, 1, 1, 1, 1, 0 };
+    GvEntry entries[7];
+    for (int i = 0; i < 7; i++) entries[i] = (GvEntry){ 1, "test" };
+    gc_set_entries(&car, 7, disabled);
+    gv_carousel_apply(&v, &car, entries, 7, "Main", 0, 0);
+    UgNode *icon = &s.scene.nodes[v.slot[0]];
+    const UgScript *fade = ug_player_find(&icon->pl, hn("FadeIn"));
+    CHECK(fade != NULL, "OPTION_1 has FadeIn");
+    if (fade) {
+        UgProps endpoint = icon->props;
+        ug_script_apply(fade, (float)fade->length, &endpoint);
+        gv_screen_update(&s, (float)fade->length);
+        CHECK(!icon->pl.running && icon->props.w[UG_P_COLOR + 3] == endpoint.w[UG_P_COLOR + 3],
+              "UI_Main OPTION_1 reaches its authored fade endpoint");
+        gv_screen_update(&s, 500);
+        gv_carousel_apply(&v, &car, entries, 7, "Main", 0, 0);
+        gv_screen_update(&s, 20);
+        gv_carousel_apply(&v, &car, entries, 7, "Main", 0, 0);
+        CHECK(s.enter_done && icon->wcolor.a == gc_alpha(&car, 0), "UI_Main steady icon alpha: %u", icon->wcolor.a);
+        gv_screen_update(&s, 20);
+        gv_carousel_apply(&v, &car, entries, 7, "Main", 0, 0);
+        CHECK(icon->wcolor.a == gc_alpha(&car, 0), "UI_Main later size/position writes preserve alpha");
+        gc_step(&car, 1);
+        gc_update(&car, .35f);
+        gv_screen_update(&s, 350);
+        gv_carousel_apply(&v, &car, entries, 7, "Main", 1, 1);
+        for (int i = 0; i < 7; i++)
+            CHECK(s.scene.nodes[v.slot[i]].wcolor.a == gc_alpha(&car, i), "UI_Main moved slot %d alpha", i + 1);
+        printf("UI_Main OPTION_1: authored endpoint %.0f; steady/moved alpha checked\n", endpoint.w[UG_P_COLOR + 3]);
+    }
+    gv_screen_free(&s);
+    ug_assets_close(&assets);
+}
+
+int main(int argc, char **argv) {
     test_synth_roundtrip();
     test_controls_view();
     test_app_write();
+    test_fade_ownership();
     test_carousel_view();
     test_list_view();
     test_dialog_view();
+    if (argc > 1) test_menu_package(argv[1]);
     printf("gui_view_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
