@@ -124,6 +124,13 @@ static int career_revoke(Career *c, const char *key) {
 static const char *const career_starters[] = { "PEUGOT", "FOCUS", "COROLLA", "240SX", "MIATA", "CIVIC" };
 #define CAREER_STARTERS ((int)(sizeof career_starters / sizeof career_starters[0]))
 static int career_on_loan(const Career *c) { return career_owns(c, CAREER_LOAN_KEY); }
+/* Bookkeeping keys do not count as a starting car. */
+static int career_has_car(const Career *c) {
+    if (career_on_loan(c)) return 1;
+    for (int i = 0; c && i < c->nowned; i++)
+        if (!strncmp(c->owned[i], "CAR/", 4)) return 1;
+    return 0;
+}
 /* The first car: owned, and the loan is over. */
 static int career_choose_first_car(Career *c, const char *car_key) {
     if (!career_on_loan(c) || !career_grant(c, car_key)) return 0;

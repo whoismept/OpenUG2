@@ -389,7 +389,20 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
+static AudioSink movie_sink;
+
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    movie_sink = sink ? *sink : (AudioSink){0};
+    SDL_UnlockAudioDevice(device);
+}
+
 static void audio_cb(void *ud, Uint8 *stream, int len) {
+    if (movie_sink.fill) {
+        movie_sink.fill(movie_sink.user, (int16_t *)stream, len / 2);
+        return;
+    }
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
     int16_t *out = (int16_t *)stream;

@@ -48,9 +48,12 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
+#include "career_movie.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
+#include "boot_sequence.h"
+#include "movie_screen.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
@@ -3094,6 +3097,9 @@ static int event_reversible(const char *troot, const char *region, int id, int k
 }
 
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
+static void movie_input_event(void *user, const SDL_Event *event) {
+    if (event) (void)cx_joy_edges((CxInput *)user, event);
+}
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
     if (!pm) return NULL;
@@ -4906,6 +4912,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks() && !controller; i++)
         if (SDL_IsGameController(i)) controller = SDL_GameControllerOpen(i);
     cx_init(&g_cx);                                      /* bindings: retail defaults, then the persisted ones */
+    ms_set_event_handler(movie_input_event, &g_cx);
     if (perf_csv) pf_open(perf_csv);
     /* S3TC lets car/rim TPK textures upload their DXT blocks directly
        (glCompressedTexImage2D) instead of the CPU-decoded RGBA. */
@@ -7450,6 +7457,8 @@ int main(int argc, char **argv) {
     int gear_changing = 0;                /* host gear-change interval, for the HUD (F1) */
     float menuspin = 0.0f;   /* orbit-camera angle on the menu screen */
     int running = 1, shotframe = 0, final_status = 0;
+    if (menu_wanted && menu_screen_opt < 0 && !menu_keys_opt)
+        running = boot_sequence_play(dataroot, adev);
     int pending_car = -1, pending_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
@@ -7597,7 +7606,17 @@ int main(int argc, char **argv) {
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
+    char career_movie_pending[24] = "";
+    int career_movies_enabled = !shot && !sshot && !raudit && !daudit && !resident_route_audit &&
+        !resident_drive_audit && !pause_shot && !drive_trace_path && !menu_keys_opt && menu_screen_opt < 0;
     while (running) {
+        if (career_movie_pending[0]) {
+            running = career_movie_play(&career, dataroot, career_movie_pending, adev,
+                                         career_writable ? career_file : NULL);
+            career_movie_pending[0] = 0;
+            sim_counter = SDL_GetPerformanceCounter();
+            if (!running) break;
+        }
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
@@ -9092,7 +9111,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && g_dbg.car_name[0] && !career_has_car(&career)) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9377,6 +9396,8 @@ int main(int argc, char **argv) {
                     memcpy(carpos, boot_pos, sizeof carpos); heading = boot_heading; g_ride_ready = 0;
                     vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
                 }
+                if (career_on && career_movies_enabled)
+                    snprintf(career_movie_pending, sizeof career_movie_pending, "%s", CAREER_OPENING_MOVIE);
                 printf("main menu: Start New Career\n");
             }
             if (menu_stock_pending) {   /* a new career's car: its own stock look, rims, parts and performance */
@@ -10639,6 +10660,9 @@ int main(int argc, char **argv) {
                         career_grant(&career, key);
                         ShopProgress after = shop_progress_of(&career);
                         printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
+                        if (career_movies_enabled)
+                            snprintf(career_movie_pending, sizeof career_movie_pending, "%s",
+                                     career_movie_stage(&g_career_data.ev[ev], g.stage, after.stage));
                         if (pay < 0) pay = 0;
                         g_offer_dirty = 1;
                     }
@@ -14376,6 +14400,7 @@ int main(int argc, char **argv) {
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif
+    ms_set_event_handler(NULL, NULL);
     cx_shutdown(&g_cx);
     if (controller) SDL_GameControllerClose(controller);
     world_texture_cache_clear();
