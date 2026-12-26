@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/career_messages.h src/fe_sms.h
+HDRS += src/career_messages.h src/fe_sms.h src/world_tips.h src/world_tip_draw.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
@@ -71,6 +71,12 @@ career-messages-test: tools/career_messages_test.c src/career_messages.h src/sho
 	$(CC) $(CFLAGS) -Isrc tools/career_messages_test.c -o build/career_messages_test -lm
 	./build/career_messages_test
 .PHONY: career-messages-test
+
+world-tips-test: tools/world_tips_test.c src/world_tips.h src/asset_chunks.h src/career_messages.h src/shop.h src/career.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -Isrc tools/world_tips_test.c -o build/world_tips_test -lm
+	./build/world_tips_test
+.PHONY: world-tips-test
 
 fe-sms-test: build/pause_menu_test
 	./build/pause_menu_test sms
