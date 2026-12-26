@@ -57,7 +57,18 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/free_run.h src/lap_records.h
+
+ifeq ($(UNAME),Darwin)
+FREE_RUN_GC := -Wl,-dead_strip
+else
+FREE_RUN_GC := -Wl,--gc-sections
+endif
+free-run-test: tools/free_run_test.c src/main_menu.c src/free_run.h src/world.c $(HDRS)
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/free_run_test.c src/main_menu.c src/world.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(wildcard src/ugui/*.c) src/rhi_gl_state.c $(FREE_RUN_GC) -o build/scratch/free_run_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+	./build/scratch/free_run_test
+.PHONY: free-run-test
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
