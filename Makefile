@@ -85,7 +85,7 @@ shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 
 # Data-only bank reader and mixer; synthetic fixtures, no game installation.
 SFX_SRC := src/sfx_bank.c src/sfx_play.c src/sfx_fe.c src/sfx_game.c
-SFX_HDR := src/sfx_bank.h src/sfx_play.h src/sfx_fe.h src/sfx_game.h
+SFX_HDR := src/sfx_bank.h src/sfx_play.h src/sfx_fe.h src/sfx_game.h src/mix_levels.h
 SRC += $(SFX_SRC)
 HDRS += $(SFX_HDR) src/gui_nav.h
 sfx-bank-test: tools/sfx_bank_test.c src/sfx_bank.c src/sfx_bank.h
@@ -113,6 +113,11 @@ sfx-race-audio-test: tools/sfx_race_audio_test.c tools/sfx_test_bank.h src/audio
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) $(SFX_RACE_TEST_FLAGS) -Isrc tools/sfx_race_audio_test.c src/gui_nav.c $(SFX_SRC) -o build/sfx_race_audio_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/sfx_race_audio_test build
 .PHONY: sfx-race-audio-test
+sfx-driving-test: tools/sfx_driving_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/gui_nav.c $(SFX_SRC) $(SFX_HDR)
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) $(SFX_DRIVING_TEST_FLAGS) -Isrc tools/sfx_driving_test.c src/gui_nav.c $(SFX_SRC) -o build/scratch/sfx_driving_test $(SDL_LIBS) -lm $(SFX_DRIVING_TEST_LIBS)
+	SDL_AUDIODRIVER=dummy ./build/scratch/sfx_driving_test build/scratch
+.PHONY: sfx-driving-test
 sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/gui_nav.c $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) -lm

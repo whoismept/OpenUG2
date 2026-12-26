@@ -38,6 +38,7 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
+#include "mix_levels.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -2912,6 +2913,20 @@ static void tm_load_textures(const char *dataroot) {
 static void stage5_export_ride(const Stage1Drive*s,const float origin[3],PhysRideState*r){
  const ResBasis*b=&s->motion.axes;r->z=origin[2];r->vz=s->body.velocity[2];r->pitch=atan2f(b->forward[2],hypotf(b->forward[0],b->forward[1]));r->roll=atan2f(b->lateral[2],b->up[2]);r->pitch_rate=-(float)res_dot(s->motion.omega,b->lateral);r->roll_rate=(float)res_dot(s->motion.omega,b->forward);r->body_roll=0;r->contact_mask=s->contacts.exported_mask;
  for(int i=0;i<4;i++)r->compression[i]=s->contacts.wheel[i].travel;
+}
+static float drive_tyre_noise(TyreNoise *noise, const Stage1Drive *drive, const float vel[2],
+                              const float previous[2], float heading, float speed, float throttle)
+{
+    TyreSlip slip[4];
+    for (int i = 0; i < 4; i++) {
+        const DrvWheel *w = &drive->drivetrain.wheel[i]; const DrvWheelEnv *we = &drive->drivetrain.env.wheel[i];
+        slip[i] = (TyreSlip){we->contact, w->gripping, w->slip_speed, we->vy, w->utilisation};
+    }
+    float ax = vel[0]-previous[0], ay = vel[1]-previous[1], a = hypotf(ax, ay), c = cosf(heading), n = sinf(heading);
+    float along = vel[0]*c + vel[1]*n, across = vel[1]*c - vel[0]*n;
+    TyreBody body = {speed*PHYS_TICKRATE, along*PHYS_TICKRATE > 1 ? atan2f(across, along) : 0,
+        a > 0 ? fabsf(ay*c - ax*n)/a : 0, a > 0 ? -(ax*c + ay*n)/a : 0, fabsf(throttle)};
+    return 0.35f*tyre_noise_step(noise, slip, &body);
 }
 
 
@@ -9732,7 +9747,9 @@ int main(int argc, char **argv) {
           } else { eng_gearbox_step(sp, throttle, 1.0f/60.0f, &gear, &shift_t);
               gear_changing = shift_t > 0.0f; }          /* ENG_SHIFT_S clutch window */
           g_engine.master_volume = (race_state==0 ? 0.16f : 0.16f + sp*0.5f);
-          g_road_vol = sp*sp*0.35f; }   /* tyre/wind roar rises with speed */
+          g_sfx_gear = gear;
+          g_road_mps = fabsf(speed) * PHYS_TICKRATE;
+          g_road_vol = 0.35f * road_noise_level(g_road_mps); }
         float fwd[3] = { nf[0], nf[1], 0 };
         /* building collision: push the car out of any wall footprint it entered.*/
         /* Body collision envelope at the exact gameplay contact. The renderer
@@ -10220,9 +10237,16 @@ int main(int argc, char **argv) {
 
         /* drifting? extend the tyre ribbons + puff smoke at the rear wheels */
         int drifting = (dmag > PHYS_MAXSPD*0.2f && speed > PHYS_MAXSPD*0.22f);
-        /* tyre screech scales with how hard the back is sliding */
-        g_skid = (race_state==1 && drifting)
-               ? (0.12f + 0.45f*(dmag - PHYS_MAXSPD*0.2f)/PHYS_MAXSPD) : 0.0f;
+        /* Tyre noise: the slip of every wheel with the full drivetrain, else how hard the back slides. */
+        static TyreNoise tyre_noise; static float tyre_vel[2];
+        if (stage1_active && race_state==1) {
+            g_skid = drive_tyre_noise(&tyre_noise, &g_stage1, vel, tyre_vel, heading, speed, throttle);
+        } else {
+            tyre_noise = (TyreNoise){0};
+            g_skid = (race_state==1 && drifting)
+                   ? (0.12f + 0.45f*(dmag - PHYS_MAXSPD*0.2f)/PHYS_MAXSPD) : 0.0f;
+        }
+        tyre_vel[0] = vel[0]; tyre_vel[1] = vel[1];
         if (g_skid > 0.35f) g_skid = 0.35f;
         /* Tire marks (TM-2): once per vehicle update, after the frame's final
            integration, for wheels 0..3, only while gate G holds. */

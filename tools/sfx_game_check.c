@@ -32,7 +32,7 @@ size_t __wrap_fread(void *p, size_t s, size_t n, FILE *f) {
 }
 #endif
 static void render(SfxGame *g, float hit, float master, int16_t *out, int n) {
-    SfgInput in = {hit, master};
+    SfgInput in = {.hit=hit, .master=master};
 #ifdef SFX_RENDER_GUARD
     rendering = 1;
 #endif

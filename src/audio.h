@@ -77,6 +77,8 @@ typedef struct {
 
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
+extern volatile float g_road_mps;   /* road sample pitch input */
+extern volatile int g_sfx_gear;    /* current gear for shift samples */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
 extern volatile float g_scrape;     /* quiet, continuous world-wall friction */
