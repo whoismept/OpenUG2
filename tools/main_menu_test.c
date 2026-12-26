@@ -28,7 +28,8 @@ static void setup(MainMenu *m, MmScreen s) {
     }
     m->cv.scr = &m->scr; m->cv.bound = 1; m->cv.nslots = 3;
     for (int i = 0; i < 3; i++) m->cv.slot[i] = 3 + i;
-    m->nlist = 15; m->off = 5; m->ncars = 3; m->qcar = 1;
+    m->nlist = 15; m->off = 5; m->ncars = m->npick = 3; m->qcar = m->at = 1;
+    for (int i = 0; i < 3; i++) m->pick[i] = i;
 }
 static void click(MainMenu *m, float x, float y) { main_menu_pointer(m, x + 320, y + 240, 1); }
 static void at(MainMenu *m, int node) {
@@ -63,6 +64,24 @@ static void synthetic(void) {
         setup(&m, screens[k]); m.pointer_wait = 1; at(&m, 2); CHECK(m.car.cur == 1);
         m.pointer_wait = 0; gc_step(&m.car, -1); at(&m, 2); CHECK(m.car.cur == 0);
     }
+    setup(&m, MM_QR_CAR);
+    m.npick = 2; m.pick[0] = 2; m.pick[1] = 0; m.at = 0; m.qcar = 2;
+    at(&m, 2); CHECK(m.at == 1 && m.qcar == 0);
+    setup(&m, MM_QR_CAR);
+    MmCar cars[3] = {{.name="A"}, {.name="B", .custom=1}, {.name="C", .career=1}};
+    m.cars = cars; m.filter[0] = MM_CARS_STOCK;
+    pkg->obj[6].name_hash = N_QC_FILTER_R;
+    at(&m, 6); CHECK(m.filter[0] == MM_CARS_MINE && m.qcar == 1 && m.npick == 1);
+    pkg->obj[6].name_hash = N_QC_FILTER_L;
+    m.scr.scene.nodes[6].app_hidden = 1; at(&m, 6); CHECK(m.filter[0] == MM_CARS_MINE);
+    m.scr.scene.nodes[6].app_hidden = 0; at(&m, 6); CHECK(m.filter[0] == MM_CARS_STOCK);
+    setup(&m, MM_CUST_CAR); m.filter[1] = MM_CARS_MINE; m.cust = 1;
+    UgFngObject delicon = {0}; UgNode delnode = {0};
+    delicon.name_hash = hb_icon[4]; delnode.obj = &delicon; delnode.visible = 1;
+    delnode.we = 200; delnode.wf = 200;
+    m.bar.loaded = 1; m.bar.scene.nodes = &delnode; m.bar.scene.n = 1;
+    click(&m, 200, 200); CHECK(m.dlg.open && m.dlg_kind == DLG_DELETE);
+    m.bar.loaded = 0;
     setup(&m, MM_MAIN);
     /* The scaled quad ends at x=28; the unscaled box would incorrectly include x=35. */
     CHECK(gv_image_hit(&m.scr, 4, 27, -140)); CHECK(!gv_image_hit(&m.scr, 4, 35, -140));

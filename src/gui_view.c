@@ -506,7 +506,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     UgScene *sc = &s->scene;
     const UgAssets *as = s->assets;
     const GlAnchors *a = &v->anchors;
-    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen == OM_SCREEN_DISPLAY;
+    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen != OM_SCREEN_PLAYER && m->screen != OM_SCREEN_CUSTOMIZE;   /* SPEC_GUI_ART 4.5 */
 
     /* headers (5) */
     uint32_t key;
@@ -640,7 +640,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     hide(sc, v->tab, !bar);
     hide(sc, v->end1, !bar);
     hide(sc, v->end2, !bar);
-    hide(sc, v->arrow1, !bar || ingame_display);             /* in-game Display page: arrows hidden */
+    hide(sc, v->arrow1, !bar || ingame_display);             /* in game only Player and Customize show them */
     hide(sc, v->arrow2, !bar || ingame_display);
     if (bar && v->tab >= 0 && v->rail >= 0) {
         const UgNode *rail = &sc->nodes[v->rail];
