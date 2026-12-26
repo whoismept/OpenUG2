@@ -14,9 +14,9 @@ RhiResult rhi_cmd_clear_main(const float color[4], float depth) {
 static MmAction tick(MainMenu *m) { return main_menu_update(m, .2f); }
 static void key(MainMenu *m, int k) { main_menu_key(m, k); }
 static void menu_test(void) {
-    MmTrack tracks[6] = {{4001,1,1000,1,1,""},{4002,2,1000,1,1,""},
-                         {4003,5,1000,1,1,""},{4004,3,1000,1,1,""},
-                         {4005,4,1000,1,1,""},{4006,6,1000,1,1,""}};
+    MmTrack tracks[6] = {{4001,1,1000,1,1,0,{""}},{4002,2,1000,1,1,0,{""}},
+                         {4003,5,1000,1,1,0,{""}},{4004,3,1000,1,1,0,{""}},
+                         {4005,4,1000,1,1,0,{""}},{4006,6,1000,1,1,0,{""}}};
     MmCar car = { .name = "CAR" };
     for (int mode = 0; mode < 6; mode++) {
         MainMenu *m = main_menu_create("build/scratch/no-menu-assets"); assert(m);
@@ -52,7 +52,7 @@ static void menu_test(void) {
     assert(tick(m) == MM_FREE_RUN); main_menu_destroy(m);
 }
 static void selected_car_test(void) {
-    MmTrack track = {4001, 1, 1000, 1, 1, ""};
+    MmTrack track = {4001, 1, 1000, 1, 1, 0, {""}};
     MmCar cars[2] = {{ .name = "FIRST", .career = 1, .custom = 1 },
                      { .name = "SECOND", .career = 1, .custom = 1 }};
     MainMenu *m = main_menu_create("build/scratch/no-menu-assets"); assert(m);
