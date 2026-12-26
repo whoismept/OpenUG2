@@ -21,6 +21,7 @@ EngineSynthState g_engine = {
                { ENG_FIRE_HZ(7000.0f), 0, 0 } },
 };
 volatile float g_road_vol = 0.0f;
+volatile float g_vol_master = 1.0f, g_vol_engine = 1.0f, g_vol_tire = 1.0f, g_vol_sfx = 1.0f;
 volatile float g_hit = 0.0f;
 volatile float g_skid = 0.0f;
 volatile float g_scrape = 0.0f;
@@ -397,6 +398,7 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     EngineSynthState *e = &g_engine;
     float target = e->target_rpm, load = e->load, master = e->master_volume;
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
+    float vol = g_vol_master, vol_eng = g_vol_engine, vol_tire = g_vol_tire, vol_sfx = g_vol_sfx;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */
@@ -559,7 +561,7 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         hit_lp+=(frand()-hit_lp)*.08f;
         float thud = hit_lp * hit; hit *= 0.9985f;
         scrape+=(wall-scrape)*.0005f;scrape_lp+=(nz-scrape_lp)*.03f;
-        float s = eng + env + scr + thud*.8f + scrape_lp*scrape;
+        float s = (eng*vol_eng + (env + scr)*vol_tire + (thud*.8f + scrape_lp*scrape)*vol_sfx) * vol;
         int v = (int)(s * 11000.0f);
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
