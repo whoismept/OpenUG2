@@ -75,6 +75,9 @@ int hud_race_time(double seconds,char out[64]) {
 int hud_race_text(const HudState *s,int field,char out[64]) {
     out[0]=0;if(!s||!s->racing)return 0;
     int position=s->position>0&&s->cars>=s->position;
+    if(s->hide_position && (field==HR_POSITION || field==HR_ORDINAL || field==HR_CARS))return 0;
+    if(s->hide_laps && (field==HR_LAP_LABEL || field==HR_LAP || field==HR_LAPS))return 0;
+    if(s->hide_score && (field==HR_DRIFT_CHAIN || field==HR_DRIFT_TOTAL || field==HR_DRIFT_TOTAL_LABEL))return 0;
     switch(field) {
     case HR_POSITION:if(position)snprintf(out,64,"%d",s->position);break;
     case HR_ORDINAL:if(position){int x=s->position%100;snprintf(out,64,"%s",x>=11&&x<=13?"th":x%10==1?"st":x%10==2?"nd":x%10==3?"rd":"th");}break;
