@@ -77,6 +77,11 @@ airport-data-test: tools/airport_data_test.c src/career_airport.c src/nis_flyove
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/airport_data_test.c src/career_airport.c src/nis_flyover.c src/world.c src/resource.c src/world_instance.c src/world_resident.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/airport_data_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
 	./build/airport_data_test "$(DATA)"
 .PHONY: airport-data-test
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build

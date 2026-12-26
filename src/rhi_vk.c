@@ -865,6 +865,7 @@ void rhi_vk_test_force_stream_arena(size_t bytes) {
 /* -------------------------------------------------------------------------- */
 /* Window setup                                                               */
 /* -------------------------------------------------------------------------- */
+void rhi_set_vsync(int on) { g_vk.vsync = on != 0; g_vk.sc_dirty = 1; }   /* the present mode belongs to the swapchain */
 void rhi_set_samples(int samples) { (void)samples; }   /* this backend draws one sample per pixel */
 
 RhiResult rhi_prepare_window(RhiBackend backend) {
