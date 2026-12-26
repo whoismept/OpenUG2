@@ -77,11 +77,16 @@ typedef struct {
 
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
+extern volatile float g_road_mps;   /* road sample pitch input */
+extern volatile int g_sfx_gear;    /* current gear for shift samples */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
 extern volatile float g_vol_master, g_vol_engine, g_vol_tire, g_vol_sfx;   /* the Audio options, 0..1 */
-extern volatile float g_scrape;     /* quiet, continuous world-wall friction */
+extern volatile float g_scrape;     /* continuous wall and car friction */
 void audio_wall_contact(float inward_mps,float tangent_mps,float dt);
+typedef struct AudioContact { uint64_t key; int kind; float momentum, fallback; } AudioContact;
+void audio_contacts(SDL_AudioDeviceID device, const AudioContact *contacts, int count,
+                    float scrape, float dt);
 
 /* RPM crossfade weights for the 3 bands (pure function, used by the synth
  * and the selftest). */
@@ -112,6 +117,18 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
+/* Optional menu bus. Start after audio_init; stop before closing the device.
+ * Game thread only. gain is master times effects, default 1 until Audio options
+ * are implemented. The engine and music buses have independent ownership. */
+void audio_menu_start(SDL_AudioDeviceID device, const char *root);
+void audio_menu_volume(float gain);
+void audio_menu_stop(void);
+/* Optional collision samples. Game thread: start after audio_init, stop
+ * before closing the device. Missing banks retain the synthesized thud. */
+void audio_race_start(SDL_AudioDeviceID device, const char *root);
+void audio_race_stop(void);
+/* Freeze driving audio while menu interaction remains audible. */
+void audio_pause(SDL_AudioDeviceID device, int paused);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif

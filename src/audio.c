@@ -1,5 +1,9 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
+#include "sfx_fe.h"
+#include "sfx_game.h"
+#include "mix_levels.h"
+#include "gui_nav.h"
 #include <assert.h>
 #include <math.h>
 #include <ctype.h>
@@ -7,6 +11,115 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Menu bus is independent of engine state and any future music hook. */
+static SfxFe *menu_sounds;
+static SDL_AudioDeviceID menu_device;
+static int engine_paused;
+static float menu_gain = 1.0f;
+
+static void menu_event(void *user, int event) {
+    static const int map[] = { SFX_FE_MOVE, SFX_FE_ACCEPT, SFX_FE_BACK, SFX_FE_ERROR };
+    (void)user;
+    if (!menu_device || event < 0 || event >= (int)(sizeof map / sizeof *map)) return;
+    SDL_LockAudioDevice(menu_device);
+    sfx_fe_event(menu_sounds, map[event]);
+    SDL_UnlockAudioDevice(menu_device);
+}
+
+void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || menu_device) return;
+    SfxFe *sounds = sfx_fe_create(root, 44100); /* audio_init requests an exact format */
+    if (!sounds) return;
+    SDL_LockAudioDevice(device);
+    menu_sounds = sounds;
+    menu_gain = 1.0f;
+    menu_device = device;
+    SDL_UnlockAudioDevice(device);
+    gui_nav_set_hook(menu_event, NULL);
+}
+
+void audio_menu_volume(float gain) {
+    if (!menu_device) return;
+    SDL_LockAudioDevice(menu_device);
+    menu_gain = !(gain >= 0.0f) ? 0.0f : gain > 1.0f ? 1.0f : gain;
+    SDL_UnlockAudioDevice(menu_device);
+}
+
+void audio_pause(SDL_AudioDeviceID device, int paused) {
+    if (!device) return;
+    if (device != menu_device) { SDL_PauseAudioDevice(device, paused); return; }
+    SDL_LockAudioDevice(device);
+    engine_paused = paused;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_menu_stop(void) {
+    if (!menu_device) return;
+    gui_nav_set_hook(NULL, NULL);
+    SDL_LockAudioDevice(menu_device);
+    SfxFe *sounds = menu_sounds;
+    menu_sounds = NULL;
+    SDL_UnlockAudioDevice(menu_device);
+    menu_device = 0;
+    sfx_fe_destroy(sounds);
+}
+
+/* Race clips are decoded before publication and detached before destruction. */
+static SfxGame *race_sounds;
+static SDL_AudioDeviceID race_device;
+static MixLevels race_levels = MIX_LEVELS_BUILTIN;
+
+typedef struct { uint64_t key; float quiet; int used, fired; } AudioContactLife;
+static AudioContactLife contact_life[64];
+static float contact_scrape, contact_quiet;
+
+static void audio_contacts_reset(void) {
+    memset(contact_life,0,sizeof contact_life);
+    contact_scrape=contact_quiet=0;
+    g_hit=g_scrape=0;
+}
+
+
+static MixLevels audio_read_mix_levels(const char *root) {
+    MixLevels levels = MIX_LEVELS_BUILTIN;
+    char path[1024];
+    if (!root) return levels;
+    int len = snprintf(path, sizeof path, "%s/SOUND/MIXMAPS/MAPOUTPUT.mxb", root);
+    if (len < 0 || len >= (int)sizeof path) return levels;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        unsigned char data[65536];
+        size_t n = fread(data, 1, sizeof data, f);
+        if (!ferror(f) && feof(f)) mix_levels_parse(data, n, &levels);
+        fclose(f);
+    }
+    return levels;
+}
+
+void audio_race_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || race_device) return;
+    SfxGame *sounds = sfg_create(root, 44100);
+    if (!sounds) return;
+    MixLevels levels = audio_read_mix_levels(root);
+    SDL_LockAudioDevice(device);
+    audio_contacts_reset();
+    race_levels = levels;
+    race_sounds = sounds;
+    race_device = device;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_race_stop(void) {
+    if (!race_device) return;
+    SDL_LockAudioDevice(race_device);
+    SfxGame *sounds = race_sounds;
+    race_sounds = NULL;
+    audio_contacts_reset();
+    SDL_UnlockAudioDevice(race_device);
+    race_device = 0;
+    sfg_destroy(sounds);
+}
 
 /* band center RPMs (idle / powerband / scream) */
 static const float ENG_CENTER[3] = { 1500.0f, 4000.0f, 7000.0f };
@@ -21,6 +134,8 @@ EngineSynthState g_engine = {
                { ENG_FIRE_HZ(7000.0f), 0, 0 } },
 };
 volatile float g_road_vol = 0.0f;
+volatile float g_road_mps = 0.0f;
+volatile int g_sfx_gear = 0;
 volatile float g_vol_master = 1.0f, g_vol_engine = 1.0f, g_vol_tire = 1.0f, g_vol_sfx = 1.0f;
 volatile float g_hit = 0.0f;
 volatile float g_skid = 0.0f;
@@ -35,6 +150,39 @@ void audio_wall_contact(float inward_mps,float tangent_mps,float dt) {
         g_hit=fmaxf(g_hit,fminf(.45f,(inward_mps-2.5f)*.025f));
         cooldown=.18f;
     }
+}
+
+void audio_contacts(SDL_AudioDeviceID device, const AudioContact *contacts, int count,
+                    float scrape, float dt) {
+    if (!(dt>0) || !isfinite(dt) || count<0 || (count && !contacts)) return;
+    if (device) SDL_LockAudioDevice(device);
+    sfg_contacts_begin(race_sounds,dt);
+    for (int i=0;i<64;i++) if (contact_life[i].used) {
+        contact_life[i].quiet+=dt;
+        if (contact_life[i].quiet>.25f) contact_life[i].used=0;
+    }
+    for (int i=0;i<count;i++) {
+        const AudioContact *c=contacts+i; int slot=-1,empty=-1;
+        for (int k=0;k<64;k++) {
+            if (contact_life[k].used && contact_life[k].key==c->key) { slot=k; break; }
+            if (!contact_life[k].used && empty<0) empty=k;
+        }
+        if (slot<0 && empty>=0) { slot=empty; contact_life[slot]=(AudioContactLife){.key=c->key,.used=1}; }
+        int result=sfg_contact(race_sounds,c->key,c->kind,c->momentum);
+        if (slot>=0) {
+            AudioContactLife *life=&contact_life[slot]; life->quiet=0;
+            if ((result>0 || (result<0 && c->fallback>0)) && !life->fired) {
+                if (result<0 && c->fallback>g_hit) g_hit=c->fallback;
+                life->fired=1;
+            }
+        } else if (result<0 && c->fallback>g_hit) g_hit=c->fallback;
+    }
+    if (scrape>0) { contact_scrape=scrape; contact_quiet=0; }
+    else contact_quiet+=dt;
+    float fade=contact_quiet<=.25f?1:fmaxf(0,1-(contact_quiet-.25f)/.1f);
+    sfg_scrape(race_sounds,contact_scrape/30.0f,contact_scrape>0?fade:0);
+    g_scrape=.06f*fminf(1,fmaxf(0,contact_scrape)/12)*fade;
+    if (device) SDL_UnlockAudioDevice(device);
 }
 
 /* piecewise-linear crossfade: full L at/below C_L, full H at/above C_H */
@@ -389,7 +537,7 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
-static void audio_cb(void *ud, Uint8 *stream, int len) {
+static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
     int16_t *out = (int16_t *)stream;
@@ -399,6 +547,15 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     float target = e->target_rpm, load = e->load, master = e->master_volume;
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
     float vol = g_vol_master, vol_eng = g_vol_engine, vol_tire = g_vol_tire, vol_sfx = g_vol_sfx;
+    float new_hit = g_hit;
+    unsigned groups = sfg_groups(race_sounds);
+    if (groups & SFG_HAS_IMPACT) hit = g_hit = 0.0f;
+    SfgInput effects = {.hit=new_hit, .master=vol, .sfx_volume=vol_sfx, .tire_volume=vol_tire, .skid=skid, .road=road,
+                        .speed=g_road_mps, .gear=g_sfx_gear,
+                        .skid_gain=race_levels.skid, .road_gain=race_levels.road};
+    if (groups & SFG_HAS_SKID) skid = 0;
+    if (groups & SFG_HAS_ROAD) road = 0;
+    if (groups & SFG_HAS_SCRAPE) wall = 0;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */
@@ -566,6 +723,14 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+    sfg_render(race_sounds, &effects, out, n);
+}
+
+static void audio_cb(void *ud, Uint8 *stream, int len) {
+    if (engine_paused) memset(stream, 0, (size_t)len);
+    else driving_audio_cb(ud, stream, len);
+    sfx_fe_set_volume(menu_sounds, menu_gain * g_vol_master * g_vol_sfx);
+    sfx_fe_render(menu_sounds, (int16_t *)stream, len / 2);
 }
 
 /* asserts the crossfade math: pure bands at the centers, 50/50 at the
@@ -611,6 +776,7 @@ void audio_selftest(void) {
 }
 
 SDL_AudioDeviceID audio_init(void) {
+    engine_paused = 0;
     SDL_AudioSpec want; SDL_memset(&want, 0, sizeof want);
     want.freq = 44100; want.format = AUDIO_S16SYS; want.channels = 1;
     want.samples = 1024; want.callback = audio_cb;

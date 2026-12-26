@@ -38,6 +38,7 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
+#include "mix_levels.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -2912,6 +2913,20 @@ static void stage5_export_ride(const Stage1Drive*s,const float origin[3],PhysRid
  const ResBasis*b=&s->motion.axes;r->z=origin[2];r->vz=s->body.velocity[2];r->pitch=atan2f(b->forward[2],hypotf(b->forward[0],b->forward[1]));r->roll=atan2f(b->lateral[2],b->up[2]);r->pitch_rate=-(float)res_dot(s->motion.omega,b->lateral);r->roll_rate=(float)res_dot(s->motion.omega,b->forward);r->body_roll=0;r->contact_mask=s->contacts.exported_mask;
  for(int i=0;i<4;i++)r->compression[i]=s->contacts.wheel[i].travel;
 }
+static float drive_tyre_noise(TyreNoise *noise, const Stage1Drive *drive, const float vel[2],
+                              const float previous[2], float heading, float speed, float throttle)
+{
+    TyreSlip slip[4];
+    for (int i = 0; i < 4; i++) {
+        const DrvWheel *w = &drive->drivetrain.wheel[i]; const DrvWheelEnv *we = &drive->drivetrain.env.wheel[i];
+        slip[i] = (TyreSlip){we->contact, w->gripping, w->slip_speed, we->vy, w->utilisation};
+    }
+    float ax = vel[0]-previous[0], ay = vel[1]-previous[1], a = hypotf(ax, ay), c = cosf(heading), n = sinf(heading);
+    float along = vel[0]*c + vel[1]*n, across = vel[1]*c - vel[0]*n;
+    TyreBody body = {speed*PHYS_TICKRATE, along*PHYS_TICKRATE > 1 ? atan2f(across, along) : 0,
+        a > 0 ? fabsf(ay*c - ax*n)/a : 0, a > 0 ? -(ax*c + ay*n)/a : 0, fabsf(throttle)};
+    return 0.35f*tyre_noise_step(noise, slip, &body);
+}
 
 
 static void stage1_presentation(const Stage1Drive *s,int *gear,int *changing) {
@@ -4856,6 +4871,10 @@ int main(int argc, char **argv) {
         if (!nloops && engbank != 0) { engbank = 0; nloops = audio_load_engine_bank(dataroot, 0); }
     }
     SDL_AudioDeviceID adev = audio_init();
+    if (!shot && !sshot && !raudit && !resident_route_audit) {
+        audio_menu_start(adev, dataroot);
+        audio_race_start(adev, dataroot);
+    }
     printf("engine audio: %s (%s)\n", adev ? "on" : "unavailable",
            nsweep ? "Gnsu20 sweeps" : nloops ? "game sample bank" : "procedural synth");
     if (nsweep) printf("engine sweeps: %d for %s (%.0f-%.0f rpm)\n", nsweep, carname,
@@ -7768,7 +7787,7 @@ int main(int argc, char **argv) {
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
                     SDL_SetRelativeMouseMode(SDL_FALSE); mlook = 0;
-                    if (adev) SDL_PauseAudioDevice(adev, 1);
+                    audio_pause(adev, 1);
                     printf("pause: opened at (%.3f %.3f %.3f), speed %.3f\n",
                            carpos[0], carpos[1], carpos[2], speed);
                 } else fprintf(stderr, "pause: unable to create menu\n");
@@ -8129,7 +8148,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            if (adev) SDL_PauseAudioDevice(adev, 0);
+            audio_pause(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
@@ -9844,7 +9863,9 @@ int main(int argc, char **argv) {
           } else { eng_gearbox_step(sp, throttle, 1.0f/60.0f, &gear, &shift_t);
               gear_changing = shift_t > 0.0f; }          /* ENG_SHIFT_S clutch window */
           g_engine.master_volume = (race_state==0 ? 0.16f : 0.16f + sp*0.5f);
-          g_road_vol = sp*sp*0.35f; }   /* tyre/wind roar rises with speed */
+          g_sfx_gear = gear;
+          g_road_mps = fabsf(speed) * PHYS_TICKRATE;
+          g_road_vol = 0.35f * road_noise_level(g_road_mps); }
         float fwd[3] = { nf[0], nf[1], 0 };
         /* building collision: push the car out of any wall footprint it entered.*/
         /* Body collision envelope at the exact gameplay contact. The renderer
@@ -9855,6 +9876,7 @@ int main(int argc, char **argv) {
         float car_z1 = carpos[2] + car_body_ride + carbb[5];
         if (car_z1 - car_z0 < 0.5f) car_z1 = car_z0 + 1.5f;   /* no car body loaded */
         m94_prex = carpos[0]; m94_prey = carpos[1]; m94_prez = carpos[2];
+        AudioContact sound_contacts[10]; int sound_count=0; float sound_scrape=0;
         PhysWallContact wc[8]; int nwc = 0;
         float vpre[2] = { vel[0], vel[1] };
         WRailHit rh={.mesh=-1};int rpushed=0;
@@ -9909,7 +9931,22 @@ int main(int argc, char **argv) {
           }
         }
         float wall_impulse=phys_ride_wall_response(&g_ride,vpre,vel);
-        audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/60);
+        if (nwc>0) {
+            int strongest=0;
+            for (int q=1;q<nwc && q<8;q++)
+                if (vpre[0]*wc[q].nx+vpre[1]*wc[q].ny <
+                    vpre[0]*wc[strongest].nx+vpre[1]*wc[strongest].ny) strongest=q;
+            float nx=wc[strongest].nx,ny=wc[strongest].ny;
+            float tangent=fabsf(vpre[0]*ny-vpre[1]*nx)*PHYS_TICKRATE;
+            sound_scrape=tangent;
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            float fallback=wall_impulse>2.5f?fminf(.45f,(wall_impulse-2.5f)*.025f):0;
+            sound_contacts[sound_count++]=(AudioContact){(uint64_t)(unsigned)(wc[strongest].mesh+1),
+                fabsf(fwd[0]*nx+fwd[1]*ny)>.707f?4:5,wall_impulse*mass,fallback};
+        } else {
+            audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/PHYS_TICKRATE);
+            if (g_scrape>0) sound_scrape=hypotf(vel[0],vel[1])*PHYS_TICKRATE;
+        }
         if(wall_impulse>0)speed=vel[0]*cosf(heading)+vel[1]*sinf(heading);
         if(heat_active && !follow_roam_ai)
             traffic_heat_contact(heat_world_before,carpos,HEAT_WORLD);
@@ -10332,9 +10369,16 @@ int main(int argc, char **argv) {
 
         /* drifting? extend the tyre ribbons + puff smoke at the rear wheels */
         int drifting = (dmag > PHYS_MAXSPD*0.2f && speed > PHYS_MAXSPD*0.22f);
-        /* tyre screech scales with how hard the back is sliding */
-        g_skid = (race_state==1 && drifting)
-               ? (0.12f + 0.45f*(dmag - PHYS_MAXSPD*0.2f)/PHYS_MAXSPD) : 0.0f;
+        /* Tyre noise: the slip of every wheel with the full drivetrain, else how hard the back slides. */
+        static TyreNoise tyre_noise; static float tyre_vel[2];
+        if (stage1_active && race_state==1) {
+            g_skid = drive_tyre_noise(&tyre_noise, &g_stage1, vel, tyre_vel, heading, speed, throttle);
+        } else {
+            tyre_noise = (TyreNoise){0};
+            g_skid = (race_state==1 && drifting)
+                   ? (0.12f + 0.45f*(dmag - PHYS_MAXSPD*0.2f)/PHYS_MAXSPD) : 0.0f;
+        }
+        tyre_vel[0] = vel[0]; tyre_vel[1] = vel[1];
         if (g_skid > 0.35f) g_skid = 0.35f;
         /* Tire marks (TM-2): once per vehicle update, after the frame's final
            integration, for wheels 0..3, only while gate G holds. */
@@ -10486,13 +10530,26 @@ int main(int argc, char **argv) {
               if(ai_race || traffic_routes[k].present)contacts[count++]=&ais[k];
           for(int k=0;k<race_traffic_count;k++)if(traffic_routes[k].present)
               contacts[count++]=ais+N_RACE_AI+k;
-          float thud=ai_car_contacts(contacts,count,&traffic_world,
-                                    follow_roam_ai?NULL:&player);
+          AiSoundContact sc;
+          float thud=ai_car_contacts_sound(contacts,count,&traffic_world,
+                                    follow_roam_ai?NULL:&player,&sc);
           race_contact=thud;
-          if(thud>g_hit)g_hit=thud;
+          if (sc.other) {
+              float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+              int cls=fabsf(sc.radial_a)>.6f || fabsf(sc.radial_b)>.6f ? 1 : 0;
+              sound_contacts[sound_count++]=(AudioContact){(uint64_t)(uintptr_t)sc.other | (1ULL<<63),
+                  cls,sc.normal_delta*mass,thud};
+              sound_scrape=fmaxf(sound_scrape,sc.tangent);
+          } else if (thud>g_hit) g_hit=thud;
           memcpy(carpos,player.pos,sizeof player.pos);memcpy(vel,player.vel,sizeof player.vel);
           speed=player.spd;g_ride=player.ride;g_sup=player.support;
         }
+        if (race_state==1 && !sstatic && !capture_policy.freeze_motion &&
+            !(stage1_active && g_stage1.dynamic_initialized) && g_ride_ready && g_ride.impact>0) {
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            sound_contacts[sound_count++]=(AudioContact){UINT64_MAX,3,g_ride.impact*mass,0};
+        }
+        audio_contacts(adev,sound_contacts,sound_count,sound_scrape,1.0f/PHYS_TICKRATE);
         if(drive_trace_file) {
             DriveTraceSample sample={.tick=drive_trace_tick++,.active=stage1_active,
                 .race_state=race_state,.pedal=throttle,.steer=steer_filtered,.handbrake=handbrake,
@@ -14372,6 +14429,8 @@ int main(int argc, char **argv) {
     free(aipath.xy);
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
+    audio_menu_stop();
+    audio_race_stop();
     if (adev) SDL_CloseAudioDevice(adev);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
