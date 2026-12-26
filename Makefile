@@ -88,6 +88,12 @@ map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
 
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
+
 hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
