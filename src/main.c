@@ -7999,6 +7999,7 @@ int main(int argc, char **argv) {
         }
 
         FeAction pause_action = pause_menu_update(pause_menu, (float)fmin(frame_seconds, .1));
+        audio_apply_profile(adev, g_cx.profile);
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
         }

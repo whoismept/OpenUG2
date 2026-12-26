@@ -26,7 +26,46 @@ static FeAction settle_ms(PauseMenu *p, int ms) {
 }
 static const char *view_name(const PauseMenu *p) { return p->scr.loaded ? p->scr.name : "(none)"; }
 
+static void audio_profile_checks(void) {
+    PauseMenu *p = calloc(1, sizeof *p);
+    binding_fixture_init(p);
+    CxInput cx; memset(&cx, 0, sizeof cx);
+    StProfile profile, loaded; memset(&profile, 0, sizeof profile);
+    st_profile_defaults(&profile, 0); strcpy(profile.name, "AudioTest");
+    cx.profile = &profile; cx.have_root = cx.profile_writable = 1;
+    snprintf(cx.profile_root, sizeof cx.profile_root, "build/scratch/audio-options-test");
+    pause_menu_set_controls(p, &cx);
+    Pkg *pkg = calloc(1, sizeof *pkg);
+    build_carousel_pkg(pkg, 564, 1); fx_add_pkg(&p->assets, "UI_OptionsMain.fng", pkg);
+    memset(pkg, 0, sizeof *pkg);
+    build_list_pkg(pkg, 11, 0, 0); fx_add_pkg(&p->assets, "UI_Options.fng", pkg);
+    free(pkg);
+    assert(pause_menu_open_options(p));
+    OptionsMenu *m = pause_menu_options(p);
+    assert(m->cfg.ctx == OM_CTX_FRONTEND && m->cfg.profile == &profile);
+    key(p, SDLK_RETURN); settle_ms(p, 330);
+    assert(om_screen(m) == OM_SCREEN_AUDIO);
+    key(p, SDLK_LEFT); key(p, SDLK_ESCAPE); settle_ms(p, 330);
+    assert(st_profile_load(cx.profile_root, "AudioTest", &loaded) == ST_OK);
+    assert(loaded.audio.master > .949f && loaded.audio.master < .951f);
+    profile.audio.master = 1;
+    pause_menu_open(p);
+    pause_open_hub(p);
+    assert(m->cfg.profile == &profile);
+    key(p, SDLK_RETURN); settle_ms(p, 330);
+    assert(om_screen(m) == OM_SCREEN_AUDIO);
+    key(p, SDLK_LEFT); assert(profile.audio.master > .949f && profile.audio.master < .951f);
+    key(p, SDLK_ESCAPE); settle_ms(p, 330);
+    assert(om_screen(m) == OM_SCREEN_HUB);
+    assert(st_profile_load(cx.profile_root, "AudioTest", &loaded) == ST_OK);
+    assert(loaded.audio.master > .949f && loaded.audio.master < .951f);
+    assert(st_profile_delete(cx.profile_root, "AudioTest") == ST_OK);
+    pause_menu_destroy(p);
+    st_reg_close(&fx_store);
+}
+
 static void options_checks(void) {
+    audio_profile_checks();
     /* without settings the catalogue has no Options entry: Return to Explore Mode, Replay, Quit */
     PauseMenu *plain = (PauseMenu *)calloc(1, sizeof *plain);
     plain->assets.main_face = -1;

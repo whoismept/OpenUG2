@@ -61,12 +61,12 @@ float om_slider_fill(int v, int min, int max);
 /* ---- identifiers and data keys ------------------------------------------------------------------ */
 typedef enum { OM_CTX_FRONTEND = 0, OM_CTX_INGAME } OmContext;           /* SPEC_GUI 1.2 */
 typedef enum { OM_SCREEN_CLOSED = 0, OM_SCREEN_DISPLAY, OM_SCREEN_CUSTOMIZE, OM_SCREEN_HUB, OM_SCREEN_CONTROLS, OM_SCREEN_GAMEPLAY,
-               OM_SCREEN_QR_MODE, OM_SCREEN_QR_TRACK /* Quick Race: rows lent by the host */ } OmScreen;
+               OM_SCREEN_QR_MODE, OM_SCREEN_QR_TRACK, OM_SCREEN_AUDIO /* Quick Race rows are lent by the host */ } OmScreen;
 typedef enum { OM_ROW_CHOICE = 0, OM_ROW_SLIDER, OM_ROW_BUTTON, OM_ROW_SPACER } OmRowKind;  /* 2.1 */
 typedef enum {                   /* what the row does */
     OM_ID_OPTION = 0,            /* an ordinary graphics option, `gfx` names its slot */
     OM_ID_RESOLUTION, OM_ID_LEVEL, OM_ID_CUSTOMIZE, OM_ID_DEFAULTS, OM_ID_SPACER, OM_ID_MOUSE_LOOK,
-    OM_ID_HOST                   /* a host row (OmHostRow): Quick Race's settings */
+    OM_ID_AUDIO, OM_ID_HOST      /* a host row (OmHostRow): Quick Race's settings */
 } OmRowId;
 typedef enum {                   /* how the value text is produced (SPEC_GUI 3.1, 4.1) */
     OM_VT_NONE = 0, OM_VT_RESOLUTION, OM_VT_ONOFF, OM_VT_LOWHIGH, OM_VT_VSYNC
@@ -124,7 +124,8 @@ typedef enum {                   /* exactly-once events for the host */
                                     host goes to the options hub. In game the hub screen of this menu becomes current. */
     OM_EV_LEAVE_TO_PAUSE,        /* hub left with Back: the pause screen is next (SPEC_GUI_ART 2.5), in the front end the main menu */
     OM_EV_RESUME_GAME,           /* Start (in-game hub or Display): leave and resume, nothing written (5.2) */
-    OM_EV_CONTROLS_CHANGED       /* Controls left with changed bindings: the host persists them (D4) */
+    OM_EV_CONTROLS_CHANGED,      /* Controls left with changed bindings */
+    OM_EV_AUDIO_CHANGED          /* Audio left with changed settings */
 } OmEvent;
 
 typedef struct OmConfig {
@@ -133,13 +134,14 @@ typedef struct OmConfig {
     int cpu_mhz;                 /* inputs of the performance level (SPEC 4.5) */
     double gpu_score;
     int *mouse_look;             /* optional OpenUG2 setting; host owns persistence */
+    StProfile *profile;          /* optional settings profile, edited in place */
 } OmConfig;
 void om_config_default(OmConfig *c, OmContext ctx);   /* modern hardware: 3000 MHz, GPU score 5 */
 
 /* What a leaving transition does at exit-complete. */
 typedef enum { OM_EXIT_NONE = 0, OM_EXIT_TO_DISPLAY, OM_EXIT_TO_CUSTOMIZE, OM_EXIT_LEAVE_DISPLAY,
                OM_EXIT_TO_PAUSE, OM_EXIT_RESUME, OM_EXIT_TO_CONTROLS,
-               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY } OmExit;
+               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY, OM_EXIT_TO_AUDIO, OM_EXIT_LEAVE_AUDIO } OmExit;
 
 typedef struct OmHubEntry {      /* SPEC_GUI_ART 2.5 */
     uint32_t icon_key;
@@ -166,6 +168,7 @@ typedef struct OptionsMenu {
     OmExit exit_kind;
     float exit_left_ms;
     int apply_requested, reinit_requested;
+    int audio_modified;
     int registry_writes, last_write_status;
     OmEvent events[4];
     int nevents;

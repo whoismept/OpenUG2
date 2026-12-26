@@ -118,9 +118,9 @@ sfx-fe-test: tools/sfx_fe_test.c tools/sfx_test_bank.h $(SFX_SRC) $(SFX_HDR)
 	./build/sfx_fe_test build
 .PHONY: sfx-fe-test
 sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/gui_nav.c $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) -lm
-	SDL_AUDIODRIVER=dummy ./build/sfx_audio_test build
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/gui_nav.c $(SFX_SRC) src/music.c src/music_player.c src/music_trax.c -o build/sfx_audio_test $(SDL_LIBS) -lm
+	SDL_AUDIODRIVER=dummy ./build/sfx_audio_test build/scratch
 .PHONY: sfx-audio-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
@@ -618,9 +618,9 @@ music-trax-test: tools/music_trax_test.c src/music_trax.c src/music_trax.h src/s
 	./build/music_trax_test
 .PHONY: music-trax-test
 
-music-player-test: tools/music_player_test.c src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h
+music-player-test: tools/music_player_test.c src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c -o build/music_player_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c src/gui_nav.c $(SFX_SRC) -o build/music_player_test $(SDL_LIBS) -lm
 	./build/music_player_test
 .PHONY: music-player-test
 

@@ -494,9 +494,9 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     /* headers (5) */
     uint32_t key;
     const char *t0 = om_header(m->cfg.ctx, m->screen, 0, &key);
-    if (t0) settext(sc, v->header, gv_text(as, key, t0));
+    if (t0 || key) settext(sc, v->header, gv_text(as, key, t0));
     const char *t1 = om_header(m->cfg.ctx, m->screen, 1, &key);
-    if (t1) settext(sc, v->header2, gv_text(as, key, t1));
+    if (t1 || key) settext(sc, v->header2, gv_text(as, key, t1));
 
     int focus = om_focus(m);
     /* focus scripts (4.4): UnHighlight the old row, Highlight the new one. The data's focus response does not

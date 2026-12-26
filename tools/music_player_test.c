@@ -66,6 +66,12 @@ int main(void)
     int16_t samples[1024] = {0};
     render(p, samples, 1); music_player_pump(p); render(p, samples, 32);
     assert(samples[31] > 3000 && samples[31] < 3100);
+    /* A fresh profile's .7 menu gain was already in use before Audio options. */
+    profile.audio.menu_music = .7f; music_player_configure(p, &profile);
+    int16_t defaults[32] = {0}; render(p, defaults, 32);
+    assert(defaults[31] > 4200 && defaults[31] < 4350);
+    profile.audio.menu_music = .5f; music_player_configure(p, &profile);
+    memset(samples, 0, sizeof samples); render(p, samples, 32);
     int before = reads;
     music_player_pause(p, 1); music_player_configure(p, &profile); music_player_pump(p);
     int16_t frozen[32] = {0}; render(p, frozen, 32);

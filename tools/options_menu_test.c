@@ -874,6 +874,61 @@ static void test_host_rows(void) {   /* Quick Race's option screens */
     CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
 }
 
+static void test_audio_page(void) {
+    static const uint32_t keys[] = { 0x26782c3e, 0x418e681d, 0xdf21eac2, 0x9e5fb82a,
+        0xfd487543, 0x69b745c6, 0xa2b1f888, 0x2881ab87 };
+    for (int ctx = 0; ctx < 2; ctx++) {
+        Fx f; fx_open(&f, (OmContext)ctx, 0);
+        StProfile p; memset(&p, 0, sizeof p); st_profile_defaults(&p, 0);
+        f.cfg.profile = &p;
+        if (ctx) om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_AUDIO && om_row_count(&f.m) == 8, "audio page in context %d", ctx);
+        for (int i = 0; i < 8; i++) {
+            const OmRow *r = om_row(&f.m, i);
+            CHECK(r && r->label_key == keys[i] && !r->label && r->kind == (i == 7 ? OM_ROW_CHOICE : OM_ROW_SLIDER), "audio row %d", i);
+        }
+        CHECK(om_row_value(&f.m, 0) == 100 && om_row_value(&f.m, 1) == 70, "audio defaults");
+        om_input(&f.m, OM_IN_LEFT);
+        CHECK(NEAR(p.audio.master, .95, .0001), "five point step");
+        press(&f, OM_IN_LEFT, 30);
+        CHECK(p.audio.master == 0, "lower bound");
+        press(&f, OM_IN_RIGHT, 30);
+        CHECK(p.audio.master == 1, "upper bound");
+        float *fields[] = { &p.audio.master, &p.audio.menu_music, &p.audio.game_music,
+            &p.audio.speech_movie, &p.audio.sfx, &p.audio.tire, &p.audio.engine };
+        for (int i = 0; i < 7; i++) {
+            focus_row(&f, i); float old = *fields[i]; om_input(&f.m, OM_IN_LEFT);
+            CHECK(NEAR(*fields[i], old - .05, .0001), "audio field %d", i);
+        }
+        focus_row(&f, 7); p.audio.mode = 0;
+        om_input(&f.m, OM_IN_LEFT);
+        uint32_t key = 0; om_row_value_text(&f.m, 7, &key);
+        CHECK(p.audio.mode == 1 && key == 0x55da8bf8, "audio mode wraps and uses language key");
+        om_input(&f.m, OM_IN_RIGHT);
+        CHECK(p.audio.mode == 0, "audio mode wraps right");
+        focus_row(&f, 0);
+        GlAnchors a = om_anchors(f.m.cfg.ctx, f.m.screen);
+        GlPt left = gl_left_arrow_tl(&a, 0, OM_ARROW_SIZE);
+        om_pointer_click(&f.m, left.x + 1, left.y + 1);
+        CHECK(NEAR(p.audio.master, .90, .0001), "audio pointer changes focused slider");
+        om_input(&f.m, OM_IN_BACK); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_poll_event(&f.m) == OM_EV_AUDIO_CHANGED, "back requests save");
+        if (ctx) {
+            om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+            om_input(&f.m, OM_IN_LEFT); om_input(&f.m, OM_IN_START); settle(&f);
+            CHECK(om_poll_event(&f.m) == OM_EV_RESUME_GAME, "start resumes without saving");
+        }
+        f.cfg.profile = NULL;
+        if (ctx) om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "missing profile refuses audio");
+        fx_close(&f);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
     test_tvg01();
@@ -886,6 +941,7 @@ int main(int argc, char **argv) {
     test_hub();
     test_frontend_hub();
     test_mouse_look_setting();
+    test_audio_page();
     test_host_rows();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

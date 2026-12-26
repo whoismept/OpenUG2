@@ -16,6 +16,22 @@
 static SfxFe *menu_sounds;
 static SDL_AudioDeviceID menu_device;
 static int engine_paused;
+static float driving_engine_gain = 1, driving_tire_gain = 1, driving_sfx_gain = 1;
+static float applied_menu_gain = 1;
+static float profile_gain(float v) { return isfinite(v) ? fminf(1, fmaxf(0, v)) : 0; }
+
+void audio_apply_profile(SDL_AudioDeviceID device, const StProfile *profile) {
+    float master = profile ? profile_gain(profile->audio.master) : 1;
+    float engine = master * (profile ? profile_gain(profile->audio.engine) : 1);
+    float tire = master * (profile ? profile_gain(profile->audio.tire) : 1);
+    float sfx = master * (profile ? profile_gain(profile->audio.sfx) : 1);
+    if (engine != driving_engine_gain || tire != driving_tire_gain || sfx != driving_sfx_gain) {
+        if (device) SDL_LockAudioDevice(device);
+        driving_engine_gain = engine; driving_tire_gain = tire; driving_sfx_gain = sfx;
+        if (device) SDL_UnlockAudioDevice(device);
+    }
+    if (sfx != applied_menu_gain) { audio_menu_volume(sfx); applied_menu_gain = sfx; }
+}
 
 static void menu_event(void *user, int event) {
     static const int map[] = { SFX_FE_MOVE, SFX_FE_ACCEPT, SFX_FE_BACK, SFX_FE_ERROR };
@@ -30,6 +46,7 @@ void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
     if (!device || menu_device) return;
     SfxFe *sounds = sfx_fe_create(root, 44100); /* audio_init requests an exact format */
     if (!sounds) return;
+    sfx_fe_set_volume(sounds, applied_menu_gain);
     SDL_LockAudioDevice(device);
     menu_sounds = sounds;
     menu_device = device;
@@ -452,6 +469,11 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
+static float driving_mix(float eng, float env, float scr, float thud, float scrape) {
+    return eng*driving_engine_gain + env*driving_tire_gain + scr*driving_tire_gain
+         + thud*.8f*driving_sfx_gain + scrape*driving_sfx_gain;
+}
+
 static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
@@ -623,7 +645,9 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         hit_lp+=(frand()-hit_lp)*.08f;
         float thud = hit_lp * hit; hit *= 0.9985f;
         scrape+=(wall-scrape)*.0005f;scrape_lp+=(nz-scrape_lp)*.03f;
-        float s = eng + env + scr + thud*.8f + scrape_lp*scrape;
+        float s = driving_engine_gain == 1 && driving_tire_gain == 1 && driving_sfx_gain == 1
+                ? eng + env + scr + thud*.8f + scrape_lp*scrape
+                : driving_mix(eng, env, scr, thud, scrape_lp*scrape);
         int v = (int)(s * 11000.0f);
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;

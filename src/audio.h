@@ -112,10 +112,13 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
 /* Optional menu bus. Start after audio_init; stop before closing the device.
- * Game thread only. gain is master times effects, default 1 until Audio options
- * are implemented. The engine and music buses have independent ownership. */
+ * Game thread only. gain is master times effects, default 1.
+ * The engine and music buses have independent ownership. */
 void audio_menu_start(SDL_AudioDeviceID device, const char *root);
 void audio_menu_volume(float gain);
+struct StProfile;
+/* Publish profile gains for the existing driving and menu sounds. NULL uses unity gains. */
+void audio_apply_profile(SDL_AudioDeviceID device, const struct StProfile *profile);
 void audio_menu_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);

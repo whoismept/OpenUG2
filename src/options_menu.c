@@ -6,6 +6,7 @@
 #include "gui_nav.h"
 
 #include <string.h>
+#include <math.h>
 
 #include "gui_timing.h"
 
@@ -67,7 +68,7 @@ static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HU
 
 const char *om_package_name(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
-    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
+    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY || screen == OM_SCREEN_AUDIO) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
     if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
     if (screen == OM_SCREEN_CONTROLS) return "UI_Options_PC_Controller.fng";
     if (screen == OM_SCREEN_QR_MODE) return "UI_QRModeOptions.fng";
@@ -76,7 +77,7 @@ const char *om_package_name(OmContext ctx, OmScreen screen) {
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
-    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
+    if (screen == OM_SCREEN_DISPLAY || screen == OM_SCREEN_GAMEPLAY || screen == OM_SCREEN_AUDIO) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
     if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
     if (screen == OM_SCREEN_CONTROLS) return 0xE0EE65E6u;
     if (screen == OM_SCREEN_QR_MODE) return 0xCC35F1D9u;
@@ -209,6 +210,26 @@ static void build_customize(OptionsMenu *m) {
     }
 }
 
+enum { AU_MASTER, AU_SPEECH, AU_MENU, AU_GAME, AU_SFX, AU_ENGINE, AU_TIRE, AU_MODE };
+static float *audio_field(StProfile *p, int i) {
+    float *fields[] = { &p->audio.master, &p->audio.speech_movie, &p->audio.menu_music,
+        &p->audio.game_music, &p->audio.sfx, &p->audio.engine, &p->audio.tire };
+    return i >= 0 && i < AU_MODE ? fields[i] : NULL;
+}
+static void build_audio(OptionsMenu *m) {
+    static const struct { uint32_t key; int field; } rows[] = {
+        {0x26782c3eu, AU_MASTER}, {0x418e681du, AU_MENU}, {0xdf21eac2u, AU_GAME},
+        {0x9e5fb82au, AU_SPEECH}, {0xfd487543u, AU_SFX}, {0x69b745c6u, AU_TIRE},
+        {0xa2b1f888u, AU_ENGINE}, {0x2881ab87u, AU_MODE}
+    };
+    m->audio_modified = 0;
+    for (unsigned i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        OmRow *r = add_row(m, rows[i].field == AU_MODE ? OM_ROW_CHOICE : OM_ROW_SLIDER,
+                           OM_ID_AUDIO, rows[i].key, NULL);
+        r->gfx = rows[i].field; r->min = 0; r->max = r->gfx == AU_MODE ? 1 : 100;
+    }
+}
+
 static void build_hub(OptionsMenu *m) {
     m->hub_count = OM_HUB_ENTRIES + (m->controls_ok && m->bindings ? 1 : 0);
     int first = m->hub_remembered >= 1 && m->hub_remembered <= m->hub_count ? m->hub_remembered - 1 : 0;
@@ -225,6 +246,7 @@ static void enter_screen(OptionsMenu *m, OmScreen screen) {
     m->exiting = 0;
     m->exit_kind = OM_EXIT_NONE;
     if (screen == OM_SCREEN_DISPLAY) build_display(m);
+    else if (screen == OM_SCREEN_AUDIO) build_audio(m);
     else if(screen == OM_SCREEN_GAMEPLAY){
         OmRow *r=add_row(m,OM_ROW_CHOICE,OM_ID_MOUSE_LOOK,0,"Right mouse look");
         r->vt=OM_VT_ONOFF;
@@ -351,6 +373,11 @@ int om_row_visible(const OptionsMenu *m, int i) {
 }
 int om_row_value(const OptionsMenu *m, int i) {
     const OmRow *r = om_row(m, i);
+    if (r && r->id == OM_ID_AUDIO && m->cfg.profile) {
+        if (r->gfx == AU_MODE) return m->cfg.profile->audio.mode != 0;
+        float v = *audio_field(m->cfg.profile, r->gfx);
+        return (int)lroundf((isfinite(v) ? fminf(1, fmaxf(0, v)) : 0) * 100);
+    }
     if(r && r->id==OM_ID_MOUSE_LOOK)return m->cfg.mouse_look && *m->cfg.mouse_look!=0;
     if (r && r->host) return clampi(*r->host->value, 0, r->host->ntext - 1);
     if (!r || r->gfx < 0) return 0;
@@ -376,6 +403,8 @@ const char *om_row_value_text(const OptionsMenu *m, int i, uint32_t *key) {
         default: break;
         }
     }
+    if (r && r->id == OM_ID_AUDIO && r->gfx == AU_MODE)
+        k = om_row_value(m, i) ? 0x55da8bf8u : 0xc50fa35fu;
     if (key) *key = k;
     return t;
 }
@@ -391,6 +420,7 @@ const char *om_header(const OmContext ctx, OmScreen screen, int which, uint32_t 
         if (ctx == OM_CTX_INGAME) { k = OM_KEY_TITLE_PAUSE; t = "PAUSE OPTIONS"; }
         else { k = OM_KEY_TITLE_OPTIONS; t = "Options"; }
     }
+    else if (screen == OM_SCREEN_AUDIO && which == 0) k = 0xe76cd783u;
     else if (screen == OM_SCREEN_QR_MODE && which == 0) { k = 0xDE3BCB92u; t = "Quick Race Mode Options"; }
     else if (screen == OM_SCREEN_QR_TRACK && which == 0) { k = 0x86F0A661u; t = "Quick Race Track Options"; }
     else if (screen == OM_SCREEN_CONTROLS && which == 0) k = CM_KEY_HEADER;        /* text: language file only */
@@ -457,6 +487,11 @@ static void finish_exit(OptionsMenu *m) {
     case OM_EXIT_TO_CUSTOMIZE: enter_screen(m, OM_SCREEN_CUSTOMIZE); break;
     case OM_EXIT_TO_CONTROLS: enter_screen(m, OM_SCREEN_CONTROLS); break;
     case OM_EXIT_TO_GAMEPLAY: enter_screen(m, OM_SCREEN_GAMEPLAY); break;
+    case OM_EXIT_TO_AUDIO: enter_screen(m, OM_SCREEN_AUDIO); break;
+    case OM_EXIT_LEAVE_AUDIO:
+        if (m->audio_modified) push_event(m, OM_EV_AUDIO_CHANGED);
+        enter_screen(m, OM_SCREEN_HUB);
+        break;
     case OM_EXIT_LEAVE_GAMEPLAY: enter_screen(m, OM_SCREEN_HUB); break;
     case OM_EXIT_LEAVE_DISPLAY:                              /* SPEC_GUI 5.1: write, then the hub */
         write_registry(m);
@@ -483,7 +518,17 @@ static void row_adjust(OptionsMenu *m, int dir, int event) {
     int before = om_row_value(m, m->list.focus);
     StGraphics *g = m->gfx;
     if (r->kind == OM_ROW_CHOICE || r->kind == OM_ROW_SLIDER) blink(m, dir);   /* the arrow blinks on any press */
-    if(r->id==OM_ID_MOUSE_LOOK){
+    if (r->id == OM_ID_AUDIO && m->cfg.profile) {
+        int v = before + (dir < 0 ? -1 : 1) * (r->gfx == AU_MODE ? 1 : 5);
+        if (r->gfx == AU_MODE) m->cfg.profile->audio.mode = (uint32_t)(v < 0 ? 1 : v > 1 ? 0 : v);
+        else {
+            float *field = audio_field(m->cfg.profile, r->gfx);
+            float next = clampi(v, 0, 100) / 100.0f;
+            if (*field != next) m->audio_modified = 1;
+            *field = next;
+        }
+        if (om_row_value(m, m->list.focus) != before) m->audio_modified = 1;
+    } else if(r->id==OM_ID_MOUSE_LOOK){
         if(m->cfg.mouse_look)*m->cfg.mouse_look=!*m->cfg.mouse_look;
     } else if (r->host) {
         int n = r->host->ntext;
@@ -513,7 +558,7 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK)row_adjust(m,1,GUI_NAV_ACCEPT);
+    if(r->id==OM_ID_MOUSE_LOOK || (r->id==OM_ID_AUDIO && r->kind==OM_ROW_CHOICE))row_adjust(m,1,GUI_NAV_ACCEPT);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
         gui_nav_notify(GUI_NAV_ACCEPT);
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
@@ -552,12 +597,13 @@ static void hub_activate(OptionsMenu *m) {
     const OmHubEntry *e = om_hub_entry_of(m, m->hub.cur);
     int page = e ? e->page : -1;
     m->page = page;
-    if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
+    if (page == 0 && m->cfg.profile) begin_exit(m, OM_EXIT_TO_AUDIO);
+    else if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
     else if(page==2 && m->cfg.mouse_look)begin_exit(m,OM_EXIT_TO_GAMEPLAY);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
     else { gui_nav_notify(GUI_NAV_REFUSED); return; }
     gui_nav_notify(GUI_NAV_ACCEPT);
-    /* Audio and Player pages are not implemented. */
+    /* Player is not implemented. */
 }
 
 static void hub_input(OptionsMenu *m, OmInput in) {
@@ -638,11 +684,12 @@ void om_input(OptionsMenu *m, OmInput in) {
     case OM_IN_ACCEPT: row_accept(m); break;
     case OM_IN_BACK:
         gui_nav_notify(GUI_NAV_BACK);
-        begin_exit(m,m->screen==OM_SCREEN_GAMEPLAY?OM_EXIT_LEAVE_GAMEPLAY:
+        begin_exit(m,m->screen==OM_SCREEN_AUDIO?OM_EXIT_LEAVE_AUDIO:
+                     m->screen==OM_SCREEN_GAMEPLAY?OM_EXIT_LEAVE_GAMEPLAY:
                      m->screen == OM_SCREEN_DISPLAY ? OM_EXIT_LEAVE_DISPLAY : OM_EXIT_TO_DISPLAY);
         break;
     case OM_IN_START:                                       /* SPEC_GUI 5.2: in-game Display only, no write */
-        if (m->cfg.ctx == OM_CTX_INGAME && (m->screen == OM_SCREEN_DISPLAY || m->screen==OM_SCREEN_GAMEPLAY)) begin_exit(m, OM_EXIT_RESUME);
+        if (m->cfg.ctx == OM_CTX_INGAME && (m->screen == OM_SCREEN_DISPLAY || m->screen==OM_SCREEN_GAMEPLAY || m->screen==OM_SCREEN_AUDIO)) begin_exit(m, OM_EXIT_RESUME);
         break;
     default: break;
     }
