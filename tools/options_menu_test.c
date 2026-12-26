@@ -874,6 +874,39 @@ static void test_host_rows(void) {   /* Quick Race's option screens */
     CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
 }
 
+static void test_profile_pages(void) {
+    Fx f; fx_open(&f, OM_CTX_INGAME, 0);
+    static StProfile p; st_profile_defaults(&p, 1);
+    int camera = 3;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "without a profile Audio stays inert");
+    f.cfg.profile = &p; f.cfg.camera = &camera;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_AUDIO && om_row_count(&f.m) == 4 && om_row(&f.m, 0)->kind == OM_ROW_SLIDER, "Audio opens with its sliders");
+    CHECK(om_row_value(&f.m, 0) == 20 && om_row_fill(&f.m, 0) == 1.0f && !om_row_value_text(&f.m, 0, NULL), "Master Volume 1.0 fills the bar");
+    om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.audio.master == 1.0f, "a slider stops at its end");
+    om_input(&f.m, OM_IN_LEFT);
+    CHECK(fabsf(p.audio.master - 0.95f) < 1e-6f && p.audio.sfx == 1.0f, "one step is 0.05, at once and only there");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE, "leaving asks once for a save");
+    press(&f, OM_IN_RIGHT, 2); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_GAMEPLAY && om_row_count(&f.m) == 3 && !strcmp(om_row_value_text(&f.m, 0, NULL), "KM/H"), "Gameplay lists units and map modes");
+    om_input(&f.m, OM_IN_ACCEPT); om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.gameplay.speedo_units == 0 && p.gameplay.race_map_mode == 0 && p.gameplay.explore_map_mode == 2, "units flip; Rotate comes round to Off");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
+    om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 5 && !strcmp(om_row_value_text(&f.m, 4, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 4); om_input(&f.m, OM_IN_LEFT);
+    CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
+    om_input(&f.m, OM_IN_START); settle(&f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
+    fx_close(&f);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
     test_tvg01();
@@ -887,6 +920,7 @@ int main(int argc, char **argv) {
     test_frontend_hub();
     test_mouse_look_setting();
     test_host_rows();
+    test_profile_pages();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

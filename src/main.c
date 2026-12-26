@@ -7689,7 +7689,7 @@ int main(int argc, char **argv) {
                 pause_frame = 1;
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
-                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look);
+                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
@@ -7977,7 +7977,14 @@ int main(int argc, char **argv) {
             }
         }
 
+        int camera_was = gc.settings.opt[0];
         FeAction pause_action = pause_menu_update(pause_menu, (float)fmin(frame_seconds, .1));
+        if (gc.settings.opt[0] != camera_was) { gamecam_apply_option(&gc); gamecam_save(&gc); }   /* Options, Player, Camera */
+        if (g_cx.profile) {
+            const StAudio *au = &g_cx.profile->audio;
+            g_vol_master = fminf(1, fmaxf(0, au->master)); g_vol_engine = fminf(1, fmaxf(0, au->engine));
+            g_vol_tire = fminf(1, fmaxf(0, au->tire)); g_vol_sfx = fminf(1, fmaxf(0, au->sfx));
+        }
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
         }
@@ -9207,7 +9214,7 @@ int main(int argc, char **argv) {
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
-                if (pause_menu) pause_menu_set_mouse_look(pause_menu, &gc.settings.mouse_look);
+                if (pause_menu) { pause_menu_set_mouse_look(pause_menu, &gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); }
                 if (!pause_menu_open_options(pause_menu)) {
                     fprintf(stderr, "main menu: Options unavailable (%s)\n", pause_menu_status(pause_menu));
                     main_menu_options_done(main_menu);
@@ -13053,11 +13060,17 @@ int main(int argc, char **argv) {
         if (hud_active) {
             HudState hs; memset(&hs, 0, sizeof hs);
             hs.speed_kmh = PHYS_KMH(speed);
-            hs.imperial_units = hud_imperial;
+            hs.imperial_units = hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units);
             hs.skin_index = hud_skin;
             /* Translate +X/CCW host heading to the provisional north/clockwise HUD boundary. */
             hs.map_heading_explicit = 1;
             hs.map_heading_clockwise = M_PI * .5 - render_player.head;
+            if (g_cx.profile) {   /* the Gameplay and Player options */
+                const StGameplay *gp = &g_cx.profile->gameplay; const StPlayer *pl = &g_cx.profile->player[0];
+                int map = world.city.race.active || ai_race ? gp->race_map_mode : gp->explore_map_mode;
+                hs.hide_map = map == 0; hs.map_static = map == 1;
+                hs.hide_gauge = !pl->gauges; hs.hide_position = !pl->race_position; hs.hide_laps = !pl->lap_info; hs.hide_score = !pl->score;
+            }
             hs.car_x = render_player.pos[0]; hs.car_y = render_player.pos[1];
             hs.car_heading = render_player.head;
 
@@ -13958,7 +13971,7 @@ int main(int argc, char **argv) {
              * over the final engine scene, before framebuffer readback. */
             if (pause_shot) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
-                pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look);
+                pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]);
                 pause_menu_open(pause_menu);
                 if (!pause_reference && !pause_menu_visual_available(pause_menu)) {
                     fprintf(stderr, "pause-shot: genuine UI resources unavailable\n");
