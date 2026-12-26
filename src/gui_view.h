@@ -105,6 +105,7 @@ typedef struct GvCarousel {
     int last_alpha[GC_MAX];
     unsigned seen_move;
     int bound;
+    unsigned enter_applied;      /* slots whose steady alpha was written after entry */
 } GvCarousel;
 
 /* Binds the carousel objects by name. The OPTION_MASTER centre is the anchor cached when the screen
