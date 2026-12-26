@@ -65,6 +65,11 @@ career-test: tools/career_test.c src/career.h src/save_replace.h
 	./build/career_test build
 .PHONY: career-test
 
+shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
+	./build/shop_car_choice_test
+.PHONY: shop-car-choice-test
 race-caption-test: tools/race_caption_test.c src/world.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
@@ -94,6 +99,12 @@ map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
 
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
+
 hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
@@ -116,17 +127,19 @@ check-gl:
 # names src_world_debug_120_vert / _frag (+ *_len). Regenerated when either
 # shader changes; a build-time artifact (gitignored, not committed).
 GEN := src/generated_world_debug_shaders.h src/generated_shaders.h
+# Written beside the target and renamed at the end, so a failing xxd stops the build
+# instead of leaving a partial header that looks up to date.
 src/generated_world_debug_shaders.h: src/world_debug_120.vert src/world_debug_120.frag
-	@echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" > $@
-	@xxd -i src/world_debug_120.vert >> $@
-	@xxd -i src/world_debug_120.frag >> $@
+	@( echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" && \
+	   xxd -i src/world_debug_120.vert && xxd -i src/world_debug_120.frag ) > $@.tmp && mv $@.tmp $@ || { rm -f $@.tmp; exit 1; }
 # Renderer shader sources (src/shaders/), embedded the same way: arrays named
 # src_shaders_<file>_<ext> (+ *_len), not NUL-terminated. Made static const so
 # more than one file can include the header.
 SHADERS := $(sort $(wildcard src/shaders/*.vert src/shaders/*.frag))
 src/generated_shaders.h: $(SHADERS)
-	@echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" > $@
-	@for f in $(SHADERS); do xxd -i $$f | sed 's/^unsigned/static const unsigned/' >> $@; done
+	@( echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" && \
+	   for f in $(SHADERS); do xxd -i $$f || exit 1; done ) > $@.raw && \
+	 sed 's/^unsigned/static const unsigned/' $@.raw > $@.tmp && mv $@.tmp $@ && rm -f $@.raw || { rm -f $@.raw $@.tmp; exit 1; }
 
 ifneq ($(WINDOWS),)
 # Preserve explicit `make nfsu2` calls while tracking the actual .exe output.
@@ -255,6 +268,12 @@ world-render-test: tools/world_render_test.c src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/world_render_test.c -o build/world_render_test -lm
 	./build/world_render_test
+
+resource-list-test: tools/resource_list_test.c src/resource.c src/resource.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/resource_list_test.c src/resource.c -o build/resource_list_test -lz -lm
+	./build/resource_list_test
+.PHONY: resource-list-test
 
 world-resident-test: tools/world_resident_test.c src/world_resident.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
@@ -643,6 +662,12 @@ build/ugui_demo: tools/ugui_demo.c $(UGUI_APP) $(UGUI_SRC) src/ugui/ugui_gl.c sr
 ugui-demo: build/ugui_demo
 .PHONY: ugui-test ugui-demo
 
+ground-bucket-test: tools/ground_bucket_test.c src/world.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/ground_bucket_test.c -Wl,--gc-sections -o build/ground_bucket_test -lm
+	./build/ground_bucket_test
+.PHONY: ground-bucket-test
+
 .PHONY: ugui-boundary-test ugui-gl-state-test
 ugui-boundary-test: tools/ugui_boundary_test.c src/ugui/ugui_anim.c src/ugui/ugui_util.c src/ugui/ugui_core.h
 	@mkdir -p build
@@ -922,3 +947,8 @@ save-notice-test:
 	./build/scratch/save_notice_test "$(OPENUG2_DATA)" build/scratch
 	./build/scratch/save_notice_host_test build/scratch
 .PHONY: save-notice-test
+data-path-test: tools/data_path_test.c src/resource.c src/data_path.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -Isrc tools/data_path_test.c src/resource.c -o build/scratch/data_path_test -lz -lm
+	./build/scratch/data_path_test
+.PHONY: data-path-test
