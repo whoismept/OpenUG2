@@ -55,7 +55,10 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c
+SRC += src/nis_char.c src/nis_skel.c src/nis_render.c
+HDRS += src/nis_char.h src/nis_skel.h src/nis_render.h src/nis_bank.h
+SRC += src/hud_race.c src/race_intro.c src/nis_anim.c src/nis_flyover.c
+HDRS += src/race_intro.h src/nis_anim.h src/nis_flyover.h
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
@@ -93,6 +96,55 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
 	./build/hud_race_test
 .PHONY: hud-race-test
+
+# Authored race-start scene and camera decoding, with invented test assets.
+race-intro-test: tools/race_intro_test.c tools/nis_test_data.h src/asset_chunks.h src/race_intro.c src/race_intro.h src/nis_anim.c src/nis_anim.h src/nis_flyover.c src/nis_flyover.h src/nis_bank.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/race_intro_test.c src/race_intro.c src/nis_anim.c src/nis_flyover.c -o build/race_intro_test -lm
+	./build/race_intro_test
+.PHONY: race-intro-test
+
+nis-data-test: tools/nis_data_test.c src/asset_chunks.h src/nfsu2.h src/race_intro.c src/race_intro.h src/nis_anim.c src/nis_anim.h src/nis_flyover.c src/nis_flyover.h src/nis_bank.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/nis_data_test.c src/race_intro.c src/nis_anim.c src/nis_flyover.c -o build/nis_data_test -lm -lz
+	./build/nis_data_test
+	./build/nis_data_test build/no-such-intro-root
+	./build/nis_data_test "$(DATA)"
+.PHONY: nis-data-test
+
+nis-render-test: tools/nis_render_test.c tools/nis_char_test.c src/nis_render.c src/nis_render.h src/nis_char.c src/nis_skel.c src/nis_anim.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/nis_render_test.c src/nis_render.c src/nis_char.c src/nis_skel.c src/nis_anim.c src/race_intro.c src/nis_flyover.c -o build/nis_render_test -lm -lz
+	./build/nis_render_test
+.PHONY: nis-render-test
+
+nis-render-negative-test: tools/nis_render_test.c tools/nis_char_test.c src/nis_render.c src/nis_render.h src/nis_char.c src/nis_skel.c src/nis_anim.c
+	@mkdir -p build
+	sed '/NisRender \*nr = \*owner;/i\    visible = 0;' src/nis_render.c > build/nis_render_without.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/nis_render_test.c build/nis_render_without.c src/nis_char.c src/nis_skel.c src/nis_anim.c src/race_intro.c src/nis_flyover.c -o build/nis_render_without -lm -lz
+	@if ./build/nis_render_without > build/nis-render-negative.log 2>&1; then echo "nis-render-negative-test: FAIL"; exit 1; else echo "nis-render-negative-test: PASS (missing drawing detected)"; fi
+.PHONY: nis-render-negative-test
+
+nis-char-data-check: tools/nis_char_data_check.py
+	python3 tools/nis_char_data_check.py
+	python3 tools/nis_char_data_check.py build/no-such-character-root
+	python3 tools/nis_char_data_check.py "$(DATA)"
+.PHONY: nis-char-data-check
+
+nis-char-test: tools/nis_char_test.c src/nis_char.c src/nis_char.h src/nis_skel.c src/nis_skel.h src/nis_bank.h src/nis_anim.c src/nis_anim.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/nis_char_test.c src/nis_char.c src/nis_skel.c src/nis_anim.c -o build/nis_char_test -lm -lz
+	./build/nis_char_test
+	./build/nis_char_test build/no-such-character-root
+	./build/nis_char_test "$(DATA)"
+.PHONY: nis-char-test
+
+nis-anim-test: tools/nis_anim_test.c tools/nis_test_data.h src/nis_anim.c src/nis_anim.h src/nis_bank.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/nis_anim_test.c src/nis_anim.c -o build/nis_anim_test -lm
+	./build/nis_anim_test
+.PHONY: nis-anim-test
+
 
 .DEFAULT_GOAL := $(GAME)   # keep `make` building the binary, not the generated header
 
@@ -175,6 +227,12 @@ camera-test: tools/camera_test.c src/camera.c src/camera.h src/nfsu2.h
 	./build/camera_test docs/cleanroom-camera/test-vectors "$(DATA)" "$(FULL)"
 
 .PHONY: camera-test
+
+flyover-test: tools/flyover_test.c src/nis_flyover.c src/nis_flyover.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/flyover_test.c src/nis_flyover.c -o build/flyover_test -lm
+	./build/flyover_test
+.PHONY: flyover-test
 
 # Stage 1 drivetrain / acceleration vs docs/cleanroom-driving-physics/test-vectors
 # (docs/cleanroom-driving-physics/IMPL_DESIGN.md). Pure maths tests: no SDL/GL.
