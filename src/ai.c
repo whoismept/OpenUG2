@@ -2940,6 +2940,7 @@ static int race_source_near_course(const AiDrive *d,const float pos[3]){
 }
 float ai_race_pace(const AiCar *car,const AiRace *driver,int k,
         const AiTrafficWorld *world,const AiCar *player){
+    if(driver && driver->eliminated)return 0;
     float pace=world && isfinite(world->race_pace) && world->race_pace>0
         ?fmaxf(40,fminf(180,world->race_pace+4*k)):50;
     if(world && isfinite(world->race_pace) && world->race_pace<0 && car)
@@ -3188,6 +3189,7 @@ static int race_drop_clear(const AiTrafficWorld *world,const AiCar *car,
 void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int count,
         int circuit,const AiTrafficWorld *world,const AiCar *player) {
     AiCar *car=&cars[k];AiRace *driver=&drivers[k];
+    if(driver->eliminated)return;
     if(driver->progress.lap<1)world_race_begin(&driver->progress,car->pos[0],car->pos[1]);
     /* A passing lane need not converge on the centreline after the finish. */
     if(driver->progress.finished && !driver->drive.loop &&
@@ -3247,6 +3249,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
             int rivals=0,engaged=0;
             for(int j=0;j<total;j++)if(j!=k) {
                 int slot=j-count-(player!=NULL);
+                if(j<count && drivers[j].eliminated)continue;
                 if(slot>=0 && !world->ambient_routes[slot].present)continue;
                 const AiCar *lead=j<count?&cars[j]:slot>=0?world->ambient+slot:player;
                 float lengths=car->half_length+lead->half_length,ahead,lateral,h;
@@ -3467,6 +3470,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
     float brake=RACE_BRAKE_SHARE*phys_vehicle_brake_decel(car->vehicle.accel>0?&car->vehicle:NULL)*PHYS_TICKRATE*PHYS_TICKRATE;
     for(int j=0;j<count+(player!=NULL)+ambient;j++)if(j!=k) {
         int slot=j-count-(player!=NULL);
+        if(j<count && drivers[j].eliminated)continue;
         if(slot>=0 && !world->ambient_routes[slot].present)continue;
         const AiCar *lead=j<count?&cars[j]:slot>=0?world->ambient+slot:player;
         if(fabsf(lead->pos[2]-car->pos[2])>2)continue;

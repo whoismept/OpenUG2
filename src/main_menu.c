@@ -258,9 +258,11 @@ static int qr_rows(MainMenu *m, MmScreen s) {
         m->row[n++] = (OmHostRow){ 0x4D156786u, "Difficulty", t_skill, 3, &r->difficulty };
         m->row[n++] = (OmHostRow){ 0x8B8E913Au, "Catch Up", t_onoff, 2, &r->catch_up };
     } else if (s == MM_QR_TRACK_OPT && m->track < m->ntracks) {
-        if (m->tracks[m->track].circuit) m->row[n++] = (OmHostRow){ 0x0018B36Fu, "Laps", t_count, MM_MAX_LAPS, &r->laps };
+        int knockout = m->tracks[m->track].kind == N2_RACE_CIRCUIT;
+        if (m->tracks[m->track].circuit && !(knockout && r->lap_knockout)) m->row[n++] = (OmHostRow){ 0x0018B36Fu, "Laps", t_count, MM_MAX_LAPS, &r->laps };
         if (m->tracks[m->track].reverse) m->row[n++] = (OmHostRow){ 0xA88FFEB4u, "Track Direction", t_way, 2, &r->reverse };
         if (m->tracks[m->track].traffic) m->row[n++] = (OmHostRow){ 0xEB9DFC09u, "Traffic Level", t_level, 4, &r->traffic };
+        if (knockout) m->row[n++] = (OmHostRow){ 0x7FD73849u, "Lap KO", t_onoff, 2, &r->lap_knockout };
     }
     return n;
 }
@@ -642,7 +644,18 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
     load_bar(m);
     if (m->bar.loaded) gv_screen_update(&m->bar, ms);
     if (m->shown == MM_SPLASH || m->shown == MM_OPTIONS) return done;
-    if (qr_options(m)) { gv_list_sync(&m->opt_v, &m->opt, ms); return done; }
+    if (qr_options(m)) {
+        int focus = om_focus(&m->opt);
+        int *value = focus >= 0 && focus < m->opt.nrows && m->opt.rows[focus].host
+                   ? m->opt.rows[focus].host->value : NULL;
+        int n = qr_rows(m, m->shown);
+        if (n != m->opt.nrows) {
+            om_open_host(&m->opt, OM_SCREEN_QR_TRACK, m->row, n);
+            for (int i = 0; i < n; i++) if (m->row[i].value == value) m->opt.list.focus = i;
+            gv_list_bind(&m->opt_v, &m->scr, &m->opt);
+        }
+        gv_list_sync(&m->opt_v, &m->opt, ms); return done;
+    }
     if (car_screen(m)) {
         const MmCar *c = &m->cars[m->qcar];
         char logo[32], up[9]; size_t k = 0;

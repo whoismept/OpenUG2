@@ -65,6 +65,8 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
+SRC += src/lap_knockout.c
+HDRS += src/lap_knockout.h src/lap_knockout_host.h
 race-caption-test: tools/race_caption_test.c src/world.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
@@ -328,6 +330,19 @@ race-log-test: tools/race_log_test.c src/race_log.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/race_log_test.c -o build/race_log_test
 	./build/race_log_test
+
+ifeq ($(UNAME),Darwin)
+LAP_KNOCKOUT_GC := -Wl,-dead_strip
+else
+LAP_KNOCKOUT_GC := -Wl,--gc-sections
+endif
+lap-knockout-test: tools/lap_knockout_test.c tools/lap_knockout_host_test.c src/lap_knockout.c src/lap_knockout.h src/lap_knockout_host.h src/world.c $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/lap_knockout_test.c src/lap_knockout.c -o build/lap_knockout_test -lm
+	./build/lap_knockout_test
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -ffunction-sections -fdata-sections -Isrc tools/lap_knockout_host_test.c src/lap_knockout.c src/world.c $(LAP_KNOCKOUT_GC) -o build/lap_knockout_host_test -lz -lm
+	./build/lap_knockout_host_test
+.PHONY: lap-knockout-test
 
 race-ai-test: tools/race_ai_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
