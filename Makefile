@@ -600,7 +600,7 @@ ifeq ($(OS),Windows_NT)
 SETTINGS_LIBS := -ladvapi32
 endif
 
-build/music_chyron_test: tools/music_chyron_test.c src/music_chyron.c src/music_chyron.h $(wildcard src/ugui/*.c) $(wildcard src/ugui/*.h)
+build/music_chyron_test: tools/music_chyron_test.c src/music_mode.h src/music_chyron.c src/music_chyron.h $(wildcard src/ugui/*.c) $(wildcard src/ugui/*.h)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(UGUI_FLAGS) -Isrc tools/music_chyron_test.c src/music_chyron.c $(UGUI_SRC) -o $@ $(UGUI_IMAGE_LIBS) -lm
 music-chyron-test: build/music_chyron_test
@@ -626,7 +626,7 @@ music-trax-test: tools/music_trax_test.c src/music_trax.c src/music_trax.h src/s
 	./build/music_trax_test
 .PHONY: music-trax-test
 
-music-player-test: tools/music_player_test.c src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
+music-player-test: tools/music_player_test.c tools/music_player_fixture.h src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c src/gui_nav.c $(SFX_SRC) -o build/music_player_test $(SDL_LIBS) -lm
 	./build/music_player_test
@@ -721,9 +721,9 @@ ugui-gl-state-test: tools/ugui_gl_state_test.c $(UGUI_SRC) src/ugui/ugui_gl.c sr
 	./build/ugui_gl_state_test
 
 PAUSE_TEST_INC := $(wildcard tools/pause_menu_*_test.inc)
-build/pause_menu_test: tools/pause_menu_test.c $(PAUSE_TEST_INC) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/fe_trax.c src/fe_trax.h src/music_chyron.c src/music_chyron.h src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
+build/pause_menu_test: tools/pause_menu_test.c tools/music_player_fixture.h src/music_player.c src/music_trax.c $(PAUSE_TEST_INC) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/fe_trax.c src/fe_trax.h src/music_chyron.c src/music_chyron.h src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/fe_trax.c src/music_chyron.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/fe_trax.c src/music_chyron.c src/music_player.c src/music_trax.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
 pause-menu-test: build/pause_menu_test
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_vector_check.py build/pause_menu_test tools/pause_menu_vectors
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_supplement_check.py build/pause_menu_test tools/pause_menu_vectors

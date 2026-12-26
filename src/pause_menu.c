@@ -68,7 +68,7 @@ struct PauseMenu {
     StGraphics *opt_gfx; const StGfxCaps *opt_caps; StRegStore *opt_store;
     int options_enabled;         /* the host lent the settings: the Options entry exists */
     int front;                   /* opened by the main menu: the option screens only, no pause screen */
-    int *mouse_look;
+    int *mouse_look, *camera; const OmHostRow *resolution;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
     int capture_actions, capture_last_action;
@@ -312,8 +312,7 @@ int pause_menu_open_options(PauseMenu *p) {
     om_reset_session(&p->options);
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_FRONTEND);
-    cfg.mouse_look = p->mouse_look;
-    cfg.profile = p->cx ? p->cx->profile : NULL;
+    cfg.mouse_look = p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
     p->front = 1;
     p->open = 1;
@@ -339,6 +338,8 @@ void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps
     p->options_enabled = gfx && caps;
 }
 void pause_menu_set_mouse_look(PauseMenu *p,int *enabled) { if(p)p->mouse_look=enabled; }
+void pause_menu_set_resolution(PauseMenu *p, const OmHostRow *row) { if (p) p->resolution = row; }
+void pause_menu_set_camera(PauseMenu *p, int *option) { if (p) p->camera = option; }
 /* Every original resource the Controls screen needs, checked once (CONTROLS_SPEC R1-R3): the package and its
  * eight textures, the hub icon, the dialog package and every language text it shows. Nothing is substituted: if
  * one is missing the hub simply has no Controls entry. */
@@ -440,12 +441,12 @@ static void pause_key(PauseMenu *p, PmKey k) {
             if (k == PMK_UP || k == PMK_DOWN) ftx_move(&p->trax, k == PMK_UP ? -1 : 1);
             else if (k == PMK_LEFT || k == PMK_RIGHT) ftx_mode(&p->trax, k == PMK_LEFT ? -1 : 1);
             else if (k == PMK_ACCEPT) p->song_wanted = ftx_song(&p->trax) + 1;
-            else if (k == PMK_BACK) {
+            else if (k == PMK_BACK || (k == PMK_START && p->options.cfg.ctx == OM_CTX_INGAME)) {
                 StProfile *profile = p->options.cfg.profile;
-                ftx_commit(&p->trax, profile);
-                if (p->cx && (memcmp(p->trax_initial, profile->trax, sizeof p->trax_initial) ||
-                    p->trax_initial_order != (profile->audio.trax_order != 0)) && cx_save(p->cx))
-                    fprintf(stderr, "options: could not save the profile\n");
+                if (k == PMK_BACK) ftx_commit(&p->trax, profile);
+                if (memcmp(p->trax_initial, profile->trax, sizeof p->trax_initial) ||
+                    p->trax_initial_order != (profile->audio.trax_order != 0))
+                    p->options.profile_dirty = 1;
             }
         }
         om_input(&p->options, om_of(k)); return;
@@ -458,8 +459,7 @@ static void pause_key(PauseMenu *p, PmKey k) {
  * carousel arrows step on press and the selection slot activates on release only when the press began
  * on it (SPEC_GUI_ART 4.6 style). Option screens take a complete click on press. */
 static int pause_pills_visible(const PauseMenu *p) {
-    return (p->view == PM_PAUSE && !om_is_open(&p->options) && !p->ps.dialog.open) ||
-           (p->view == PM_TRAX && !p->options.exiting);
+    return p->view == PM_PAUSE && !om_is_open(&p->options) && !p->ps.dialog.open;
 }
 static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (!p->open) return;
@@ -467,9 +467,7 @@ static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
     if (om_is_open(&p->options)) {
         if (p->options.screen == OM_SCREEN_TRAX && !p->options.exiting) {
-            if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) pause_key(p, PMK_BACK);
-            else if (ug_rect_hit(pause_menu_bounds(PAUSE_CONTINUE), x, y)) pause_key(p, PMK_ACCEPT);
-            else if (ftx_tap(&p->trax, x - 320, y - 240) == 2) pause_key(p, PMK_ACCEPT);
+            if (ftx_tap(&p->trax, x - 320, y - 240) == 2) pause_key(p, PMK_ACCEPT);
         } else om_pointer_click(&p->options, x - 320, y - 240);
         return;
     }
@@ -589,8 +587,7 @@ static FeAction pause_action_of(PsEvent e) {
 static void pause_open_hub(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_INGAME);
-    cfg.mouse_look=p->mouse_look;
-    cfg.profile = p->cx ? p->cx->profile : NULL;
+    cfg.mouse_look=p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 
@@ -613,6 +610,8 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
                 if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
+            } else if (oe == OM_EV_PROFILE_CHANGED) {
+                if (p->cx && cx_save(p->cx)) fprintf(stderr, "options: could not save the profile\n");
             } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */
             else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
                 pause_start_pause_screen(p);
@@ -682,7 +681,7 @@ static void native_text(PauseMenu *p, const char *s, UgRect region, float max_sc
 }
 static void pause_draw_pills(PauseMenu *p) {
     if (!pause_pills_visible(p) || !p->scr.loaded) return;
-    float alpha = p->view == PM_PAUSE && p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
+    float alpha = p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
     for (int k = 0; k < 2; k++) {
         UgRect r = pause_menu_bounds(k ? PAUSE_CONTINUE : PAUSE_BACK);
         UgColor tint = k == p->pill_hover ? ug_anim_color(&p->pill_pulse) : UG_RGBA(255, 255, 255, 150);
@@ -783,6 +782,7 @@ int pause_menu_capture_replay(PauseMenu *p, const char *events, float elapsed_ms
             elapsed_ms, p->ui_ms, om_is_open(&p->options) ? (om_screen(&p->options) == OM_SCREEN_HUB ? "hub" :
             om_screen(&p->options) == OM_SCREEN_DISPLAY ? "display" :
             om_screen(&p->options) == OM_SCREEN_GAMEPLAY ? "gameplay" :
+            om_screen(&p->options) == OM_SCREEN_AUDIO ? "audio" : om_screen(&p->options) == OM_SCREEN_PLAYER ? "player" :
             om_screen(&p->options) == OM_SCREEN_CONTROLS ? "controls" : "customize") : "pause",
             om_is_open(&p->options) ? (om_screen(&p->options) == OM_SCREEN_HUB ? om_hub_focus(&p->options) : om_focus(&p->options)) : ps_selected(&p->ps),
             p->open, pause_menu_dialog_open(p), p->capture_actions, p->capture_last_action, pause_menu_caption(p), p->status);

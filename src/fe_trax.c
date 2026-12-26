@@ -140,7 +140,7 @@ void ftx_sync(FeTrax *t, const ChyronSong *songs) {
         const ChyronSong *song = songs && e->track < CHYRON_SONGS ? &songs[e->track] : NULL;
         snprintf(t->number_text[i], sizeof t->number_text[i], "%02d", index + 1);
         sc->nodes[t->number[i]].text_override = t->number_text[i];
-        snprintf(t->title_text[i], sizeof t->title_text[i], song ? "\"%s\"" : "%s", song ? song->text[0] : "");
+        snprintf(t->title_text[i], sizeof t->title_text[i], "%s", song ? song->text[0] : "");
         sc->nodes[t->title[i]].text_override = t->title_text[i];
         sc->nodes[t->artist[i]].text_override = song ? song->text[1] : "";
         sc->nodes[t->album[i]].text_override = song ? song->text[2] : "";

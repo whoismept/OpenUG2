@@ -7,6 +7,9 @@
 #include "../src/pause_menu.c"
 #include <string.h>
 #include <assert.h>
+#include "music_player.h"
+#include "music.h"
+#include "music_player_fixture.h"
 
 #include "synth_pkgs.h"
 #include "synth_fng.h"

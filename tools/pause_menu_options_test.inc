@@ -48,7 +48,7 @@ static void trax_view_checks(void) {
     StProfile profile = {0}; st_profile_defaults(&profile, 0);
     FeTrax t; ftx_open(&t, &profile); assert(ftx_bind(&t, &screen));
     ChyronSong songs[CHYRON_SONGS] = {0};
-    strcpy(songs[0].text[0], "Test title"); strcpy(songs[0].text[1], "Test artist");
+    strcpy(songs[0].text[0], "\"Test title\""); strcpy(songs[0].text[1], "Test artist");
     strcpy(songs[0].text[2], "Test album"); ftx_sync(&t, songs);
     assert(!strcmp(screen.scene.nodes[t.number[0]].text_override, "01"));
     assert(!strcmp(screen.scene.nodes[t.title[0]].text_override, "\"Test title\""));
@@ -59,6 +59,13 @@ static void trax_view_checks(void) {
     assert(ftx_tap(&t, 0, -100) == 2);
     assert(ftx_tap(&t, -200, -180) == 1 && !t.order);
     ftx_grab(&t); ftx_move(&t, 1); assert(profile.trax[1].track == 0);
+    PauseMenu *page = calloc(1, sizeof *page); assert(page);
+    page->open = 1; page->view = PM_TRAX; page->options.screen = OM_SCREEN_TRAX;
+    page->trax = t; page->trax.grabbed = 0;
+    assert(!pause_pills_visible(page));
+    pause_pointer_press(page, 100, 305);
+    assert(page->trax.focus == 2 && !page->options.exiting);
+    free(page);
     ug_scene_free(&screen.scene); screen.loaded = 0;
     assert(!ftx_tap(&t, -200, -180) && !ftx_tap(&t, 0, -100));
     assert(!ftx_bind(&t, &screen) && !t.scr);
@@ -79,6 +86,34 @@ static void trax_checks(void) {
     assert(om_hub_entry_of(&p->options, 4)->page == 5);
     pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
     assert(pause_menu_trax_open(p) && p->trax.focus == 0);
+    /* The real Return event selects even an otherwise disabled song, replaces the current
+     * stream, restarts it on a second Return, and returns to the ordinary list at EOF. */
+    StProfile playing = profile;
+    playing.audio.master = playing.audio.game_music = 1;
+    playing.audio.trax_order = 0;
+    for (int i = 0; i < ST_TRAX_COUNT; i++) playing.trax[i].mode = i == 0 ? 3 : 0;
+    MusicPlayer *player = music_player_create("", 44100); assert(player);
+    music_player_mode(player, MUSIC_WORLD); music_player_configure(player, &playing);
+    assert(music_player_song(player) == 0);
+    key(p, SDLK_DOWN); key(p, SDLK_DOWN);
+    key(p, SDLK_RETURN);
+    int wanted = pause_menu_take_song(p); assert(wanted == 2);
+    music_player_update(player, &playing, 0, 0); music_player_play(player, wanted);
+    assert(music_player_song(player) == 2);
+    unsigned serial = music_player_serial(player);
+    int16_t ack[1] = {0}, first[32] = {0}, restarted[32] = {0};
+    music_player_render(player, ack, 1); music_player_pump(player); music_player_render(player, first, 32);
+    assert(first[31] > 3000 && first[31] < 3100);
+    key(p, SDLK_RETURN); wanted = pause_menu_take_song(p);
+    music_player_play(player, wanted); assert(music_player_serial(player) == serial + 1);
+    music_player_render(player, ack, 1); music_player_pump(player); music_player_render(player, restarted, 32);
+    assert(!memcmp(first, restarted, sizeof first));
+    int16_t drain[1024] = {0};
+    for (int i = 0; i < 64; i++) music_player_render(player, drain, 1024);
+    empty = 1; music_player_pump(player); empty = 0;
+    assert(music_player_song(player) == 0);
+    music_player_destroy(player);
+    key(p, SDLK_UP); key(p, SDLK_UP);
     ftx_move(&p->trax, -1); assert(p->trax.focus == 0);
     for (int i = 0; i < ST_TRAX_COUNT; i++) ftx_move(&p->trax, 1);
     assert(p->trax.focus == ST_TRAX_COUNT - 1 && p->trax.top == ST_TRAX_COUNT - FTX_ROWS);
@@ -93,6 +128,8 @@ static void trax_checks(void) {
     ftx_mode(&p->trax, 1); pause_key(p, PMK_START);
     assert(pause_menu_update(p, .4f) == FE_ACTION_RESUME);
     assert(profile.trax[ST_TRAX_COUNT-2].mode == 3);
+    assert(st_profile_load(cx.profile_root, "OPENUG2", &loaded) == ST_OK);
+    assert(loaded.trax[ST_TRAX_COUNT-2].track == ST_TRAX_COUNT-1 && loaded.trax[ST_TRAX_COUNT-2].mode == 3);
     p->open = 1; pause_open_hub(p); pause_views_update(p, 0);
     for (int i = 0; i < 4; i++) pause_key(p, PMK_RIGHT);
     pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
@@ -112,6 +149,19 @@ static void trax_checks(void) {
     pause_key(p, PMK_START); assert(!p->options.exiting);
     pause_key(p, PMK_LEFT); assert(p->trax.entry[0].mode == 3);
     om_close(&p->options); assert(profile.trax[0].mode == 0);
+    om_reset_session(&p->options);
+    om_open_frontend_hub(&p->options, &front, NULL, NULL, NULL);
+    pause_views_update(p, 0);
+    for (int i = 0; i < 4; i++) pause_key(p, PMK_RIGHT);
+    pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
+    pause_key(p, PMK_RIGHT); pause_key(p, PMK_BACK);
+    assert(om_poll_event(&p->options) == OM_EV_NONE);
+    om_update(&p->options, .4f);
+    assert(om_poll_event(&p->options) == OM_EV_PROFILE_CHANGED);
+    assert(om_poll_event(&p->options) == OM_EV_NONE);
+    pause_views_update(p, 0); pause_key(p, PMK_ACCEPT); pause_menu_update(p, .4f);
+    pause_key(p, PMK_BACK); om_update(&p->options, .4f);
+    assert(om_poll_event(&p->options) == OM_EV_NONE);
     pause_drop_view(p); free(p);
 }
 

@@ -1,4 +1,5 @@
 #include "music_chyron.h"
+#include "music_mode.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -18,6 +19,14 @@ static size_t pool(unsigned char *p)
 }
 static void synthetic(void)
 {
+    MusicChyron clock = {0};
+    clock.seen = 1; clock.serial = 1; clock.song = 0; clock.state = 1; clock.delay_pending = 1;
+    chyron_update(&clock, 0, 1, 0, music_held(1, 0, 0) ? 0 : .1f);
+    assert(clock.elapsed == 0);
+    chyron_update(&clock, 0, 1, 0, music_held(1, 1, 0) ? 0 : .1f);
+    assert(clock.elapsed > .09f && clock.elapsed < .11f);
+    chyron_update(&clock, 0, 1, 0, music_held(1, 1, 1) ? 0 : .1f);
+    assert(clock.elapsed > .09f && clock.elapsed < .11f);
     unsigned char data[8192] = {0}; ChyronSong songs[CHYRON_SONGS];
     size_t n = pool(data);
     assert(chyron_parse_songs(songs, data, n));
