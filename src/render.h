@@ -155,6 +155,7 @@ int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world
 int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
                                 const N2Batch *sky,int nsky,const float pos[3],int detail,int rate);
 void free_car_environment(CarEnvironment *s);
+void reset_car_environment(CarEnvironment *s);
 
 typedef struct { RhiBuffer body, wheel; uint32_t body_key, wheel_key; int body_count, wheel_count; } CarShadow;
 /* Caller clears the frame stencil and binds r. Leaves ordinary opaque state;

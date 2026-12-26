@@ -8287,7 +8287,7 @@ int main(int argc, char **argv) {
                     mtex = wr->mesh_textures; mtexmode = wr->mesh_modes;
                     meshbatch = wr->mesh_batch;
                     texTerr = wr->terrain_texture;
-                    free_car_environment(&car_environment);
+                    reset_car_environment(&car_environment);
                     wbatch = wr->ordinary; nbatch = wr->ordinary_count;
                     skybatch = wr->sky; nsky = wr->sky_count;
                     glowbatch = wr->glow; nglow = wr->glow_count;
