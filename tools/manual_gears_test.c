@@ -98,26 +98,30 @@ static void player_option(void) {
     for(int context=OM_CTX_FRONTEND;context<=OM_CTX_INGAME;context++) {
         OptionsMenu m={0};OmConfig cfg;StGraphics gfx={0};StGfxCaps caps={0};
         om_config_default(&cfg,(OmContext)context);
-        cfg.transmission=&profile.player[0].transmission;
+        cfg.profile=&profile;
         if(context==OM_CTX_INGAME)om_open_hub(&m,&cfg,&gfx,&caps,NULL);
         else om_open_frontend_hub(&m,&cfg,&gfx,&caps,NULL);
         gc_snap_to(&m.hub,3);om_input(&m,OM_IN_ACCEPT);om_update(&m,1);
-        assert(om_screen(&m)==OM_SCREEN_PLAYER && om_row_count(&m)==1);
-        assert(!strcmp(om_row(&m,0)->label,"Transmission"));
-        assert(!strcmp(om_row_value_text(&m,0,NULL),"Auto"));
+        assert(om_screen(&m)==OM_SCREEN_PLAYER);
+        int row=-1;
+        for(int i=0;i<om_row_count(&m);i++) if(om_row(&m,i)->label_key==0xD31407E7u)row=i;
+        assert(row>=0);
+        for(int i=0;i<row;i++)om_input(&m,OM_IN_DOWN);
+        assert(!strcmp(om_row_value_text(&m,row,NULL),"Auto"));
         om_input(&m,OM_IN_RIGHT);
         assert(profile.player[0].transmission==1);
-        assert(om_poll_event(&m)==OM_EV_PLAYER_CHANGED);
         assert(om_poll_event(&m)==OM_EV_NONE);
-        assert(!strcmp(om_row_value_text(&m,0,NULL),"Manual"));
+        assert(!strcmp(om_row_value_text(&m,row,NULL),"Manual"));
         st_profile_pack_payload(&profile,after);
         int changes=0;for(unsigned i=0;i<sizeof before;i++)changes+=before[i]!=after[i];
         assert(changes==1); /* compatible field; every other payload byte retained */
         assert(st_profile_serialize(&profile,bytes,sizeof bytes)==sizeof bytes);
         assert(st_profile_parse(bytes,sizeof bytes,&loaded)==ST_OK && loaded.player[0].transmission==1);
         om_input(&m,OM_IN_BACK);om_update(&m,1);assert(om_screen(&m)==OM_SCREEN_HUB);
+        assert(om_poll_event(&m)==OM_EV_PROFILE_CHANGED && om_poll_event(&m)==OM_EV_NONE);
         gc_snap_to(&m.hub,3);om_input(&m,OM_IN_ACCEPT);om_update(&m,1);
-        assert(om_row_value(&m,0)==1);
+        for(int i=0;i<row;i++)om_input(&m,OM_IN_DOWN);
+        assert(om_row_value(&m,row)==1);
         om_input(&m,OM_IN_ACCEPT);assert(profile.player[0].transmission==0);
         assert(!om_apply_pending(&m)&&!om_reinit_pending(&m));
         om_close(&m);

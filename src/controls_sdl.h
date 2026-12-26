@@ -33,8 +33,6 @@ void cx_init(CxInput *c);
 void cx_shutdown(CxInput *c);
 /* Writes the keyboard table (INI store) and the device records (profile OPENUG2). 0 on success. */
 int cx_save(CxInput *c);
-/* Save the current profile without touching keyboard or device bindings. */
-int cx_save_transmission(CxInput *c);
 /* Platform names for the screen (decision D2). */
 void cx_platform(CxInput *c, CmPlatform *out);
 /* One frame of pad `i` for the capture. */

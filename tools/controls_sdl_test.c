@@ -112,7 +112,7 @@ int main(void) {
 
     CHECK(c->profile->player[0].transmission==0,"transmission defaults to automatic");
     c->profile->player[0].transmission=1;
-    CHECK(cx_save_transmission(c)==ST_OK,"save manual transmission with existing profile format");
+    CHECK(cx_save(c)==0,"save manual transmission with existing profile format");
 
     /* rebind, save, restart */
     cb_kb_capture(&c->b.kb, CB_ACT_NITROUS, 0, SDL_SCANCODE_N);
@@ -163,7 +163,7 @@ int main(void) {
     cx_init(c);
     CHECK(!c->profile_writable, "a corrupt profile is not writable");
     c->profile->player[0].transmission=1;
-    CHECK(cx_save_transmission(c)!=ST_OK,"transmission save preserves a corrupt profile");
+    CHECK(cx_save(c)!=0,"transmission save preserves a corrupt profile");
     cb_kb_capture(&c->b.kb, CB_ACT_HUD, 0, SDL_SCANCODE_U);
     CHECK(cx_save(c) != 0, "pad bindings could not be saved");
     {

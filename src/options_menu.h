@@ -62,19 +62,19 @@ float om_slider_fill(int v, int min, int max);
 typedef enum { OM_CTX_FRONTEND = 0, OM_CTX_INGAME } OmContext;           /* SPEC_GUI 1.2 */
 typedef enum { OM_SCREEN_CLOSED = 0, OM_SCREEN_DISPLAY, OM_SCREEN_CUSTOMIZE, OM_SCREEN_HUB, OM_SCREEN_CONTROLS, OM_SCREEN_GAMEPLAY,
                OM_SCREEN_QR_MODE, OM_SCREEN_QR_TRACK, /* Quick Race: rows lent by the host */
-               OM_SCREEN_PLAYER } OmScreen;
+               OM_SCREEN_AUDIO, OM_SCREEN_PLAYER /* the player's profile, with Gameplay (SPEC 5.2-5.4) */ } OmScreen;
 typedef enum { OM_ROW_CHOICE = 0, OM_ROW_SLIDER, OM_ROW_BUTTON, OM_ROW_SPACER } OmRowKind;  /* 2.1 */
 typedef enum {                   /* what the row does */
     OM_ID_OPTION = 0,            /* an ordinary graphics option, `gfx` names its slot */
     OM_ID_RESOLUTION, OM_ID_LEVEL, OM_ID_CUSTOMIZE, OM_ID_DEFAULTS, OM_ID_SPACER, OM_ID_MOUSE_LOOK,
-    OM_ID_HOST,                  /* a host row (OmHostRow): Quick Race's settings */
-    OM_ID_TRANSMISSION
+    OM_ID_HOST                   /* a host row (OmHostRow): Quick Race's settings */
 } OmRowId;
 typedef enum {                   /* how the value text is produced (SPEC_GUI 3.1, 4.1) */
     OM_VT_NONE = 0, OM_VT_RESOLUTION, OM_VT_ONOFF, OM_VT_LOWHIGH, OM_VT_VSYNC
 } OmValueText;
 
-/* A choice the host lends: `value` counts 0..ntext-1 through `text`, stepping past an end comes round. */
+/* A choice the host lends: `value` counts 0..ntext-1 through `text`, stepping past an end comes round. Without
+ * texts it is a slider of ntext positions. */
 typedef struct OmText { uint32_t key; const char *text; } OmText;   /* key 0: the literal text */
 typedef struct OmHostRow { uint32_t label_key; const char *label; const OmText *text; int ntext; int *value; } OmHostRow;
 
@@ -89,6 +89,7 @@ typedef struct OmRow {
     int min, max;                /* sliders */
     OmValueText vt;
     const OmHostRow *host;       /* OM_ID_HOST */
+    const struct OmField *field; /* the profile field behind `host`, NULL for the host's own value */
     int needs_reinit;            /* a change raises the display re-init request (SPEC 4.4) */
 } OmRow;
 
@@ -127,7 +128,7 @@ typedef enum {                   /* exactly-once events for the host */
     OM_EV_LEAVE_TO_PAUSE,        /* hub left with Back: the pause screen is next (SPEC_GUI_ART 2.5), in the front end the main menu */
     OM_EV_RESUME_GAME,           /* Start (in-game hub or Display): leave and resume, nothing written (5.2) */
     OM_EV_CONTROLS_CHANGED,      /* Controls left with changed bindings: the host persists them (D4) */
-    OM_EV_PLAYER_CHANGED        /* host persists the edited transmission field */
+    OM_EV_PROFILE_CHANGED        /* Audio, Gameplay or Player left with changed values, which are already in the profile */
 } OmEvent;
 
 typedef struct OmConfig {
@@ -135,15 +136,17 @@ typedef struct OmConfig {
     int row1_label_has_caret;    /* localized "Car Reflection Update Rate" contains '^' (4.1) */
     int cpu_mhz;                 /* inputs of the performance level (SPEC 4.5) */
     double gpu_score;
+    const OmHostRow *resolution; /* optional: the window sizes of this machine, in place of the retail six */
     int *mouse_look;             /* optional OpenUG2 setting; host owns persistence */
-    uint8_t *transmission;       /* optional host-owned player setting, 0 auto / 1 manual */
+    StProfile *profile;          /* optional: its Audio, Gameplay and Player options; edited in place */
+    int *camera;                 /* optional: the driving camera (camera.h's option), on the Player page */
 } OmConfig;
 void om_config_default(OmConfig *c, OmContext ctx);   /* modern hardware: 3000 MHz, GPU score 5 */
 
 /* What a leaving transition does at exit-complete. */
 typedef enum { OM_EXIT_NONE = 0, OM_EXIT_TO_DISPLAY, OM_EXIT_TO_CUSTOMIZE, OM_EXIT_LEAVE_DISPLAY,
                OM_EXIT_TO_PAUSE, OM_EXIT_RESUME, OM_EXIT_TO_CONTROLS,
-               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY, OM_EXIT_TO_PLAYER } OmExit;
+               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY, OM_EXIT_TO_AUDIO, OM_EXIT_TO_PLAYER } OmExit;
 
 typedef struct OmHubEntry {      /* SPEC_GUI_ART 2.5 */
     uint32_t icon_key;
@@ -164,6 +167,7 @@ typedef struct OptionsMenu {
     OmRow rows[OM_MAX_ROWS];
     int nrows;
     OmList list;
+    OmHostRow prow[8]; int pval[8], nprow, profile_dirty;   /* the profile pages' rows and their positions */
     int res_shown;               /* resolution index whose text is displayed, -1 none (3.1) */
     GuiDialog dialog;            /* Default Settings confirmation (6) */
     int exiting;                 /* exit script running */

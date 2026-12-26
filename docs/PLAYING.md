@@ -47,8 +47,9 @@ Career** begins again with an empty bank and garage (it asks before it overwrite
 saved career): you start in Rachel's borrowed 350Z, follow the arrow to the car lot
 and choose your first car there, free. **Quick Race** races any of the game's tracks in any
 car: choose the mode, the opponents and their difficulty, the track, its laps and traffic, and the car. It leaves the career alone, and the
-track list comes back after the result. **Options** opens the same Display, Gameplay
-and Controls screens as the pause menu (Audio and Player do nothing yet);
+track list comes back after the result. **Customize** fits any car out in the four shops for free;
+Quick Race then uses that car, and the career's cars stay as they are. **Options** opens the same Audio, Display, Gameplay, Player
+and Controls screens as the pause menu (volumes, speedometer units, map modes, which gauges to show, the camera);
 Full Screen Anti-Aliasing works at once (4 samples per pixel by default, `--msaa N`
 for one run). The other
 Main Menu entries are shown dimmed until their modes exist. Escape goes back; on the Main Menu it asks to quit.
@@ -96,7 +97,9 @@ region with `--track`. For a closed-loop path directly, use
 ## More controls
 
 The [README](../README.md#controls) lists the driving basics. In drag races,
-`E` shifts up and `Q` shifts down. Hold the right mouse button to look around.
+`E` shifts up and `Q` shifts down. The Player options also offer Manual transmission
+for ordinary driving; use the configured Shift Up and Shift Down controls. Hold the
+right mouse button to look around.
 `L` toggles high beam and `J` flashes the headlights.
 
 In the pause menu, use the arrow keys and Enter. On a controller, Start
