@@ -38,6 +38,8 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
+#include "music_player.h"
+#include "music_chyron.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -7525,6 +7527,22 @@ int main(int argc, char **argv) {
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
+    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
+        ? music_player_create(dataroot, 44100) : NULL;
+    audio_set_music(adev, music);
+    UgAssets *chyron_assets = music ? calloc(1, sizeof *chyron_assets) : NULL;
+    MusicChyron *chyron = music ? calloc(1, sizeof *chyron) : NULL;
+    UgGL *chyron_gl = NULL;
+    UgCanvas chyron_canvas; UgCtx chyron_ctx;
+    ug_cv_init(&chyron_canvas); ug_ctx_init(&chyron_ctx);
+    if (chyron_assets && chyron) {
+        char msg[256];
+        if (ug_assets_open_ingame(chyron_assets, dataroot, NULL, msg, sizeof msg) &&
+            chyron_init(chyron, chyron_assets, dataroot)) {
+            chyron_gl = ug_gl_create();
+            if (chyron_gl) ug_gl_set_texlib(chyron_gl, &chyron_assets->tex);
+        }
+    }
     while (running) {
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
@@ -8064,6 +8082,7 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
+        music_player_pause(music, pause_frame || pending_car >= 0 || pending_track >= 0);
         if (pending_car >= 0) {
             sim_reset=1;
             int requested = pending_car;
@@ -9372,6 +9391,11 @@ int main(int argc, char **argv) {
             }
             g_offer_dirty = 1;
         }
+        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
+#ifdef OPENUG2_MENU
+            || frontend_open
+#endif
+        , pause_frame || pending_car >= 0 || pending_track >= 0);
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
@@ -14158,6 +14182,20 @@ int main(int argc, char **argv) {
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
         }
+        if (chyron_gl) {
+            int front = main_menu_is_open(main_menu) || menu_reopen >= 0;
+#ifdef OPENUG2_MENU
+            front = front || frontend_open;
+#endif
+            chyron_update(chyron, music_player_song(music), music_player_serial(music), front,
+                          pause_frame || pending_car >= 0 || pending_track >= 0 ? 0 : (float)frame_seconds);
+            ug_cv_clear(&chyron_canvas);
+            chyron_draw(chyron, &chyron_ctx, &chyron_canvas);
+            if (ug_cv_visual_status(&chyron_canvas) == UG_VIS_OK) {
+                int32_t cw, ch; rhi_drawable_size(&cw, &ch);
+                ug_gl_render_overlay(chyron_gl, &chyron_canvas, cw, ch);
+            }
+        }
         g_dbg.show_track = room_saved_track; draw_nai = room_saved_nai;
         pf_mark(PF_POST_DRAW); pf_gpu(pf_frame,-1);
         rhi_frame_end();
@@ -14186,6 +14224,10 @@ int main(int argc, char **argv) {
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
+    ug_gl_destroy(chyron_gl);
+    ug_cv_free(&chyron_canvas);
+    if (chyron) { chyron_free(chyron); free(chyron); }
+    if (chyron_assets) { ug_assets_close(chyron_assets); free(chyron_assets); }
     pause_menu_destroy(pause_menu);
     if (opt_store_open) st_reg_close(&opt_store);
 #ifdef DEBUG_UI
@@ -14250,6 +14292,7 @@ int main(int argc, char **argv) {
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
     if (adev) SDL_CloseAudioDevice(adev);
+    music_player_destroy(music);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif

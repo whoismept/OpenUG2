@@ -215,7 +215,7 @@ static void layout(UgScene *s) {
         int v = s->order[i], j = i - 1;
         /* equal depth: file order (earlier = behind) when UG_TUNE_TIE_LIST_ORDER, else reverse */
         while (j >= 0 && (s->nodes[s->order[j]].wz < s->nodes[v].wz ||
-                          (!UG_TUNE_TIE_LIST_ORDER && s->nodes[s->order[j]].wz == s->nodes[v].wz))) { s->order[j + 1] = s->order[j]; j--; }
+                          ((!UG_TUNE_TIE_LIST_ORDER || s->tie_reverse) && s->nodes[s->order[j]].wz == s->nodes[v].wz))) { s->order[j + 1] = s->order[j]; j--; }
         s->order[j + 1] = v;
     }
 }
