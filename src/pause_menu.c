@@ -64,6 +64,7 @@ struct PauseMenu {
     int front;                   /* opened by the main menu: the option screens only, no pause screen */
     int *mouse_look;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
+    int save_result;
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
     int capture_actions, capture_last_action;
     char status[256];
@@ -542,6 +543,11 @@ static void pause_open_hub(PauseMenu *p) {
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 
+int pause_menu_take_save_result(PauseMenu *p) {
+    if (!p) return 0;
+    int result = p->save_result; p->save_result = 0; return result;
+}
+
 FeAction pause_menu_update(PauseMenu *p, float seconds) {
     if (!pause_menu_is_open(p)) return FE_ACTION_NONE;
     float ms = seconds > 0 ? seconds * 1000.0f : 0.0f;
@@ -555,12 +561,17 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             CbPadSample sample;
             if (pad >= 0) { cx_sample(p->cx, pad, &sample); om_pad_frame(&p->options, &sample); }
         }
+        int writes = p->options.registry_writes;
         om_update(&p->options, seconds);
+        if (p->options.registry_writes != writes && (p->options.last_write_status != ST_OK || !p->save_result))
+            p->save_result = p->options.last_write_status == ST_OK ? 1 : -1;
         OmEvent oe;
         while ((oe = om_poll_event(&p->options)) != OM_EV_NONE) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
-                if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
+                int ok = p->cx && !cx_save(p->cx);
+                if (!ok) fprintf(stderr, "controls: could not save the bindings\n");
+                if (!ok || !p->save_result) p->save_result = ok ? 1 : -1;
             } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */
             else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
                 pause_start_pause_screen(p);

@@ -441,8 +441,7 @@ static void begin_exit(OptionsMenu *m, OmExit kind) {
 static void finish_exit(OptionsMenu *m);
 
 static void write_registry(OptionsMenu *m) {
-    if (!m->store) return;
-    m->last_write_status = st_gfx_save(m->store, m->gfx);
+    m->last_write_status = m->store ? st_gfx_save(m->store, m->gfx) : ST_E_IO;
     m->registry_writes++;
 }
 

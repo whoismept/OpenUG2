@@ -524,12 +524,12 @@ static void test_behaviour(void) {
       CHECK(back.v[ST_GFX_VSYNC] == 1 && back.v[ST_GFX_TEXTURE_FILTERING] == 2, "values round-trip through the store"); }
     fx_close(&f);
 
-    /* no store: nothing persisted, still leaves; input and updates after close are inert */
+    /* no store: the write fails, still leaves; input and updates after close are inert */
     memset(&f, 0, sizeof f);
     st_gfx_defaults(&f.g); st_gfx_caps_full(&f.caps, 1); om_config_default(&f.cfg, OM_CTX_FRONTEND);
     om_open(&f.m, &f.cfg, &f.g, &f.caps, NULL, 0);
     om_input(&f.m, OM_IN_BACK); settle(&f);
-    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 0, "leave without a store");
+    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 1 && f.m.last_write_status == ST_E_IO, "leave reports the missing store");
     om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_NONE, "closed menu ignores input");
 

@@ -15,7 +15,28 @@
 #include "pause_menu_behavior_test.inc"
 #include "pause_menu_options_test.inc"
 
+static void save_result_checks(void) {
+    PauseMenu p = {0}; StGraphics gfx; StGfxCaps caps; StRegStore store; OmConfig cfg;
+    p.open = 1;
+    st_gfx_defaults(&gfx); st_gfx_caps_full(&caps, 1); om_config_default(&cfg, OM_CTX_FRONTEND);
+    assert(st_reg_open_memory(&store) == ST_OK);
+    om_open(&p.options, &cfg, &gfx, &caps, &store, 0);
+    om_input(&p.options, OM_IN_BACK); pause_menu_update(&p, 1.0f);
+    assert(pause_menu_take_save_result(&p) == 1);
+    assert(pause_menu_take_save_result(&p) == 0);
+    om_open(&p.options, &cfg, &gfx, &caps, NULL, 0);
+    om_input(&p.options, OM_IN_BACK); pause_menu_update(&p, 1.0f);
+    assert(pause_menu_take_save_result(&p) == -1);
+    p.options.events[p.options.nevents++] = OM_EV_CONTROLS_CHANGED;
+    pause_menu_update(&p, 0); /* no controls store */
+    om_open(&p.options, &cfg, &gfx, &caps, &store, 0);
+    om_input(&p.options, OM_IN_BACK); pause_menu_update(&p, 1.0f);
+    assert(pause_menu_take_save_result(&p) == -1); /* controls failure beats later graphics success */
+    st_reg_close(&store);
+}
+
 static void focused_checks(void) {
+    save_result_checks();
     authored_checks();
     PauseMenu *duration = (PauseMenu *)calloc(1, sizeof *duration);
     pause_menu_open(duration);

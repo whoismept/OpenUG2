@@ -26,6 +26,7 @@
 #include <SDL.h>
 
 #include "nfsu2.h"
+#include "save_notice.h"
 #include "car_mod.h"
 #include "render.h"
 #include "rhi.h"
@@ -650,7 +651,7 @@ static void shop_remember(const ShopItem *it) {
         if (from) *f = *from;
         g_fit_custom = 1;
     } else if (!g_customizing && g_garage_on) f = garage_fit(&g_garage, g_dbg.car_name);
-    if (!f) return;
+    if (!f) { if ((g_customizing ? g_custom_file : g_garage_file)[0]) save_notice_report(0, 1); return; }
     switch (it->action) {
     case SHOP_DO_KIT:      garage_set_kit(f, it->a); break;
     case SHOP_DO_PART:     if (it->a >= 0 && it->a < GARAGE_PARTS) f->parts[it->a] = it->b; break;
@@ -665,9 +666,11 @@ static void shop_remember(const ShopItem *it) {
     default: return;
     }
     const char *file = g_customizing ? g_custom_file : g_garage_file;
-    if (g_customizing && !g_custom_on) return;   /* kept for this session only */
+    if (g_customizing && !g_custom_on) { if (file[0]) save_notice_report(0, 1); return; }   /* kept for this session only */
     cam_mkdir_parents(file);
-    if (!garage_save(g_customizing ? &g_custom : &g_garage, file)) fprintf(stderr, "Garage: could not write %s\n", file);
+    int ok = garage_save(g_customizing ? &g_custom : &g_garage, file);
+    save_notice_report(ok, 1);
+    if (!ok) fprintf(stderr, "Garage: could not write %s\n", file);
 }
 /* Fit a Car Specialties option; the tint carries its colour and depth for the glass pass. */
 static void spec_set(int slot, int option) {
@@ -723,8 +726,10 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
     if (g_shop_txn) return;   /* a kit or part: charged when the engine has installed it */
     if (result == CAREER_BUY_DONE) {
         snprintf(m->message, sizeof m->message, "Purchased for $%d", it->price);
-        if (writable) { cam_mkdir_parents(file); if (!career_save(career, file))
-            fprintf(stderr, "Career: could not write %s\n", file); }
+        if (writable) cam_mkdir_parents(file);
+        int ok = writable && career_save(career, file);
+        save_notice_report(ok, 1);
+        if (!ok) fprintf(stderr, "Career: could not write %s\n", file);
     } else snprintf(m->message, sizeof m->message, "Installed");
     printf("SHOP: %s %s (%s)\n", shop_kinds[m->kind].label, it->label,
            result == CAREER_BUY_DONE ? "bought" : "fitted");
@@ -7512,6 +7517,7 @@ int main(int argc, char **argv) {
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
+    save_notice_init(dataroot, g_cx.profile ? g_cx.profile->name : "");
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look;
@@ -7522,6 +7528,7 @@ int main(int argc, char **argv) {
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
     int pause_cursor = SDL_ENABLE;
+    int notice_cursor = SDL_ENABLE, notice_relative = 0, notice_has_cursor = 0;
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
@@ -7533,7 +7540,7 @@ int main(int argc, char **argv) {
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
-        int pause_frame = pause_menu_is_open(pause_menu);
+        int pause_frame = pause_menu_is_open(pause_menu) || save_notice_active();
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -7574,6 +7581,11 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
+            if (save_notice_active()) {
+                if (pad_edge & (1u << CB_ACT_ENTER_RACE)) { SDL_Event accept = {0}; accept.type = SDL_KEYDOWN; accept.key.keysym.sym = SDLK_RETURN; save_notice_event(&accept, win); }
+                else save_notice_event(&e, win);
+                continue;
+            }
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -7654,7 +7666,7 @@ int main(int argc, char **argv) {
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (career_grant(&career, fk)) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
@@ -7978,6 +7990,8 @@ int main(int argc, char **argv) {
         }
 
         FeAction pause_action = pause_menu_update(pause_menu, (float)fmin(frame_seconds, .1));
+        int settings_result = pause_menu_take_save_result(pause_menu);
+        if (settings_result) save_notice_report(settings_result > 0, 0);
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
         }
@@ -8969,7 +8983,7 @@ int main(int argc, char **argv) {
                 int previewing = front_car || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
                 if (!previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
-                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
+                    cam_mkdir_parents(g_garage_file); save_notice_report(garage_save(&g_garage, g_garage_file), 1);
                 }
                 const GarageFit *f = garage_find(custom ? &g_custom : &g_garage, g_dbg.car_name);
                 if (f) {
@@ -8991,7 +9005,7 @@ int main(int argc, char **argv) {
         if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
-            if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+            if (career_grant(&career, key)) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
         }
         {
             int roam = !g_customizing && race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
@@ -9027,7 +9041,7 @@ int main(int argc, char **argv) {
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (career_grant(&career, fk)) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
@@ -9247,10 +9261,11 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
-                if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
+                if (career_on) { if (career_writable) cam_mkdir_parents(career_file); int ok = career_writable && career_save(&career, career_file); save_notice_report(ok, 1); career_saved = ok; }
                 if (g_garage_on) { garage_new(&g_garage);
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
-                    cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
+                    cam_mkdir_parents(g_garage_file); save_notice_report(garage_save(&g_garage, g_garage_file), 1); }
+                else if (career_on) save_notice_report(0, 1);
                 g_offer_dirty = 1; g_career_race_ev = -1;
                 menu_stock_pending = 1;   /* the car goes back to stock */
                 if (strcmp(trackname, boot_track)) {   /* the city it started in */
@@ -9298,7 +9313,7 @@ int main(int argc, char **argv) {
                 const ShopItem *it = &g_shop_txn_item;
                 if (g_shop_txn_result > 0) {
                     int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
-                    if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    if (bought) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
                     shop_remember(it);
                     if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
                     else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
@@ -9317,14 +9332,16 @@ int main(int argc, char **argv) {
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {
                     if (shop_menu.first_car && career_choose_first_car(&career, chosen->key)) {   /* Rachel's car goes back */
-                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                        if (career_writable) cam_mkdir_parents(career_file);
+                        save_notice_report(career_writable && career_save(&career, career_file), 1);
                         shop_menu.open = 0;
                         printf("Career: first car %s\n", chosen->label);
                     }
                     /* the car to start with next time; it was only being previewed when it was loaded */
+                    if (!g_garage_on && career_on) save_notice_report(0, 1);
                     if (g_garage_on && garage_name_ok(chosen->label) && strcmp(g_garage.current, chosen->label)) {
                         snprintf(g_garage.current, sizeof g_garage.current, "%s", chosen->label);
-                        cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
+                        cam_mkdir_parents(g_garage_file); save_notice_report(garage_save(&g_garage, g_garage_file), 1);
                     }
                 }
                 shop_ui_notice(shop_ui, shop_menu.message);
@@ -10473,7 +10490,12 @@ int main(int argc, char **argv) {
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
             if (lap > 0 && lap_record_offer(&laps, world.city.ev[R->ev].id, lap)) {
                 printf("lap record: track %d, %.2f s\n", world.city.ev[R->ev].id, lap);
-                if (laps_writable) { cam_mkdir_parents(laps_file); if (!lap_records_save(&laps, laps_file)) fprintf(stderr, "Laps: could not write %s\n", laps_file); }
+                if (laps_file[0]) {
+                    if (laps_writable) cam_mkdir_parents(laps_file);
+                    int ok = laps_writable && lap_records_save(&laps, laps_file);
+                    save_notice_report(ok, 1);
+                    if (!ok) fprintf(stderr, "Laps: could not write %s\n", laps_file);
+                }
             }
         }
         /* race state machine: countdown -> racing -> finished */
@@ -10529,8 +10551,11 @@ int main(int argc, char **argv) {
                 g_career_race_ev = -1;
                 if (pay > 0) career_pay = pay;
                 if (pay >= 0 && career_writable) cam_mkdir_parents(career_file);
-                if (pay >= 0 && career_writable && !career_save(&career, career_file))
-                    fprintf(stderr, "Career: could not write %s\n", career_file);
+                if (pay >= 0) {
+                    int ok = career_writable && career_save(&career, career_file);
+                    save_notice_report(ok, 1);
+                    if (!ok) fprintf(stderr, "Career: could not write %s\n", career_file);
+                }
             }
         }
 
@@ -14158,6 +14183,19 @@ int main(int argc, char **argv) {
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
         }
+        save_notice_update((float)fmin(frame_seconds, .1));
+        if (save_notice_active()) {
+            if (!notice_has_cursor) {
+                notice_cursor = SDL_ShowCursor(SDL_QUERY);
+                notice_relative = SDL_GetRelativeMouseMode();
+                notice_has_cursor = 1;
+            }
+            SDL_SetRelativeMouseMode(SDL_FALSE); SDL_ShowCursor(SDL_ENABLE);
+            int nw, nh; rhi_drawable_size(&nw, &nh); save_notice_draw(nw, nh);
+        } else if (notice_has_cursor) {
+            SDL_ShowCursor(notice_cursor); SDL_SetRelativeMouseMode(notice_relative ? SDL_TRUE : SDL_FALSE);
+            notice_has_cursor = 0;
+        }
         g_dbg.show_track = room_saved_track; draw_nai = room_saved_nai;
         pf_mark(PF_POST_DRAW); pf_gpu(pf_frame,-1);
         rhi_frame_end();
@@ -14186,6 +14224,7 @@ int main(int argc, char **argv) {
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
+    save_notice_destroy();
     pause_menu_destroy(pause_menu);
     if (opt_store_open) st_reg_close(&opt_store);
 #ifdef DEBUG_UI
