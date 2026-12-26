@@ -2,6 +2,8 @@
 #include "audio.h"
 #include "sfx_fe.h"
 #include "gui_nav.h"
+#include "music_player.h"
+
 #include <assert.h>
 #include <math.h>
 #include <ctype.h>
@@ -59,6 +61,15 @@ void audio_menu_stop(void) {
     SDL_UnlockAudioDevice(menu_device);
     menu_device = 0;
     sfx_fe_destroy(sounds);
+}
+
+static MusicPlayer *g_music;
+void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
+{
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    g_music = music;
+    SDL_UnlockAudioDevice(device);
 }
 
 /* band center RPMs (idle / powerband / scream) */
@@ -622,6 +633,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
 static void audio_cb(void *ud, Uint8 *stream, int len) {
     if (engine_paused) memset(stream, 0, (size_t)len);
     else driving_audio_cb(ud, stream, len);
+    music_player_render(g_music, (int16_t *)stream, len / 2);
     sfx_fe_render(menu_sounds, (int16_t *)stream, len / 2);
 }
 

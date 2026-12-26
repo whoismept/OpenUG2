@@ -119,6 +119,9 @@ void audio_menu_volume(float gain);
 void audio_menu_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);
+struct MusicPlayer;
+/* Main thread; device lock is held only while publishing the pointer. */
+void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif
