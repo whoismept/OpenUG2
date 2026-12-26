@@ -29,6 +29,24 @@ static PostRaceInfo sample_race(void) {
     assert(info.standing[1].status == PR_STAND_RUNNING && !info.standing[1].seconds);
     return previous;
 }
+static void sample_drift(void) {
+    PostRaceInfo info={0}; PostRaceSample s={.phase=0,.count=3};
+    pr_sample(&info,&s);
+    s.phase=1; s.finished[1]=1; pr_sample(&info,&s);
+    s.phase=2; s.place=2; s.out[1]=1;
+    s.points[0]=20; s.points[1]=30; s.points[2]=10; s.points[3]=20;
+    pr_sample(&info,&s);
+    assert(info.standing[0].place==2 && info.standing[1].place==1);
+    assert(info.standing[2].place==4 && info.standing[3].place==2);
+    for(int k=0;k<4;k++) assert(info.standing[k].status==PR_STAND_FINISHED);
+    PostRaceInfo saved=info; s.points[1]=0; pr_sample(&info,&s);
+    assert(!memcmp(&saved,&info,sizeof info));
+    PostRaceInfo out={0}; s=(PostRaceSample){.phase=0,.count=3}; pr_sample(&out,&s);
+    s.phase=1; s.out[0]=1; pr_sample(&out,&s);
+    s.phase=2; s.place=2; s.points[0]=20; s.points[1]=30;
+    s.points[2]=10; s.points[3]=20; pr_sample(&out,&s);
+    assert(out.standing[1].status==PR_STAND_OUT && !out.standing[1].place);
+}
 static void fixture(PostRace *p, Pkg *pkg) {
     const char *headings[] = { "HEADER_TEXT", "Header_Text_1", "Header_Text_2", "Header_Text_3", "next", "restart", "OL_COUNTDOWN_TIMER" };
     for (unsigned i=0; i<sizeof headings/sizeof headings[0]; i++) {
@@ -62,6 +80,7 @@ static void inputs(PostRace *p) {
     e.tfinger.x=.85f;pr_event(p,&e,NULL);assert(!pr_is_open(p));
 }
 static void synthetic(void) {
+    sample_drift();
     PostRaceInfo info=sample_race();
     PostRace p={0};Pkg *pkg=calloc(1,sizeof *pkg);assert(pkg);
     fixture(&p,pkg);assert(bind_results(&p,&info));

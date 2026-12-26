@@ -37,6 +37,15 @@ void pr_sample(PostRaceInfo *p, const PostRaceSample *s) {
     for (int k = 1; k < p->count; k++) {
         PostRaceStanding *r = &p->standing[k];
         snprintf(r->name, sizeof r->name, "Opponent %d", k);
+        /* At the drift finish all scores are final, including cars still on track. */
+        if (!s->timed && s->phase == 2 && !s->failed && r->status != PR_STAND_OUT &&
+            (r->status == PR_STAND_FINISHED || !s->out[k-1])) {
+            r->place = 1;
+            for (int j = 0; j < p->count; j++)
+                if (s->points[j] > s->points[k]) r->place++;
+            r->status = PR_STAND_FINISHED;
+            continue;
+        }
         if (r->status != PR_STAND_RUNNING) continue;
         if (s->out[k-1]) r->status = PR_STAND_OUT;
         else if (s->finished[k-1]) {

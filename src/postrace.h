@@ -19,6 +19,7 @@ typedef struct {
     double seconds;
     const char *car;
     int finished[PR_MAX_CARS-1], out[PR_MAX_CARS-1];
+    float points[PR_MAX_CARS]; /* player, then opponents */
 } PostRaceSample;
 typedef struct PostRace PostRace;
 

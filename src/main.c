@@ -8020,7 +8020,6 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            if (adev) SDL_PauseAudioDevice(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
@@ -9078,7 +9077,7 @@ int main(int argc, char **argv) {
                 printf("Quick Race: %d started in %s\n", quick_ev, trackname);
             } else { fprintf(stderr, "Quick Race: %d could not start in %s\n", quick_ev, trackname); quick_end = 1; }
         }
-        if (quick_ev && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) &&
+        if (quick_ev && world.city.race.active && race_state == 2 && !pause_frame && racetimer > (int)(5 * PHYS_TICKRATE) &&
             !pr_hold(&postrace, dataroot, !deterministic_sim, &results_info)) quick_end = 1;
         if (quick_end) {
             menu_reopen = quick_end == 2 ? MM_MAIN : MM_QR_TRACK;   /* 2: Quit to Main Menu */
@@ -9327,7 +9326,7 @@ int main(int argc, char **argv) {
            beside the race's marker when the race ran in another region's scene */
         if (g_career_race_ev >= 0 && world.city.race.active) career_race_live = 1;   /* recording the result clears g_career_race_ev */
         if (!world.city.race.active && race_state == 1) career_race_live = 0;
-        if (career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded &&
+        if (career_race_live && world.city.race.active && race_state == 2 && !pause_frame && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded &&
             !pr_hold(&postrace, dataroot, !deterministic_sim, &results_info)) {
             career_race_live = 0;
             world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1);
@@ -9339,6 +9338,9 @@ int main(int argc, char **argv) {
             }
             g_offer_dirty = 1;
         }
+        /* Results can open after the frame pause decision. */
+        if (pr_is_open(postrace)) { pause_frame = 1; sim_steps = 0; }
+        if (adev) SDL_PauseAudioDevice(adev, pause_frame);
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
@@ -10504,8 +10506,9 @@ int main(int argc, char **argv) {
         if (ai_race && world.city.race.active) {
             PostRaceSample sample = { .phase=race_state, .timed=world.city.race.kind!=N2_RACE_DRIFT,
                 .place=finish_place, .failed=world.city.race.failed, .count=nai,
-                .seconds=hud_race_clock.elapsed, .car=carname };
+                .seconds=hud_race_clock.elapsed, .car=carname, .points={world.city.race.drift.bank} };
             for (int k=0; k<nai && k<PR_MAX_CARS-1; k++) {
+                sample.points[k+1]=race_drivers[k].progress.drift.bank + race_drivers[k].progress.drift.chain;
                 sample.finished[k]=race_drivers[k].progress.finished;
                 sample.out[k]=race_drivers[k].progress.failed || race_drivers[k].drive.failed;
             }

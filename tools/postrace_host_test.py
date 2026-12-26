@@ -16,19 +16,32 @@ for start in ('if (quick_ev && world.city.race.active && race_state == 2',
         depth += (source[at] == '(') - (source[at] == ')')
         at += 1
     guards.append(source[begin:at])
+marker = '        /* Results can open after the frame pause decision. */'
+begin = source.index(marker)
+freeze = source[begin:source.index('        int beam_keys=', begin)]
+assert '.points={world.city.race.drift.bank}' in source
+assert 'sample.points[k+1]=race_drivers[k].progress.drift.bank + race_drivers[k].progress.drift.chain;' in source
 code = r'''
 #include <stdio.h>
 #define PHYS_TICKRATE 60
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "return guard failed at line %d\n", __LINE__); return 1; } } while (0)
-static int holding;
+static int holding, hold_calls, result_open, audio_paused;
 static int pr_hold(void **p, const char *root, int enabled, const int *info) {
     (void)p; (void)root; (void)info;
+    hold_calls++;
+    if (enabled && holding) result_open=1;
     return enabled && holding;
 }
+static int pr_is_open(void *p) { (void)p; return result_open; }
+static void SDL_PauseAudioDevice(int device, int paused) { (void)device; audio_paused=paused; }
 int main(void) {
     struct { struct { struct { int active; } race; } city; } world = {{{1}}};
     int quick_ev=1, race_state=2, racetimer=301, career_race_live=1, career_recorded=1;
     int deterministic_sim=0, results_info=1; void *postrace=NULL; const char *dataroot="";
+    int pause_frame=1, sim_steps=4, adev=1;
+    holding=1; hold_calls=0;
+    CHECK(!QUICK_GUARD && !CAREER_GUARD && hold_calls==0);
+    pause_frame=0;
     holding=1;
     CHECK(!QUICK_GUARD && !CAREER_GUARD);
     holding=0;
@@ -41,11 +54,20 @@ int main(void) {
     CHECK(!QUICK_GUARD && !CAREER_GUARD);
     racetimer=301; holding=0; career_recorded=0;
     CHECK(QUICK_GUARD && !CAREER_GUARD);
+    result_open=0; holding=1; career_recorded=1;
+    CHECK(!QUICK_GUARD && result_open);
+    FREEZE_FRAME
+    CHECK(pause_frame && sim_steps==0 && audio_paused);
+    result_open=0; pause_frame=1; FREEZE_FRAME
+    CHECK(pause_frame && audio_paused);
+    pause_frame=0; sim_steps=4; FREEZE_FRAME
+    CHECK(!pause_frame && sim_steps==4 && !audio_paused);
     puts("postrace host return guards: PASS (Quick Race, career, captures, deadline, credit gate)");
     return 0;
 }
 '''
 code = code.replace('QUICK_GUARD', guards[0]).replace('CAREER_GUARD', guards[1])
+code = code.replace('FREEZE_FRAME', freeze)
 stem = 'postrace_host_test' if source_path.name == 'main.c' else 'postrace_host_before'
 path = pathlib.Path('build') / (stem + '.c')
 executable = pathlib.Path('build') / stem
