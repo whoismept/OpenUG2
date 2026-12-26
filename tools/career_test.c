@@ -89,6 +89,22 @@ int main(int argc, char **argv) {
     CHECK(career_save(&full, path) && career_load(&r, path) == 1 && r.nevents == CAREER_MAX_EVENTS, "full table round-trips");
     CHECK(!career_save(&c, "/nonexistent-dir/x/career.sav"), "unwritable path reports failure");
 
+    /* A write that fails half way must leave the previous save alone. */
+    CHECK(career_save(&c, path), "save before the failing one");
+    long long before = c.money;
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    FILE *broken = fopen(tmp, "w");
+    CHECK(broken && fclose(broken) == 0 && (broken = fopen(tmp, "r")) != NULL, "stream that refuses writes");
+    if (broken) {
+        fputs("half a save", broken);   /* read-only stream: sets the error flag */
+        CHECK(!save_replace(broken, tmp, path), "failed write is reported");
+        FILE *left = fopen(tmp, "r");
+        CHECK(!left, "failed write leaves no temporary file");
+        if (left) fclose(left);
+        CHECK(career_load(&r, path) == 1 && r.money == before, "failed write keeps the old save");
+    }
+
     remove(path); remove(bad);
     printf("career_test: %d checks, %d failed -> %s\n", checks, failed, failed ? "FAIL" : "PASS");
     return failed != 0;

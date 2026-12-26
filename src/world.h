@@ -51,6 +51,15 @@ typedef struct {
     int mesh0, mesh1;                /* this region's mesh range in the scene */
 } WRegion;
 
+/* Per-mesh XY buckets of ground triangles (CSR, ascending triangle ids). */
+typedef struct {
+    const float *verts;
+    const uint16_t *idx;
+    int ntri, nx, ny;
+    float x0, y0, sx, sy;
+    int *start, *list;
+} WTriIndex;
+
 /* Owned uniform-grid acceleration data for ROAD/TERRAIN queries. Building a
  * second grid does not affect the active world; activation is explicit so a
  * replacement neighborhood can be validated before any gameplay query sees
@@ -63,6 +72,7 @@ typedef struct {
     int *start;
     int *list;
     float (*bounds)[4]; /* per mesh: XY bounds of its indexed triangles */
+    WTriIndex *tri;     /* per mesh; NULL list = scan every triangle */
 } WGroundGrid;
 
 typedef struct {
@@ -97,6 +107,10 @@ typedef struct {
     int mode, active_ev, nmasked;
     WRace race;
 } WorldCity;
+
+static inline const char *world_event_caption(const WorldCity *city, int index, const char *fallback) {
+    return index >= 0 && index < city->nev ? city->ev[index].info.name : fallback;
+}
 
 typedef struct {
     WorldNeighborhood neighborhood;
@@ -186,6 +200,8 @@ int world_set_mode(World *w, int mode, int evidx);
  * Returns the gate count (gate 0 = start/finish, 1.. = checkpoints). */
 int world_race_grid_ground(const N2Scene *scene,const WEvent *event,const float grid[3],float *z);
 int world_race_start(World *w, const char *troot, int evidx, int maxlaps);
+/* The same with the direction of travel: every event but the drift ones ships a backward grid and route. */
+int world_race_start_way(World *w, const char *troot, int evidx, int maxlaps, int backward);
 
 /* Feed the car's XY once per frame. Only the single armed gate can be cleared,
  * and only by CROSSING it (previous position -> current position segment test),
