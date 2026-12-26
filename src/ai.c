@@ -1816,7 +1816,7 @@ static void race_course_round(const AiTrafficWorld *world,const AiCar *body,N2Pa
    source layers and unavailable resident ground leave the old course alone. */
 static void race_street_course(const char *root,const WEvent *event,const AiTrafficWorld *world,
         const AiCar *body,const AiCar *cars,int count,const AiCar *player,N2Path *path,const WRace *race,float widest) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return;
     AiRoadNet lanes={0};float *height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,NULL,&height,NULL);free(data);
@@ -1878,7 +1878,7 @@ static int race_course_read_mode(const char *root,const WEvent *event,N2Path *ou
     if(!root || !event || !out)return 0;
     N2Path raw={0};
     if(race_route_load(root,event,&raw)){*out=raw;return 1;}
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};float *distance=NULL,*height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,&distance,&height,widest);free(data);
@@ -2384,7 +2384,7 @@ static int race_route_topology(const char *root,const WEvent *event,N2Path *out)
 static int race_lane_topology(const char *root,const WEvent *event,N2Path *out) {
     if(!root || !event || !out || event->npoly<2 || event->npoly>WORLD_EVPOLY)return 0;
     for(int k=0;k<event->npoly;k++)if(!isfinite(event->poly[k][0]) || !isfinite(event->poly[k][1]))return 0;
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};int cap=0,ok=ai_roads_read(&lanes,data,bytes,&cap,NULL,NULL,NULL);free(data);
     int n=lanes.n;ok=ok && n>1 && n<=4096;
@@ -2436,7 +2436,7 @@ int ai_race_course(const char *root,const WEvent *event,N2Path *out) {
    ponytail: greedy lane continuity, not an overtaking/global route planner. */
 static void race_route_refine(const char *root,const WEvent *event,
         const AiTrafficWorld *world,const AiCar *car,const AiCar *grid,int count,N2Path *path,float *widest) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return;
     AiRoadNet lanes={0};float *distance=NULL,*height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,&distance,&height,widest);free(data);
@@ -2522,7 +2522,7 @@ float ai_course_lateral(const N2Path *path,const float pos[3]) {
 }
 
 static float race_lane_width(const char *root,const WEvent *event) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long n=0;unsigned char *data=n2_read_file(file,&n);if(!data)return 0;
     AiRoadNet lanes={0};int capacity=0;float widest=0;
     int ok=ai_roads_read(&lanes,data,n,&capacity,NULL,NULL,&widest);
@@ -2608,7 +2608,7 @@ static int race_corridor_course(const char *root,const WEvent *event,const AiTra
         (!event->circuit && race_course_read(root,event,&progress,1,NULL,NULL,NULL));
     free(progress.xy);
     if(decoded)return 0; /* A sound source course rejected by the world is not a progress-map failure. */
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};float *height=NULL;int cap=0,ok=ai_roads_read(&lanes,data,bytes,&cap,NULL,&height,NULL);free(data);
     for(int k=-1;ok && k<count;k++){

@@ -156,7 +156,7 @@ struct MainMenu {
     int list[256], nlist, off;    /* the mode's tracks, and the carousel's window over them */
     MmRace *race;                 /* lent by the host */
     OptionsMenu opt; GvList opt_v;
-    OmHostRow row[3];
+    OmHostRow row[4];
     float bars[3][3];
     char length[32];
     char status[256];
@@ -245,6 +245,7 @@ static void build_entries(MainMenu *m, MmScreen s) {
 static const OmText t_count[MM_MAX_LAPS] = { {0,"1"}, {0,"2"}, {0,"3"}, {0,"4"}, {0,"5"}, {0,"6"}, {0,"7"}, {0,"8"}, {0,"9"}, {0,"10"} };
 static const OmText t_skill[3] = { { 0x1A84D5E7u, "Easy" }, { 0x632B8DA7u, "Medium" }, { 0xDBBCF37Cu, "Hard" } };
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
+static const OmText t_way[2] = { { 0x9E4C4648u, "Forward" }, { 0x22F254AFu, "Reverse" } };
 static const OmText t_level[4] = { { 0x001A076Fu, "None" }, { OM_KEY_LOW, "Low" }, { 0x632B8DA7u, "Medium" }, { OM_KEY_HIGH, "High" } };
 /* The settings the engine has for screen `s`; 0 when there is nothing to ask and the screen is passed over. */
 static int qr_rows(MainMenu *m, MmScreen s) {
@@ -259,6 +260,7 @@ static int qr_rows(MainMenu *m, MmScreen s) {
     } else if (s == MM_QR_TRACK_OPT && m->track < m->ntracks) {
         int knockout = m->tracks[m->track].kind == N2_RACE_CIRCUIT;
         if (m->tracks[m->track].circuit && !(knockout && r->lap_knockout)) m->row[n++] = (OmHostRow){ 0x0018B36Fu, "Laps", t_count, MM_MAX_LAPS, &r->laps };
+        if (m->tracks[m->track].reverse) m->row[n++] = (OmHostRow){ 0xA88FFEB4u, "Track Direction", t_way, 2, &r->reverse };
         if (m->tracks[m->track].traffic) m->row[n++] = (OmHostRow){ 0xEB9DFC09u, "Traffic Level", t_level, 4, &r->traffic };
         if (knockout) m->row[n++] = (OmHostRow){ 0x7FD73849u, "Lap KO", t_onoff, 2, &r->lap_knockout };
     }
@@ -693,7 +695,8 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
             snprintf(m->length, sizeof m->length, "%.1f %s", m->tracks[track].metres / 1000.0, gv_text(&m->assets, 0xB5D640B1u, "km"));
             gv_set_text(&m->scr, N_TR_TYPE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
             gv_set_text(&m->scr, N_TR_LENGTH, m->length);
-            gv_set_text(&m->scr, N_TR_BEST, m->tracks[track].best[0] ? m->tracks[track].best : "--");
+            const char *best = m->tracks[track].best[m->race && m->race->reverse && m->tracks[track].reverse];   /* of the direction last chosen */
+            gv_set_text(&m->scr, N_TR_BEST, best[0] ? best : "--");
         }
         ug_scene_relayout(&m->scr.scene);
         return done;
