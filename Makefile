@@ -57,9 +57,9 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
 
-career-test: tools/career_test.c src/career.h
+career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
@@ -71,13 +71,13 @@ race-caption-test: tools/race_caption_test.c src/world.h
 	./build/race_caption_test
 .PHONY: race-caption-test
 
-lap-records-test: tools/lap_records_test.c src/lap_records.h
+lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
 .PHONY: lap-records-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/save_replace.h src/shop_cam.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
