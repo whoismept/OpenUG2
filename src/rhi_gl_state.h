@@ -55,6 +55,22 @@ extern "C" {
 /* ---- recording shims (reached through the macros below) ---- */
 SDL_GLContext glsCreateContext(SDL_Window *window);   /* resets the tracker */
 void glsDeleteContext(SDL_GLContext ctx);
+#if defined(N2_IOS) && !defined(N2_GLES)
+#error "N2_IOS requires N2_GLES"
+#endif
+#if defined(N2_IOS) || defined(GLS_TEST_MAIN)
+/* SDL's UIKit view owns the window framebuffer and colour renderbuffer. */
+GLuint gls_main_framebuffer(void);
+GLuint gls_main_renderbuffer(void);
+#define GLS_MAIN_FRAMEBUFFER gls_main_framebuffer()
+#else
+#define GLS_MAIN_FRAMEBUFFER 0
+#endif
+#ifdef GLS_TEST_MAIN
+/* Test builds only: substitute an ordinary FBO for the window. */
+void gls_test_main_target(GLuint framebuffer, GLuint renderbuffer);
+#endif
+
 void glsEnable(GLenum cap);
 void glsDisable(GLenum cap);
 void glsBlendFunc(GLenum src, GLenum dst);
