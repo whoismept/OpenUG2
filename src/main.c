@@ -10469,6 +10469,11 @@ int main(int argc, char **argv) {
         hud_race_clock_step(&hud_race_clock,
             world.city.race.active?world.city.race.ev:ai_race?world.city.nev:-1,
             race_prepare_pending?0:race_state,1.0/PHYS_TICKRATE);
+        int drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        if(drag_active && race_state==1 && drag_failure) {
+            world.city.race.failed=drag_failure;world.city.race.finished=1;
+            race_state=2;finish_place=nai+1;
+        }
         {   /* the player's lap records; drifting is scored instead */
             const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
@@ -10482,11 +10487,6 @@ int main(int argc, char **argv) {
         if (race_state == 0 && !race_prepare_pending && racetimer >= COUNTDOWN) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
-        }
-        int drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
-        if(drag_active && race_state==1 && drag_failure) {
-            world.city.race.failed=drag_failure;world.city.race.finished=1;
-            race_state=2;finish_place=nai+1;
         }
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished) {
             finish_place=1;

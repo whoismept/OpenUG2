@@ -70,6 +70,9 @@ lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
+	python3 tools/lap_records_host_check.py src/main.c build/lap_records_host_test.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc build/lap_records_host_test.c -o build/lap_records_host_test -lm
+	./build/lap_records_host_test
 .PHONY: lap-records-test
 
 shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
