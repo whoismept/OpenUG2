@@ -1268,6 +1268,7 @@ static int ev_by_id(const World *w, int id) {
 }
 
 int world_load_nav(World *w, const char *troot) {
+    w->city.career_roads=(CareerRoads){0};
     int cap = 4096, ecap = 4096;
     w->city.nav = (float *)malloc((size_t)cap * 2 * sizeof(float));
     w->city.navedge = (int *)malloc((size_t)ecap * 2 * sizeof(int));
@@ -1277,6 +1278,11 @@ int world_load_nav(World *w, const char *troot) {
     for (int r = 0; r < w->neighborhood.nreg; r++) {
         const char *rn = w->neighborhood.rgn[r].name;
         const char *stem = strncmp(rn, "STREAM", 6) ? rn : rn + 6;
+        char closure_path[1024];long closure_len=0;
+        snprintf(closure_path,sizeof closure_path,"%s/ROUTES%s/PathsFreeRoam.bin",troot,stem);
+        unsigned char *closure_data=n2_read_file(closure_path,&closure_len);
+        if(closure_data)career_roads_read(&w->city.career_roads,closure_data,closure_len);
+        free(closure_data);
         for (int fi = 0; fi < 4000; fi++) {          /* Paths<id>.bin ids are sparse */
             char p[1024];
             snprintf(p, sizeof p, "%s/ROUTES%s/Paths%04d.bin", troot, stem, 4000 + fi);
@@ -1761,7 +1767,7 @@ static HeapIt heap_pop(HeapIt *h, int *n) {
     return top;
 }
 
-int world_route(const World *w, int start, int goal, int *out, int cap, float *outdist) {
+static int world_route_search(const World *w, int start, int goal, int *out, int cap, float *outdist, int career) {
     if (outdist) *outdist = 0.0f;
     if (!w->city.adjstart || start < 0 || goal < 0 || start >= w->city.nnav || goal >= w->city.nnav) return 0;
     /* Race mode prunes the graph to the active corridor, so a route that would
@@ -1791,6 +1797,8 @@ int world_route(const World *w, int start, int goal, int *out, int cap, float *o
         for (int k = w->city.adjstart[cur.n]; k < w->city.adjstart[cur.n+1]; k++) {
             int nb = w->city.adjlist[k];
             if (closed[nb]) continue;
+            if(career && career_roads_cross(&w->city.career_roads,
+                    w->city.nav+cur.n*2,w->city.nav+nb*2))continue;
             if (w->city.mode == MODE_RACE_EVENT && !w->city.navopen[nb]) continue;  /* barrier */
             float dx = w->city.nav[nb*2]-w->city.nav[cur.n*2], dy = w->city.nav[nb*2+1]-w->city.nav[cur.n*2+1];
             float ng = g[cur.n] + hypotf(dx, dy);
@@ -1810,6 +1818,15 @@ int world_route(const World *w, int start, int goal, int *out, int cap, float *o
     }
     free(g); free(came); free(closed); free(heap);
     return n;
+}
+
+/* Keep the existing route when a destination has no barrier-free approach. */
+int world_route(const World *w,int start,int goal,int *out,int cap,float *outdist) {
+    int career=w->city.mode==MODE_FREEROAM && w->city.career_roads.count>0 &&
+               w->city.career_roads.selection<=-2 &&
+               w->city.career_roads.selection>=-6;
+    int n=world_route_search(w,start,goal,out,cap,outdist,career);
+    return n || !career?n:world_route_search(w,start,goal,out,cap,outdist,0);
 }
 
 /* Nearest-neighbour semantic transfer (Phase 69): give every nav node the area

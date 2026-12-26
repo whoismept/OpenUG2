@@ -11,6 +11,7 @@
 #include "debug.h"   /* ScriptedDef, for world_scripted_defs */
 #include "world_instance.h"
 #include "ug2_track_collision.h"
+#include "career_roads.h"
 
 #define WORLD_MAXREG 16
 #define WORLD_MAXDIST 24
@@ -83,6 +84,7 @@ typedef struct {
 
 typedef struct {
     WDistrict dist[WORLD_MAXDIST]; int ndist;
+    CareerRoads career_roads;
     int *navcomp;
     float *nav; int nnav;
     int *navedge; int nnavedge;
@@ -109,7 +111,7 @@ typedef struct {
     int enabled;
     float focus_x, focus_y;
     float view_radius;
-    int scenery_event; /* 0 unchanged, -1 free, positive event; load-time preview */
+    int scenery_event; /* 0 unchanged, -1 open, -2-stage career 0..4, positive event */
 } WLoadOptions;
 
 /* Load the navigation graph for the loaded regions from TRACKS/ROUTES<REGION>/
@@ -141,6 +143,8 @@ int world_nav_nearest(const World *w, float x, float y);
 /* A* over the welded nav graph. Writes the node-index path (start..goal) into
  * out[] and the route length in metres into *outdist. Returns the node count,
  * 0 if unreachable. */
+/* Career free roam first avoids selected authored lines; an unreachable target
+ * retries the existing unrestricted search. Race corridors are unchanged. */
 int world_route(const World *w, int start, int goal, int *out, int cap, float *outdist);
 
 /* Parse the shipped race-event catalog for the loaded regions (Phase 71).

@@ -717,8 +717,13 @@ static float traffic_lane_tangent(const AiRoadNet *roads,const AiTrafficWorld *w
 
 /* Ground support alone does not make a road open: check the authored lane
  * against the same static collision used by the driver, with this car's size. */
+static int traffic_closed(const AiTrafficWorld *world,const float *a,const float *b) {
+    return world && !world->ambient_only && career_roads_cross(world->career_roads,a,b);
+}
+
 static int traffic_edge_clear(const AiRoadNet *roads,const AiTrafficWorld *world,
                               const AiCar *car,int from,int to,float z) {
+    if(traffic_closed(world,roads->xy+2*from,roads->xy+2*to))return 0;
     if(!world || !world->scene)return 1;
     float x=roads->xy[2*from],y=roads->xy[2*from+1];
     float dx=roads->xy[2*to]-x,dy=roads->xy[2*to+1]-y;
@@ -1129,6 +1134,7 @@ int ai_traffic_respawn(const AiRoadNet *roads, const AiTrafficWorld *world,
     for(int ci=0;ci<(ranked?nranked:roads->n);ci++) {
         int i=ranked?ranked[ci].node:ci;
         int next=roads->next[i];if(next<0)continue;
+        if(traffic_closed(world,roads->xy+2*i,roads->xy+2*next))continue;
         float x=roads->xy[i*2],y=roads->xy[i*2+1];
         float px=x-player[0],py=y-player[1],d2=px*px+py*py;
         if(d2<75.0f*75.0f || d2>350.0f*350.0f ||
@@ -1393,6 +1399,22 @@ static float roam_racer_limit(AiTraffic *route,const AiRoadNet *roads,
 void ai_traffic_step(AiCar *car, AiTraffic *route, const AiRoadNet *roads,
                      const AiTrafficWorld *world) {
     if(!car || !route || !roads)return;
+    int selection=world && !world->ambient_only && world->career_roads &&
+        world->career_roads->selection<=-2 && world->career_roads->selection>=-6
+        ?world->career_roads->selection:0;
+    if(route->closure_selection!=selection) {
+        route->closure_selection=selection;
+        route->nplan=0;route->plan_end=-1;route->navoid=0;
+        route->preview_valid=0;route->clearance_valid=0;
+        if(route->stop_reason==9 && route->to<0) {
+            route->to=route->after;route->after=-1;route->stop_reason=0;
+        }
+        if(route->from>=0 && route->to>=0) {
+            if(traffic_closed(world,roads->xy+2*route->from,roads->xy+2*route->to)) {
+                route->after=route->to;route->to=-1;route->stop_reason=9;
+            } else route->after=ai_road_next(roads,world,car,route->to,route->from,car->pos[2]);
+        }
+    }
     if(route->to<0 || route->from<0) {
         if(route->present)ai_vehicle_step(car,ai_throttle(0,car->spd),0,1,world);
         return;

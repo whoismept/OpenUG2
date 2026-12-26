@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/career_roads.h src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/career_closures.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
@@ -339,10 +339,22 @@ race-events-check: tools/race_events_check.c src/ai.c src/world.c src/resource.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_events_check.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/race_events_check $(SDL_LIBS) $(GL_LIBS) -lz -lm
 
-world-group-test: tools/world_group_test.c src/world_group_reader.h
+world-group-test: tools/world_group_test.c src/world_group_reader.h src/world_scenery.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) tools/world_group_test.c -o build/world_group_test
 	./build/world_group_test
+
+career-closures-test: tools/career_closures_test.c src/world_scenery.h src/world_collision.h src/physics.c $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/career_closures_test.c src/physics.c -o build/career_closures_test -lm
+	./build/career_closures_test "$(OPENUG2_DATA)"
+.PHONY: career-closures-test
+
+career-roads-test: tools/career_roads_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/career_roads_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/career_roads_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
+	./build/career_roads_test "$(OPENUG2_DATA)"
+.PHONY: career-roads-test
 
 world-group-audit: tools/world_group_audit.c src/world_group_reader.h src/world_scenery.h src/world_instance.c src/world_instance.h src/nfsu2.h
 	@mkdir -p build
