@@ -70,6 +70,17 @@ static SfxGame *race_sounds;
 static SDL_AudioDeviceID race_device;
 static MixLevels race_levels = MIX_LEVELS_BUILTIN;
 
+typedef struct { uint64_t key; float quiet; int used, fired; } AudioContactLife;
+static AudioContactLife contact_life[64];
+static float contact_scrape, contact_quiet;
+
+static void audio_contacts_reset(void) {
+    memset(contact_life,0,sizeof contact_life);
+    contact_scrape=contact_quiet=0;
+    g_hit=g_scrape=0;
+}
+
+
 static MixLevels audio_read_mix_levels(const char *root) {
     MixLevels levels = MIX_LEVELS_BUILTIN;
     char path[1024];
@@ -92,6 +103,7 @@ void audio_race_start(SDL_AudioDeviceID device, const char *root) {
     if (!sounds) return;
     MixLevels levels = audio_read_mix_levels(root);
     SDL_LockAudioDevice(device);
+    audio_contacts_reset();
     race_levels = levels;
     race_sounds = sounds;
     race_device = device;
@@ -103,6 +115,7 @@ void audio_race_stop(void) {
     SDL_LockAudioDevice(race_device);
     SfxGame *sounds = race_sounds;
     race_sounds = NULL;
+    audio_contacts_reset();
     SDL_UnlockAudioDevice(race_device);
     race_device = 0;
     sfg_destroy(sounds);
@@ -137,6 +150,39 @@ void audio_wall_contact(float inward_mps,float tangent_mps,float dt) {
         g_hit=fmaxf(g_hit,fminf(.45f,(inward_mps-2.5f)*.025f));
         cooldown=.18f;
     }
+}
+
+void audio_contacts(SDL_AudioDeviceID device, const AudioContact *contacts, int count,
+                    float scrape, float dt) {
+    if (!(dt>0) || !isfinite(dt) || count<0 || (count && !contacts)) return;
+    if (device) SDL_LockAudioDevice(device);
+    sfg_contacts_begin(race_sounds,dt);
+    for (int i=0;i<64;i++) if (contact_life[i].used) {
+        contact_life[i].quiet+=dt;
+        if (contact_life[i].quiet>.25f) contact_life[i].used=0;
+    }
+    for (int i=0;i<count;i++) {
+        const AudioContact *c=contacts+i; int slot=-1,empty=-1;
+        for (int k=0;k<64;k++) {
+            if (contact_life[k].used && contact_life[k].key==c->key) { slot=k; break; }
+            if (!contact_life[k].used && empty<0) empty=k;
+        }
+        if (slot<0 && empty>=0) { slot=empty; contact_life[slot]=(AudioContactLife){.key=c->key,.used=1}; }
+        int result=sfg_contact(race_sounds,c->key,c->kind,c->momentum);
+        if (slot>=0) {
+            AudioContactLife *life=&contact_life[slot]; life->quiet=0;
+            if ((result>0 || (result<0 && c->fallback>0)) && !life->fired) {
+                if (result<0 && c->fallback>g_hit) g_hit=c->fallback;
+                life->fired=1;
+            }
+        } else if (result<0 && c->fallback>g_hit) g_hit=c->fallback;
+    }
+    if (scrape>0) { contact_scrape=scrape; contact_quiet=0; }
+    else contact_quiet+=dt;
+    float fade=contact_quiet<=.25f?1:fmaxf(0,1-(contact_quiet-.25f)/.1f);
+    sfg_scrape(race_sounds,contact_scrape/30.0f,contact_scrape>0?fade:0);
+    g_scrape=.06f*fminf(1,fmaxf(0,contact_scrape)/12)*fade;
+    if (device) SDL_UnlockAudioDevice(device);
 }
 
 /* piecewise-linear crossfade: full L at/below C_L, full H at/above C_H */
@@ -509,6 +555,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
                         .skid_gain=race_levels.skid, .road_gain=race_levels.road};
     if (groups & SFG_HAS_SKID) skid = 0;
     if (groups & SFG_HAS_ROAD) road = 0;
+    if (groups & SFG_HAS_SCRAPE) wall = 0;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */

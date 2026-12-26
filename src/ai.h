@@ -133,6 +133,13 @@ typedef struct { long passes, pairs, hits, world_fixes, wall_candidates, spawn_c
 extern AiPerf g_ai_perf;
 /* Resolve all live player/AI contacts together; return the player's hit level.
    Pass each car once. player may be NULL for AI-only simulation. */
+typedef struct AiSoundContact {
+    const AiCar *other;
+    float inward, tangent, normal_delta, radial_a, radial_b, hit;
+    /* normal_delta is the delivered normal velocity change in m/s. */
+} AiSoundContact;
+float ai_car_contacts_sound(AiCar *const cars[], int count, const AiTrafficWorld *world,
+                            const AiCar *player, AiSoundContact *sound);
 float ai_car_contacts(AiCar *const cars[], int count, const AiTrafficWorld *world,
                        const AiCar *player);
 int ai_traffic_offscreen(const float eye[3], const float view[2],

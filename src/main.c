@@ -9874,6 +9874,7 @@ int main(int argc, char **argv) {
         float car_z1 = carpos[2] + car_body_ride + carbb[5];
         if (car_z1 - car_z0 < 0.5f) car_z1 = car_z0 + 1.5f;   /* no car body loaded */
         m94_prex = carpos[0]; m94_prey = carpos[1]; m94_prez = carpos[2];
+        AudioContact sound_contacts[10]; int sound_count=0; float sound_scrape=0;
         PhysWallContact wc[8]; int nwc = 0;
         float vpre[2] = { vel[0], vel[1] };
         WRailHit rh={.mesh=-1};int rpushed=0;
@@ -9928,7 +9929,22 @@ int main(int argc, char **argv) {
           }
         }
         float wall_impulse=phys_ride_wall_response(&g_ride,vpre,vel);
-        audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/60);
+        if (nwc>0) {
+            int strongest=0;
+            for (int q=1;q<nwc && q<8;q++)
+                if (vpre[0]*wc[q].nx+vpre[1]*wc[q].ny <
+                    vpre[0]*wc[strongest].nx+vpre[1]*wc[strongest].ny) strongest=q;
+            float nx=wc[strongest].nx,ny=wc[strongest].ny;
+            float tangent=fabsf(vpre[0]*ny-vpre[1]*nx)*PHYS_TICKRATE;
+            sound_scrape=tangent;
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            float fallback=wall_impulse>2.5f?fminf(.45f,(wall_impulse-2.5f)*.025f):0;
+            sound_contacts[sound_count++]=(AudioContact){(uint64_t)(unsigned)(wc[strongest].mesh+1),
+                fabsf(fwd[0]*nx+fwd[1]*ny)>.707f?4:5,wall_impulse*mass,fallback};
+        } else {
+            audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/PHYS_TICKRATE);
+            if (g_scrape>0) sound_scrape=hypotf(vel[0],vel[1])*PHYS_TICKRATE;
+        }
         if(wall_impulse>0)speed=vel[0]*cosf(heading)+vel[1]*sinf(heading);
         if(heat_active && !follow_roam_ai)
             traffic_heat_contact(heat_world_before,carpos,HEAT_WORLD);
@@ -10512,13 +10528,26 @@ int main(int argc, char **argv) {
               if(ai_race || traffic_routes[k].present)contacts[count++]=&ais[k];
           for(int k=0;k<race_traffic_count;k++)if(traffic_routes[k].present)
               contacts[count++]=ais+N_RACE_AI+k;
-          float thud=ai_car_contacts(contacts,count,&traffic_world,
-                                    follow_roam_ai?NULL:&player);
+          AiSoundContact sc;
+          float thud=ai_car_contacts_sound(contacts,count,&traffic_world,
+                                    follow_roam_ai?NULL:&player,&sc);
           race_contact=thud;
-          if(thud>g_hit)g_hit=thud;
+          if (sc.other) {
+              float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+              int cls=fabsf(sc.radial_a)>.6f || fabsf(sc.radial_b)>.6f ? 1 : 0;
+              sound_contacts[sound_count++]=(AudioContact){(uint64_t)(uintptr_t)sc.other | (1ULL<<63),
+                  cls,sc.normal_delta*mass,thud};
+              sound_scrape=fmaxf(sound_scrape,sc.tangent);
+          } else if (thud>g_hit) g_hit=thud;
           memcpy(carpos,player.pos,sizeof player.pos);memcpy(vel,player.vel,sizeof player.vel);
           speed=player.spd;g_ride=player.ride;g_sup=player.support;
         }
+        if (race_state==1 && !sstatic && !capture_policy.freeze_motion &&
+            !(stage1_active && g_stage1.dynamic_initialized) && g_ride_ready && g_ride.impact>0) {
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            sound_contacts[sound_count++]=(AudioContact){UINT64_MAX,3,g_ride.impact*mass,0};
+        }
+        audio_contacts(adev,sound_contacts,sound_count,sound_scrape,1.0f/PHYS_TICKRATE);
         if(drive_trace_file) {
             DriveTraceSample sample={.tick=drive_trace_tick++,.active=stage1_active,
                 .race_state=race_state,.pedal=throttle,.steer=steer_filtered,.handbrake=handbrake,

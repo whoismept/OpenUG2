@@ -94,6 +94,12 @@ SFX_SRC := src/sfx_bank.c src/sfx_play.c src/sfx_fe.c src/sfx_game.c
 SFX_HDR := src/sfx_bank.h src/sfx_play.h src/sfx_fe.h src/sfx_game.h src/mix_levels.h
 SRC += $(SFX_SRC)
 HDRS += $(SFX_HDR) src/gui_nav.h
+sfx-collision-test: tools/sfx_collision_test.c $(SFX_SRC) $(SFX_HDR)
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -Isrc tools/sfx_collision_test.c src/sfx_bank.c src/sfx_play.c -o build/scratch/sfx_collision_test -lm
+	./build/scratch/sfx_collision_test
+.PHONY: sfx-collision-test
+
 sfx-bank-test: tools/sfx_bank_test.c src/sfx_bank.c src/sfx_bank.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/sfx_bank_test.c src/sfx_bank.c -o build/sfx_bank_test
