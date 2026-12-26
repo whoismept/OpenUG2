@@ -70,6 +70,13 @@ void res_unmap_file(unsigned char *data, long len) {
 #endif
 }
 
+/* readdir order depends on the filesystem; a fixed order keeps menus and scripted input the same everywhere. */
+static int res_by_name(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+static void res_sort64(char (*list)[64], int n, const char *cur, int *sel) {
+    qsort(list, (size_t)n, sizeof list[0], res_by_name);
+    for (int i = 0; i < n; i++) if (!strcmp(list[i], cur)) *sel = i;
+}
+
 int res_list_tracks(const char *troot, char (*list)[64], int max,
                     const char *cur, int *sel) {
     int n = 0;
@@ -83,6 +90,7 @@ int res_list_tracks(const char *troot, char (*list)[64], int max,
         n++;
     }
     if (td) closedir(td);
+    res_sort64(list, n, cur, sel);
     return n;
 }
 
@@ -108,6 +116,7 @@ int res_list_cars(const char *dataroot, char (*list)[64], int max,
         n++;
     }
     if (cd) closedir(cd);
+    res_sort64(list, n, cur, sel);
     return n;
 }
 
@@ -137,5 +146,6 @@ int res_list_circuits(const char *troot, const char *trackname,
         free(tp.xy); free(pd);
     }
     if (rd) closedir(rd);
+    qsort(list, (size_t)n, sizeof list[0], res_by_name);
     return n;
 }
