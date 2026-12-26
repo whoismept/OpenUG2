@@ -65,6 +65,9 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
+career-car-check: tools/career_car_check.py
+	python3 tools/career_car_check.py
+.PHONY: career-car-check
 race-caption-test: tools/race_caption_test.c src/world.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
