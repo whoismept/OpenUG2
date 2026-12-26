@@ -1190,8 +1190,9 @@ falls back to measurements derived from that car's geometry.
 
 ### Source dimensions and inertia
 
-`n2_global_car_shape` exposes the following without changing live handling or
-wheel placement. Values must be finite, dimensions/inertia positive, and wheel
+`n2_global_car_shape` exposes the following without changing live handling.
+Wheel outer faces also set visual placement; see [wheel placement](parity/WHEEL-PLACEMENT.md).
+Values must be finite, dimensions/inertia positive, and wheel
 indices must match source order. The returned record offset provides provenance.
 
 | record offset | type | meaning |
@@ -1202,6 +1203,7 @@ indices must match source order. The returned record offset provides provenance.
 | `+0x120 + 0x30*k` | `2*f32` | wheel X/Y, metres, k=0..3 |
 | wheel `+0x10`, `+0x14` | `f32` each | tyre radius and width, metres |
 | wheel `+0x18` | `u32` | source wheel index |
+| wheel `+0x1c` | `f32` | signed wheel outer-face position, metres |
 
 Across all 46 local records, inertia matches the solid-box relation
 `Ixx = mass*(W²+H²)/12` and cyclic permutations. These physical dimensions are

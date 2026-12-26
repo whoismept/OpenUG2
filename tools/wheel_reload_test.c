@@ -37,6 +37,10 @@ static int test_load_car(const unsigned char *d, long len, N2Scene *s,
         m->nverts = 4; m->nidx = 6; m->texkey = 7;
         m->tierid = test_stage == 2 ? 0 : 1;
         m->vkind = test_stage == 3 ? 0 : 2; m->vnum = cfg->hood_style;
+        if(!test_body_kit) {
+            m->verts[11]=m->verts[16]=.2f;
+            m->wheel_brake=.07f;
+        }
         if(test_body_kit) {
             m->cat=N2_CAR_BODY;m->texkey=8;m->famkey=test_stage==2?99:42;
             m->vkind=test_stage==3?0:1;m->vnum=cfg->body_kit;
@@ -353,6 +357,51 @@ static void test_source_wheel_visual_fit(void) {
         assert(fabsf(sqrtf(brake[i][0]*brake[i][0]+brake[i][1]*brake[i][1])-1)<1e-6f);
     }
     assert(profile.wheel_r==.4f&&profile.wheel_w==.2f&&ride.compression[0]==.02f);
+    /* Face and marker positions are independent of tyre size and steer. */
+    for(uint32_t i=0;i<4;i++) {
+        float outer=(i<2?.85f:.9f)*((i&1)?-1:1);
+        memcpy(row+0x120+0x30*i+0x1c,&outer,4);
+    }
+    VehicleWheelConfig mounted=wheel_config_for("FITCAR",&profile,data,sizeof data,&source);
+    N2Mesh mesh={.car_mount=N2_MOUNT_WHEEL,.wheel_face=.09f,.wheel_brake=.012f};
+    N2Scene one={.meshes=&mesh,.count=1};
+    wheel_config_mount(&mounted,&one,0);
+    ai_wheel_matrices(&mounted,1,0,0,NULL,actual,brake);
+    for(int i=0;i<4;i++) {
+        float side=i&1?-1.f:1.f, centre=i<2?.76f:.81f;
+        assert(fabsf(actual[i][13]-side*centre)<1e-6f);
+        assert(fabsf(brake[i][13]-side*(centre+.012f))<1e-6f);
+        assert(actual[i][0]==side*mounted.visual_radius_scale[i]);
+        assert(brake[i][0]==1 && brake[i][5]==-side);
+    }
+    mounted.front_track+=.04f;
+    assert(fabsf(wheel_lateral(&mounted,0)-.78f)<1e-6f);
+    ai_wheel_matrices(&mounted,1,0,.3f,NULL,actual,brake);
+    for(int i=0;i<2;i++) {
+        float side=i?-1.f:1.f;
+        float outward=(-brake[i][4])*(-side*sinf(.3f))+
+                      (-brake[i][5])*(side*cosf(.3f));
+        assert(fabsf(outward-1)<1e-6f);
+    }
+    {
+        unsigned char marker[88]={0};
+        uint32_t tag=0x0013401a,bytes=80,key=0xea8dfb05;
+        float depth=.07f,verts[]={0,0,0,0,0, 0,.2f,0,0,0};
+        memcpy(marker,&tag,4);memcpy(marker+4,&bytes,4);memcpy(marker+8,&key,4);
+        memcpy(marker+8+68,&depth,4);
+        assert(fabsf(n2_brake_marker(marker,0,sizeof marker)-depth)<1e-6f);
+        N2Mesh source_mesh={.verts=verts,.nverts=2,.wheel_brake=depth};
+        n2_prepare_wheel_mesh(&source_mesh);
+        assert(fabsf(source_mesh.wheel_face-.1f)<1e-6f);
+        assert(fabsf(source_mesh.wheel_brake-.03f)<1e-6f);
+        float fallback_verts[]={0,0,0,0,0, 0,.2f,0,0,0};
+        N2Mesh fallback={.verts=fallback_verts,.nverts=2};
+        n2_prepare_wheel_mesh(&fallback);
+        assert(fabsf(fallback.wheel_brake-(.1f-.092f))<1e-6f);
+        depth=-1;memcpy(marker+8+68,&depth,4);
+        assert(n2_brake_marker(marker,0,sizeof marker)==0);
+        assert(n2_brake_marker(marker,0,7)==0);
+    }
     /* AI body sits the source mount height below its rest hub, as the Stage5
        player body does; it must not take the tyre-mesh hub as its origin. */
     ai_wheel_matrices(&wheel,1,0,0,NULL,actual,brake);
@@ -365,8 +414,42 @@ static void test_source_wheel_visual_fit(void) {
     publish_performance_source(NULL,NULL,0,"missing");assert(!g_dbg.perf_source_available&&!g_dbg.perf_stock_available);
     puts("source wheel visual fit: per-wheel diameter/width, unchanged hubs/brakes/physics, missing-source fallback and zero default lowering PASS");
 }
+
+/* Compare the parsed placement with the record bytes from a local installation. */
+static void test_installed_wheel_placement(const char *root) {
+    if(!root || !*root) { puts("installed wheel placement: SKIP (no data path)");return; }
+    long len=0;unsigned char *global=load_global_car_data(root,&len);
+    if(!global) { puts("installed wheel placement: SKIP (no global data)");return; }
+    const char *names[]={"CIVIC","350Z"};
+    for(int c=0;c<2;c++) {
+        long record=n2_global_car_record(global,len,names[c]);
+        assert(record>=0);
+        N2CarProfile profile={.wheel_r=.3f,.wheel_w=.2f};int from=0;
+        VehicleWheelConfig w=wheel_config_for(names[c],&profile,global,len,&from);
+        assert(from && w.outer_valid);
+        N2Mesh mesh={.car_mount=N2_MOUNT_WHEEL,.wheel_face=.09f,.wheel_brake=.012f};
+        N2Scene scene={.meshes=&mesh,.count=1};
+        wheel_config_mount(&w,&scene,0);
+        float wheel[4][16],brake[4][16];
+        ai_wheel_matrices(&w,1,0,0,NULL,wheel,brake);
+        for(int axle=0;axle<2;axle++) {
+            float left,right;
+            memcpy(&left,global+record+0x120+0x30*(2*axle)+0x1c,4);
+            memcpy(&right,global+record+0x120+0x30*(2*axle+1)+0x1c,4);
+            assert(isfinite(left) && isfinite(right) && fabsf(left)>0);
+            assert(fabsf(fabsf(left)-fabsf(right))<1e-5f);
+            int l=2*axle,r=l+1;
+            assert(fabsf(wheel[l][13]-(fabsf(left)-mesh.wheel_face))<1e-5f);
+            assert(fabsf(wheel[l][13]+wheel[r][13])<1e-5f);
+            assert(fabsf(brake[l][13]+brake[r][13])<1e-5f);
+            assert(brake[l][5]<0 && brake[r][5]>0);
+        }
+    }
+    free(global);puts("installed wheel placement: CIVIC and 350Z PASS");
+}
 int main(int argc,char **argv) {
     test_source_wheel_visual_fit();
+    test_installed_wheel_placement(getenv("WHEEL_TEST_DATA"));
     RhiTexture roaming_tex={new_handle(2)}, player_tex={new_handle(2)};
     RhiTexture texmap[]={roaming_tex,player_tex};
     car_texture_map_clear(texmap,2,&roaming_tex,1);
@@ -385,6 +468,8 @@ int main(int argc,char **argv) {
     int n = 0, mode = -1; RhiTexture tex = {0};
     assert(load_rim_style(archive, 1, NULL, 0, 1, &scene, &gm, &n,
                           archive, 1, &tex, &mode, .35f));
+    assert(fabsf(scene.meshes[0].wheel_face-.1f*.35f)<1e-6f);
+    assert(fabsf(scene.meshes[0].wheel_brake-.03f*.35f)<1e-6f);
     for (int round = 0; round < 20; round++) {
         N2Scene before = scene; GpuMesh *old_gm = gm; RhiTexture old_tex = tex;
         int old_mode = mode;
