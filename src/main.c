@@ -66,10 +66,11 @@ static const Career *g_shop_career;   /* read by shop_owned while the shop scree
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
 static int g_fit_pending; static GarageFit g_fit_restore;
 /* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
-   reaches the career's cars. A car without one stands in the front end as the career has it. */
+   reaches the career's cars. */
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
 static int g_customizing;        /* a shop is open from Customize */
-static int g_fit_custom;         /* the loaded car wears its g_custom setup */
+enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
+static int g_fit_setup;          /* what the loaded car wears */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
 static void shop_key_text(char *out, size_t cap, const char *s) {   /* career key characters only */
@@ -646,12 +647,10 @@ static int shop_owned(const ShopItem *it) {
 }
 static void shop_remember(const ShopItem *it) {
     GarageFit *f = NULL;
-    if (g_customizing && !(f = garage_find(&g_custom, g_dbg.car_name)) && (f = garage_fit(&g_custom, g_dbg.car_name))) {
-        const GarageFit *from = garage_find(&g_garage, g_dbg.car_name);   /* starts from what it stands in now */
-        if (from) *f = *from;
-        g_fit_custom = 1;
-    } else if (!g_customizing && g_garage_on) f = garage_fit(&g_garage, g_dbg.car_name);
+    if (g_customizing) f = garage_fit(&g_custom, g_dbg.car_name);
+    else if (g_garage_on) f = garage_fit(&g_garage, g_dbg.car_name);
     if (!f) return;
+    g_fit_setup = g_customizing ? SETUP_CUSTOM : SETUP_CAREER;
     switch (it->action) {
     case SHOP_DO_KIT:      garage_set_kit(f, it->a); break;
     case SHOP_DO_PART:     if (it->a >= 0 && it->a < GARAGE_PARTS) f->parts[it->a] = it->b; break;
@@ -3034,6 +3033,15 @@ static int vsync_saved(void) {
     if (!st_reg_exists(&s, VSYNC_CHOSEN) || !st_reg_get_dword(&s, VSYNC_CHOSEN, &v)) v = 1;
     st_reg_close(&s);
     return v != 0;
+}
+
+/* Which cars the front end's filters My Cars and Career Cars hold. */
+static void quick_car_flags(MmCar *c, int n, const Career *career, int career_on) {
+    for (int k = 0; k < n; k++) {
+        char name[32], key[48]; shop_key_text(name, sizeof name, c[k].name); snprintf(key, sizeof key, "CAR/%s", name);
+        c[k].career = career_on && career_owns(career, key);
+        c[k].custom = garage_find(&g_custom, c[k].name) != NULL;
+    }
 }
 
 /* Car reflection, car shadow and road reflection from the settings. A command-line
@@ -7657,10 +7665,12 @@ int main(int argc, char **argv) {
                     else if (k == SDLK_UP) in = MM_UP;
                     else if (k == SDLK_DOWN) in = MM_DOWN;
                     else if (!e.key.repeat && (k == SDLK_ESCAPE || k == SDLK_BACKSPACE)) in = MM_BACK;
+                    else if (!e.key.repeat && k == SDLK_DELETE) in = MM_DELETE;
                     else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) in = MM_ACCEPT;
                 } else if (e.type == SDL_CONTROLLERBUTTONDOWN) {
                     int bt = e.cbutton.button;
-                    in = bt == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? MM_LEFT : bt == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? MM_RIGHT :
+                    in = bt == SDL_CONTROLLER_BUTTON_DPAD_UP ? MM_UP : bt == SDL_CONTROLLER_BUTTON_DPAD_DOWN ? MM_DOWN : bt == SDL_CONTROLLER_BUTTON_X ? MM_DELETE :
+                         bt == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? MM_LEFT : bt == SDL_CONTROLLER_BUTTON_DPAD_RIGHT ? MM_RIGHT :
                          bt == SDL_CONTROLLER_BUTTON_A || bt == SDL_CONTROLLER_BUTTON_START ? MM_ACCEPT : bt == SDL_CONTROLLER_BUTTON_B ? MM_BACK : -1;
                 }
                 if (in >= 0) main_menu_key(main_menu, in);
@@ -9038,12 +9048,14 @@ int main(int argc, char **argv) {
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
                     if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
             }
-            int custom = front_car && garage_find(&g_custom, g_dbg.car_name);
-            if (loaded_car[0] && !strcmp(loaded_car, g_dbg.car_name) && custom != g_fit_custom && pending_car < 0 && g_shop_want_car < 0 &&
+            int filter = !front_car ? MM_CARS_CAREER : g_customizing ? MM_CARS_MINE : main_menu_car_filter(main_menu);
+            int setup = filter == MM_CARS_CAREER ? SETUP_CAREER : filter == MM_CARS_MINE ? SETUP_CUSTOM : SETUP_STOCK;
+            if (setup != SETUP_STOCK && !garage_find(setup == SETUP_CUSTOM ? &g_custom : &g_garage, g_dbg.car_name)) setup = SETUP_STOCK;
+            if (loaded_car[0] && !strcmp(loaded_car, g_dbg.car_name) && setup != g_fit_setup && pending_car < 0 && g_shop_want_car < 0 &&
                 fabsf(PHYS_KMH(speed)) <= 1.0f) {   /* the same car in its other setup: from stock again, dressed below next frame */
                 pending_car = selcar; car_reload_force = 1; snprintf(loaded_car, sizeof loaded_car, "?");
             } else if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
-                g_fit_custom = custom;
+                g_fit_setup = setup;
                 int first_load = !loaded_car[0];
                 snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
                 if (!first_load) {   /* another car: its own look, not the previous car's paint and neon */
@@ -9058,7 +9070,7 @@ int main(int argc, char **argv) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file);
                 }
-                const GarageFit *f = garage_find(custom ? &g_custom : &g_garage, g_dbg.car_name);
+                const GarageFit *f = setup == SETUP_STOCK ? NULL : garage_find(setup == SETUP_CUSTOM ? &g_custom : &g_garage, g_dbg.car_name);
                 if (f) {
                     g_fit_restore = *f; g_fit_pending = 12;   /* frames: let the car's archives settle first */
                     if (f->wheel_brand >= 0 && f->wheel_brand < g_dbg.wheel_brand_n && f->wheel_style > 0) {
@@ -9248,6 +9260,7 @@ int main(int argc, char **argv) {
                         if (best > 0) hud_race_time(best, text);
                         snprintf(quick_track[k].best, sizeof quick_track[k].best, "%.15s", text);
                     }
+                    quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
@@ -9259,9 +9272,9 @@ int main(int argc, char **argv) {
             static int menu_key_wait = 10;
             if (menu_keys_opt && *menu_keys_opt && (main_menu_is_open(main_menu) || g_customizing) && --menu_key_wait <= 0) {
                 char c = *menu_keys_opt++; menu_key_wait = 10;
-                static const char names[] = "lrudeb";
-                static const int mm[6] = { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
-                static const SDL_Keycode sym[6] = { SDLK_LEFT, SDLK_RIGHT, SDLK_UP, SDLK_DOWN, SDLK_RETURN, SDLK_ESCAPE };
+                static const char names[] = "lrudebk";   /* k: delete */
+                static const int mm[7] = { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_DELETE };
+                static const SDL_Keycode sym[7] = { SDLK_LEFT, SDLK_RIGHT, SDLK_UP, SDLK_DOWN, SDLK_RETURN, SDLK_ESCAPE, SDLK_DELETE };
                 const char *at = strchr(names, c);
                 if (at && pause_menu_is_open(pause_menu)) {   /* the option screens */
                     SDL_Event ke; memset(&ke, 0, sizeof ke);
@@ -9285,6 +9298,17 @@ int main(int argc, char **argv) {
             }
             if (main_menu_shop(main_menu) == SHOP_GRAPHICS && main_menu_is_open(main_menu) && shown_car == selcar && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;   /* the Graphics Shop lists this car's vinyls */
+            if (act == MM_DELETE_CAR && main_menu_car(main_menu) >= 0) {
+                const char *name = quick_car[main_menu_car(main_menu)].name;
+                if (garage_remove(&g_custom, name) && g_custom_on && !garage_save(&g_custom, g_custom_file)) fprintf(stderr, "Garage: could not write %s\n", g_custom_file);
+                printf("Customize: %s deleted\n", name);
+            }
+            static int owned_seen = -1, custom_seen = -1;   /* the starting car is granted after the menu has opened */
+            if (main_menu_is_open(main_menu) && (career.nowned != owned_seen || g_custom.n != custom_seen)) {
+                owned_seen = career.nowned; custom_seen = g_custom.n;
+                quick_car_flags(quick_car, nquick_car, &career, career_on);
+                main_menu_cars_changed(main_menu);
+            }
             int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
             if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
                 if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
