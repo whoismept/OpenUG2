@@ -44,6 +44,8 @@
 #include "world_mesh.h"   /* F3 prelight/normal/wireframe debug pipeline */
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
 #include "hud_race.h"
+#include "gps_guide.h"
+#include "gps_marker.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
@@ -7416,6 +7418,9 @@ int main(int argc, char **argv) {
         }
         printf("Driving trace: %s (manual controls remain active)\n",drive_trace_path);
     }
+    GpsGuide *gps_guide=gps_guide_create(world2?troot:NULL,shot!=NULL);
+    GpsMarker *gps_marker=NULL;
+    int gps_marker_tried=0;
     int gear = 1; float shift_t = 0.0f;   /* virtual gearbox (engine audio) */
     int gear_changing = 0;                /* host gear-change interval, for the HUD (F1) */
     float menuspin = 0.0f;   /* orbit-camera angle on the menu screen */
@@ -7865,7 +7870,7 @@ int main(int argc, char **argv) {
                 else
 #endif
                 if (k == SDLK_g && hud && !e.key.repeat && !kbound) {
-                    g_dbg.gps_n = 0; g_dbg.gps_request = 0;   /* cancel guidance */
+                    gps_guide_cancel(gps_guide, &g_dbg);   /* cancel guidance */
                     printf("HUD: destination cleared\n");
                 }
                 else if (cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE) && !e.key.repeat &&
@@ -8269,6 +8274,7 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "track switch failed for %s; keeping %s\n",
                             next_track, trackname);
                 } else {
+                    gps_guide_cancel(gps_guide, &g_dbg);
                     WorldCity old_city = world.city;
                     WorldResident *old_resident = NULL;
                     world_resident_activate(&active_resident, &next_resident);
@@ -9157,7 +9163,7 @@ int main(int argc, char **argv) {
                 race_place_on_grid(&world, &scene, carpos, &heading);
                 race_prepare_pending = 1; ai_race = 1; nai = 0;
                 race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
-                g_dbg.gps_n = 0;
+                gps_guide_cancel(gps_guide, &g_dbg);
                 stage1_drive_reset(&g_stage1, vel, heading);
                 printf("Quick Race: %d started in %s\n", quick_ev, trackname);
             } else { fprintf(stderr, "Quick Race: %d could not start in %s\n", quick_ev, trackname); quick_end = 1; }
@@ -9192,6 +9198,7 @@ int main(int argc, char **argv) {
                 snprintf(boot_track, sizeof boot_track, "%s", trackname);
             }
             if (menu_reopen >= 0 && !menu_failed) {
+                gps_guide_cancel(gps_guide, &g_dbg);
                 if (!main_menu) main_menu = main_menu_create(dataroot);
                 if (!main_menu_available(main_menu)) {
                     menu_failed = 1;
@@ -9311,6 +9318,7 @@ int main(int argc, char **argv) {
             }
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
+                gps_guide_cancel(gps_guide, &g_dbg);
                 career_new(&career);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
@@ -13056,7 +13064,7 @@ int main(int argc, char **argv) {
             } else {
                 ai_race=0;nai=0;race_prepare_pending=0;race_state=1;racetimer=0;
             }
-            g_dbg.gps_n = 0;             /* the old route may cross a new barrier */
+            gps_guide_cancel(gps_guide, &g_dbg);             /* the old route may cross a new barrier */
         }
         if (g_dbg.race_start_request) {
             g_dbg.race_start_request = 0;
@@ -13077,19 +13085,8 @@ int main(int argc, char **argv) {
                 &scene,&aipath,ais,carpos,&start_idx);
             nai=ai_traffic_spawn(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
         }
-        /* GPS: solve a fresh route whenever the panel asks for a destination */
-        {   static int gpath[8192];
-            if (g_dbg.gps_request) {
-                g_dbg.gps_request = 0;
-                int s0 = world_nav_nearest(&world, carpos[0], carpos[1]);
-                int g0 = world_nav_nearest(&world, g_dbg.gps_want_x, g_dbg.gps_want_y);
-                float gd = 0; uint32_t ta = SDL_GetTicks();
-                int gn = world_route(&world, s0, g0, gpath, 8192, &gd);
-                g_dbg.gps_ms = (int)(SDL_GetTicks() - ta);
-                g_dbg.gps_path = gpath; g_dbg.gps_n = gn; g_dbg.gps_dist = gd;
-                printf("GPS route: %d nodes, %.0f m, %d ms\n", gn, gd, g_dbg.gps_ms);
-            }
-        }
+        gps_guide_tick(gps_guide, &world, &g_dbg, carpos,
+                       speed*PHYS_TICKRATE, frame_scale/PHYS_TICKRATE);
         for (int i = 0; i < 4; i++) g_dbg.navbb[i] = world.city.navbb[i];
         /* live district tracking: log every boundary crossing */
         {   static int lastzone = -2;
@@ -13295,44 +13292,7 @@ int main(int argc, char **argv) {
             }
             hs.map_icons = hs.racing ? NULL : shop_icons; hs.map_icon_n = hs.racing ? 0 : shop_icon_n;
 
-            /* Guidance: only when a route was actually solved. The bearing is
-               to the next node ALONG THE ROUTE, never the straight line to the
-               destination, so the arrow follows streets and turns instead of
-               pointing through buildings. An unreachable destination leaves
-               gps_n == 0, and then nothing is drawn. */
-            if (g_dbg.gps_n > 1 && g_dbg.gps_path && world.city.nav) {
-                int last = g_dbg.gps_path[g_dbg.gps_n - 1];
-                int pick = -1;
-                float remain = 0.0f, prevx = carpos[0], prevy = carpos[1];
-                for (int i = 0; i < g_dbg.gps_n; i++) {
-                    int n = g_dbg.gps_path[i];
-                    if (n < 0 || n >= world.city.nnav) continue;
-                    float nx = world.city.nav[n*2], ny = world.city.nav[n*2+1];
-                    float dx = nx - carpos[0], dy = ny - carpos[1];
-                    if (pick < 0 && dx*dx + dy*dy > 18.0f * 18.0f) pick = n;
-                    if (pick >= 0) {
-                        float sx = nx - prevx, sy = ny - prevy;
-                        remain += sqrtf(sx*sx + sy*sy);
-                    }
-                    prevx = nx; prevy = ny;
-                }
-                if (pick < 0) pick = last;          /* inside the last leg */
-                if (pick >= 0 && pick < world.city.nnav) {
-                    float tx = world.city.nav[pick*2], ty = world.city.nav[pick*2+1];
-                    hs.nav_active = 1;
-                    hs.nav_bearing = atan2f(ty - carpos[1], tx - carpos[0]);
-                    hs.nav_target_x = world.city.nav[last*2];
-                    hs.nav_target_y = world.city.nav[last*2+1];
-                    hs.nav_dist_m = remain;
-                    /* reached: clear guidance rather than spinning in place */
-                    float ddx = hs.nav_target_x - carpos[0];
-                    float ddy = hs.nav_target_y - carpos[1];
-                    if (ddx*ddx + ddy*ddy < 25.0f * 25.0f) {
-                        g_dbg.gps_n = 0; hs.nav_active = 0;
-                        printf("HUD: destination reached\n");
-                    }
-                }
-            }
+            gps_guide_hud(gps_guide, &hs);
             /* Context and sample inputs (hud_host.h). Free roam supplies the
                career/free-roam context and the career.h balance; messages and the
                tank stay absent unless --hud-preview supplies labelled samples. */
@@ -13346,7 +13306,11 @@ int main(int argc, char **argv) {
                 hud_host_preview_apply(&hs, hud_preview_tank);
             }
             hud_last_state = hs;
-            if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
+            if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) {
+                gps_marker_hud(&gps_marker,&gps_marker_tried,dataroot,MVP,
+                    passmode==0,&hs);
+                hud_draw(hud, &rp, &quad, &hs, W, H);
+            }
         }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
@@ -14265,6 +14229,7 @@ int main(int argc, char **argv) {
 #ifdef DEBUG_UI
     dbgui_shutdown();
 #endif
+    gps_guide_free(gps_guide); gps_marker_free(gps_marker);
     hud_free(&hud);        /* releases its textures; safe when never created */
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);
