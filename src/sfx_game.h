@@ -6,7 +6,8 @@
 typedef struct SfxGame SfxGame;
 typedef struct SfgInput {
     float hit;       /* existing collision latch; .45 is its current ceiling */
-    float master;    /* effects gain, clamped to 0..1; NaN mutes */
+    float master;    /* overall gain, clamped to 0..1; NaN mutes */
+    float sfx_volume, tire_volume; /* category gains */
     float skid, road, speed; /* skid and road levels, and road speed in m/s */
     float skid_gain, road_gain;
     int gear;        /* positive forward gear; changes play one shift */

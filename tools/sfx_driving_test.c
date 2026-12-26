@@ -66,7 +66,7 @@ static void render(SfxGame *g, SfgInput in, int16_t *out, int n) {
 }
 static void sample_tests(const char *root) {
     int16_t out[512], slow[512], fast[512];
-    SfgInput in = {.master=1, .skid_gain=1, .road_gain=1, .gear=1};
+    SfgInput in = {.master=1, .sfx_volume=1, .tire_volume=1, .skid_gain=1, .road_gain=1, .gear=1};
     SfxGame *g = sfg_create(root, 8000); assert(g);
     assert((sfg_groups(g) & 15) == 15);
     render(g, in, out, 512); assert(!any(out,512));
@@ -96,6 +96,21 @@ static void sample_tests(const char *root) {
     GUARD(sfg_render(g, &in, out, 512));
     assert(out[511] == 32767); sfg_destroy(g);
 }
+static void category_volume_tests(const char *root) {
+    int16_t out[128];
+    SfgInput in = {.master=1, .sfx_volume=1, .tire_volume=0, .skid_gain=1, .road_gain=1, .gear=1};
+    SfxGame *g = sfg_create(root, 8000); assert(g);
+    in.hit=.45f; render(g,in,out,64); assert(out[0] == 3277);
+    in.hit=0; in.sfx_volume=.5f; render(g,in,out,64); assert(out[0] == 1638);
+    in.sfx_volume=0; in.skid=.35f; in.tire_volume=1;
+    render(g,in,out,128); assert(out[127] > 5700);
+    in.tire_volume=.5f; render(g,in,out,128); assert(out[127] > 2800 && out[127] < 3000);
+    in.tire_volume=0; in.sfx_volume=1; in.skid=0; in.gear=2;
+    render(g,in,out,64); assert(out[0] > 1200 && out[0] < 1300);
+    in.sfx_volume=.5f; render(g,in,out,64); assert(out[0] > 600 && out[0] < 650);
+    in.master=0; render(g,in,out,64); assert(!any(out,64));
+    sfg_destroy(g);
+}
 static void partial_tests(const char *root) {
     char path[600];
     path_for(path, sizeof path, root, "SKIDS", "SKID_PAV_MB.abk");
@@ -105,7 +120,7 @@ static void partial_tests(const char *root) {
     sfg_destroy(g);
     FILE *f = fopen(path, "wb"); assert(f); assert(fwrite("bad",1,3,f)==3); assert(fclose(f)==0);
     g = sfg_create(root, 8000); assert(g && !(sfg_groups(g) & SFG_HAS_SKID));
-    SfgInput in = {.master=1,.road=.35f,.road_gain=1,.gear=1}; int16_t out[512];
+    SfgInput in = {.master=1, .sfx_volume=1, .tire_volume=1,.road=.35f,.road_gain=1,.gear=1}; int16_t out[512];
     render(g,in,out,512); assert(any(out,512)); in.gear=2; in.road=0;
     render(g,in,out,512); assert(any(out,512)); sfg_destroy(g);
     bank(root, "SKIDS", "SKID_PAV_MB.abk");
@@ -132,7 +147,7 @@ static void callback_tests(const char *root) {
        after a pause. A synthesized road stand-in would make the buffers differ. */
     g_skid=0; g_road_vol=.35f; g_road_mps=50; g_sfx_gear=1;
     audio_race_start(dev,root); SfxGame *reference=sfg_create(root,44100); assert(reference);
-    SfgInput in={.master=1,.road=.35f,.speed=50,.road_gain=.4f,.skid_gain=.6f,.gear=1};
+    SfgInput in={.master=1, .sfx_volume=1, .tire_volume=1,.road=.35f,.speed=50,.road_gain=.4f,.skid_gain=.6f,.gear=1};
     int16_t expected[2048]; render(reference,in,expected,2048);
     callback(out,2048); assert(!memcmp(out,expected,sizeof out));
     audio_pause(dev,1); callback(out,2048); assert(!any(out,2048));
@@ -172,7 +187,7 @@ static void installed(void) {
     SfxGame *g=sfg_create(root,44100); assert(g);
     assert((sfg_groups(g) & (SFG_HAS_SKID|SFG_HAS_ROAD|SFG_HAS_SHIFT)) ==
            (SFG_HAS_SKID|SFG_HAS_ROAD|SFG_HAS_SHIFT));
-    int16_t out[4096]; SfgInput in={.master=1,.skid=.35f,.road=.2f,.speed=35,.skid_gain=.6f,.road_gain=.4f,.gear=1};
+    int16_t out[4096]; SfgInput in={.master=1, .sfx_volume=1, .tire_volume=1,.skid=.35f,.road=.2f,.speed=35,.skid_gain=.6f,.road_gain=.4f,.gear=1};
     render(g,in,out,4096); assert(any(out,4096)); in.gear=2; render(g,in,out,4096); assert(any(out,4096));
     sfg_destroy(g);
     char path[1024]; snprintf(path,sizeof path,"%s/SOUND/MIXMAPS/MAPOUTPUT.mxb",root);
@@ -205,6 +220,6 @@ int main(int argc, char **argv) {
     char unused[600]; collision_fixture(root,unused,sizeof unused);
     bank(root,"SKIDS","SKID_PAV_MB.abk"); bank(root,"IG_GLOBAL","ROADNOISE_00_MB.abk");
     bank(root,"SHIFTING","GEAR_MED_Base.abk"); varied_road(root); distinct_downshift(root);
-    sample_tests(root); partial_tests(root); callback_tests(root); map_fixture(); tyres(); installed();
+    sample_tests(root); category_volume_tests(root); partial_tests(root); callback_tests(root); map_fixture(); tyres(); installed();
     puts("sfx_driving_test: PASS"); return 0;
 }

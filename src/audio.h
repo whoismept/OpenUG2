@@ -81,6 +81,7 @@ extern volatile float g_road_mps;   /* road sample pitch input */
 extern volatile int g_sfx_gear;    /* current gear for shift samples */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
+extern volatile float g_vol_master, g_vol_engine, g_vol_tire, g_vol_sfx;   /* the Audio options, 0..1 */
 extern volatile float g_scrape;     /* quiet, continuous world-wall friction */
 void audio_wall_contact(float inward_mps,float tangent_mps,float dt);
 

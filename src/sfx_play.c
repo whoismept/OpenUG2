@@ -221,10 +221,11 @@ int sfx_active(const SfxPlayer *p, int voice)
     return handle_live(p, voice);
 }
 
-void sfx_mix_s16(SfxPlayer *p, int16_t *out, int n)
+void sfx_mix_s16_gain(SfxPlayer *p, int16_t *out, int n, float gain)
 {
     int v, k;
     if (!p || !out || n <= 0) return;
+    gain = clampf(gain, 0.0f, 1.0f);
     for (v = 0; v < SFX_MAX_VOICES; v++) {
         Voice *vo = &p->voice[v];
         if (!vo->used) continue;
@@ -237,7 +238,7 @@ void sfx_mix_s16(SfxPlayer *p, int16_t *out, int n)
             if (j >= vo->frames) j = vo->loop ? 0u : vo->frames - 1u;
             frac = vo->pos - (double)i;
             x = (float)vo->pcm[i] + (float)frac * ((float)vo->pcm[j] - (float)vo->pcm[i]);
-            out[k] = sat_add(out[k], (int)floorf(x * vo->gain + 0.5f));
+            out[k] = sat_add(out[k], (int)floorf(x * vo->gain * gain + 0.5f));
 
             if (vo->ramp_left) {
                 vo->gain += vo->gain_delta;
@@ -252,4 +253,9 @@ void sfx_mix_s16(SfxPlayer *p, int16_t *out, int n)
             }
         }
     }
+}
+
+void sfx_mix_s16(SfxPlayer *p, int16_t *out, int n)
+{
+    sfx_mix_s16_gain(p, out, n, 1.0f);
 }
