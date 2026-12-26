@@ -47,7 +47,8 @@ typedef enum {
     PE_ACT_OPEN_OPTIONS,          /* after exit: switch to UI_PauseOptionsMain.fng */
     PE_ACT_OPEN_REPLAY,           /* after exit: switch to ui_ReplayControl.fng */
     PE_ACT_CONFIRM_QUIT, PE_ACT_CONFIRM_RESTART, PE_ACT_CONFIRM_EXPLORE,
-    PE_ACT_CONFIRM_WORLD_MAP, PE_ACT_CONFIRM_GARAGE
+    PE_ACT_CONFIRM_WORLD_MAP, PE_ACT_CONFIRM_GARAGE,
+    PE_ACT_OPEN_WORLD_MAP /* host city-map entry, after the pause exit */
 } PeAction;
 
 typedef struct PauseEntry {

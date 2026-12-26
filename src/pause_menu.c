@@ -23,7 +23,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS } PmView;
+typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS, PM_MAP } PmView;
 typedef enum { PMK_NONE = 0, PMK_LEFT, PMK_RIGHT, PMK_UP, PMK_DOWN, PMK_ACCEPT, PMK_BACK, PMK_START, PMK_RESET } PmKey;
 
 #define PAUSE_HEADING_KEY 0x6C839FBEu      /* "Pause" */
@@ -31,6 +31,9 @@ typedef enum { PMK_NONE = 0, PMK_LEFT, PMK_RIGHT, PMK_UP, PMK_DOWN, PMK_ACCEPT, 
 #define PAUSE_HINT_GUID 0x000E24A1u        /* hint group, never shown */
 
 struct PauseMenu {
+    FeWorldMap map;
+    int map_enabled, map_ready, map_guide, map_destination_pending;
+    FeMapDestination map_destination;
     PauseScreen ps;
     PauseContext ctx;            /* host-described situation, applied at the next open */
     int ctx_set;
@@ -167,6 +170,10 @@ static void pause_entries_to_view(PauseMenu *p, GvEntry out[PE_MAX]) {
 
 /* Applies the state machines to the authored objects and advances the scenes. */
 static void pause_views_update(PauseMenu *p, float ms) {
+    if(p->view==PM_MAP) {
+        if(p->visual) { gv_screen_update(&p->scr,ms); p->visual=fwm_sync(&p->map,&p->scr); }
+        return;
+    }
     PmView want = !om_is_open(&p->options) ? PM_PAUSE : om_screen(&p->options) == OM_SCREEN_HUB ? PM_HUB :
                   om_screen(&p->options) == OM_SCREEN_CONTROLS ? PM_CONTROLS : PM_LIST;
     OmScreen scr = want == PM_PAUSE ? OM_SCREEN_CLOSED : om_screen(&p->options);
@@ -250,6 +257,7 @@ void pause_menu_destroy(PauseMenu *p) {
     ug_cv_free(&p->canvas);
     if (p->pill_initialized) { ug_anim_free(&p->pill_pulse); ug_anim_free(&p->pill_glow); }
     ug_assets_close(&p->assets);
+    fwm_destroy(&p->map);
     free(p);
 }
 
@@ -263,11 +271,49 @@ static void pause_start_pause_screen(PauseMenu *p) {
     PauseContext c;
     if (p->ctx_set) c = p->ctx; else pe_context_default(&c);
     c.options_ok = c.options_ok && p->options_enabled;       /* the Options entry needs the settings the host lends */
-    ps_open(&p->ps, &c);
+    if(p->map_enabled && !p->front && c.mode==PE_MODE_CAREER && c.race==PE_RACE_NONE) {
+        PauseEntry entries[PE_MAX];int n=pe_build(&c,entries);
+        if(n>0 && n<PE_MAX) {
+            memmove(entries+2,entries+1,(size_t)(n-1)*sizeof *entries);
+            entries[1]=(PauseEntry){PE_WORLD_MAP,PE_ACT_OPEN_WORLD_MAP,0,0x3109913Cu,
+                0xa0c6ae56u,"INGAME_ICON_WORLD_MAP","World Map",0,0};n++;
+        }
+        ps_open_entries(&p->ps,&c,entries,n);
+    } else ps_open(&p->ps, &c);
+}
+
+void pause_menu_set_worldmap(PauseMenu *p,int enabled,const FeMapIcon *icons,int n,
+                             float x,float y,float heading,int guide_available) {
+    if(!p||p->open)return;
+    p->map_enabled=enabled;p->map_ready=1;p->map_guide=guide_available;p->map_destination_pending=0;
+    fwm_open(&p->map,icons,n,x,y,heading);
+}
+int pause_menu_take_destination(PauseMenu *p,FeMapDestination *out) {
+    if(!p||!out||!p->map_destination_pending)return 0;
+    *out=p->map_destination;p->map_destination_pending=0;return 1;
+}
+static void pause_map_back(PauseMenu *p) {
+    pause_drop_view(p);pause_start_pause_screen(p);pause_views_update(p,0);
+}
+void pause_menu_clear_worldmap(PauseMenu *p) {
+    if(!p)return;
+    int active=p->map_enabled || p->view==PM_MAP;
+    p->map_enabled=0;p->map_ready=0;p->map_destination_pending=0;
+    if(active && p->open && (p->view==PM_MAP || p->view==PM_PAUSE))pause_map_back(p);
+}
+static void pause_map_input(PauseMenu *p,int input) {
+    FeMapDestination dest;
+    int ev=fwm_input(&p->map,input,&dest);
+    if(ev==FWM_EV_LEAVE)pause_map_back(p);
+    else if(ev==FWM_EV_CONFIRM && p->map_guide && p->visual) {
+        p->map_destination=dest;p->map_destination_pending=1;pause_map_back(p);
+    }
 }
 
 void pause_menu_open(PauseMenu *p) {
     if (!p) return;
+    if(!p->map_ready)p->map_enabled=0;
+    p->map_ready=0;p->map_destination_pending=0;
     p->front = 0;
     om_close(&p->options);
     om_reset_session(&p->options);
@@ -294,6 +340,7 @@ int pause_menu_open_options(PauseMenu *p) {
     om_config_default(&cfg, OM_CTX_FRONTEND);
     cfg.mouse_look = p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
+    p->map_enabled=0;p->map_ready=0;p->map_destination_pending=0;
     p->front = 1;
     p->open = 1;
     p->ui_ms = 0;
@@ -414,6 +461,15 @@ static void pause_pill_clear(PauseMenu *p) {
 }
 static void pause_key(PauseMenu *p, PmKey k) {
     if (!p->open || k == PMK_NONE) return;
+    if(p->view==PM_MAP) {
+        int in=k==PMK_BACK||k==PMK_START?FWM_IN_BACK:k==PMK_ACCEPT?FWM_IN_ACCEPT:0;
+        if(in)pause_map_input(p,in);
+        else if(k==PMK_LEFT||k==PMK_RIGHT||k==PMK_UP||k==PMK_DOWN)
+            fwm_camera(&p->map,k==PMK_LEFT?-.1f:k==PMK_RIGHT?.1f:0,
+                       k==PMK_UP?-.1f:k==PMK_DOWN?.1f:0,1);
+        if(p->view==PM_MAP&&p->visual)p->visual=fwm_sync(&p->map,&p->scr);
+        return;
+    }
     if (om_is_open(&p->options)) { om_input(&p->options, om_of(k)); return; }
     PsInput in = ps_of(k);
     if (in != PS_IN_NONE) ps_input(&p->ps, in);
@@ -422,18 +478,29 @@ static void pause_key(PauseMenu *p, PmKey k) {
 /* Pointer input in top-left virtual units (640x480). The PC Back/Continue pills act on press; the
  * carousel arrows step on press and the selection slot activates on release only when the press began
  * on it (SPEC_GUI_ART 4.6 style). Option screens take a complete click on press. */
+static UgRect pause_button_bounds(const PauseMenu *p,int region) {
+    UgRect r=pause_menu_bounds(region);
+    if(p->view==PM_MAP)r.y=448;
+    return r;
+}
 static int pause_pills_visible(const PauseMenu *p) {
-    return p->view == PM_PAUSE && !om_is_open(&p->options) && !p->ps.dialog.open;
+    return (p->view == PM_PAUSE || p->view == PM_MAP) && !om_is_open(&p->options) && !p->ps.dialog.open;
 }
 static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (!p->open) return;
     p->press_pill = 0;
+    if(p->view==PM_MAP) {
+        if(ug_rect_hit(pause_button_bounds(p,PAUSE_BACK),x,y))pause_map_input(p,FWM_IN_BACK);
+        else if(ug_rect_hit(pause_button_bounds(p,PAUSE_CONTINUE),x,y))pause_map_input(p,FWM_IN_ACCEPT);
+        else if(p->visual)fwm_touch_select(&p->map,x-320,y-240,12);
+        p->press_pill=1;return;
+    }
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
     if (om_is_open(&p->options)) { om_pointer_click(&p->options, x - 320, y - 240); return; }
     if (p->ps.exiting) return;
     if (!p->ps.dialog.open) {
-        if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) { ps_input(&p->ps, PS_IN_BACK); p->press_pill = 1; return; }
-        if (ug_rect_hit(pause_menu_bounds(PAUSE_CONTINUE), x, y)) { ps_input(&p->ps, PS_IN_ACCEPT); p->press_pill = 1; return; }
+        if (ug_rect_hit(pause_button_bounds(p,PAUSE_BACK), x, y)) { ps_input(&p->ps, PS_IN_BACK); p->press_pill = 1; return; }
+        if (ug_rect_hit(pause_button_bounds(p,PAUSE_CONTINUE), x, y)) { ps_input(&p->ps, PS_IN_ACCEPT); p->press_pill = 1; return; }
     }
     ps_pointer_press(&p->ps, x - 320, y - 240);
 }
@@ -457,8 +524,8 @@ void pause_menu_pointer(PauseMenu *p, float px, float py, int w, int h) {
 static void pause_pill_hover(PauseMenu *p, float x, float y) {
     int hover = -1;
     if (pause_pills_visible(p)) {
-        if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) hover = 0;
-        else if (ug_rect_hit(pause_menu_bounds(PAUSE_CONTINUE), x, y)) hover = 1;
+        if (ug_rect_hit(pause_button_bounds(p,PAUSE_BACK), x, y)) hover = 0;
+        else if (ug_rect_hit(pause_button_bounds(p,PAUSE_CONTINUE), x, y)) hover = 1;
     }
     if (hover == p->pill_hover) return;
     p->pill_hover = hover;
@@ -469,6 +536,31 @@ static void pause_pill_hover(PauseMenu *p, float x, float y) {
 void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win) {
     if (!pause_menu_is_open(p)) return;
     PmKey k = PMK_NONE;
+    if(p->view==PM_MAP) {
+        float zoom=1;
+        int cycle=0;
+        if(e->type==SDL_KEYDOWN) {
+            switch(e->key.keysym.sym) {
+            case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: zoom=1.25f;break;
+            case SDLK_MINUS: case SDLK_KP_MINUS: zoom=.8f;break;
+            case SDLK_TAB: cycle=e->key.keysym.mod&KMOD_SHIFT?FWM_IN_PREVIOUS:FWM_IN_NEXT;break;
+            default:break;
+            }
+        } else if(e->type==SDL_CONTROLLERBUTTONDOWN) {
+            if(e->cbutton.button==SDL_CONTROLLER_BUTTON_LEFTSHOULDER)cycle=FWM_IN_PREVIOUS;
+            if(e->cbutton.button==SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)cycle=FWM_IN_NEXT;
+            if(e->cbutton.button==SDL_CONTROLLER_BUTTON_X)zoom=.8f;
+            if(e->cbutton.button==SDL_CONTROLLER_BUTTON_Y)zoom=1.25f;
+        } else if(e->type==SDL_MOUSEWHEEL && e->wheel.y) {
+            int zoom_in=(e->wheel.y>0)!=(e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED);
+            zoom=zoom_in?1.25f:.8f;
+        }
+        if(cycle||zoom!=1) {
+            if(cycle)pause_map_input(p,cycle);else fwm_camera(&p->map,0,0,zoom);
+            if(p->visual)p->visual=fwm_sync(&p->map,&p->scr);
+            return;
+        }
+    }
     if (e->type == SDL_KEYDOWN && !e->key.repeat && om_controls_capturing(&p->options)) {
         om_key_down(&p->options, (int)e->key.keysym.scancode);     /* a capture takes the raw key: Escape cancels */
         return;
@@ -499,8 +591,8 @@ void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win) {
     } else if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) k = PMK_BACK;
     else if (e->type == SDL_MOUSEWHEEL && e->wheel.y) {
         if (om_is_open(&p->options) && om_screen(&p->options) != OM_SCREEN_HUB) return;   /* list wheel: unspecified (SPEC_GUI 11.2) */
-        int d = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
-        k = d > 0 ? PMK_LEFT : PMK_RIGHT;
+        int positive=(e->wheel.y>0)!=(e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED);
+        k=positive?PMK_LEFT:PMK_RIGHT;
     } else if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) && e->button.button == SDL_BUTTON_LEFT && win) {
         int w, h;
         SDL_GetWindowSize(win, &w, &h);
@@ -551,6 +643,11 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
     p->ui.time_ms = p->ui_ms;
     if (p->pill_initialized) { ug_anim_update(&p->pill_pulse, ms); ug_anim_update(&p->pill_glow, ms); }
     FeAction a = FE_ACTION_NONE;
+    if(p->view==PM_MAP) {
+        pause_views_update(p,ms);
+        if(!p->visual) { fprintf(stderr,"world map: resources unavailable\n");pause_map_back(p); }
+        return a;
+    }
     if (om_is_open(&p->options) || p->options.nevents) {
         if (p->cx && om_controls_capturing(&p->options)) {          /* a joystick capture reads the device each frame */
             int pad = p->options.cm.dev[p->options.cm.cur].pad;
@@ -575,7 +672,14 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
         ps_update(&p->ps, seconds);
         PsEvent e;
         while ((e = ps_poll(&p->ps)) != PS_EV_NONE) {
-            if (e == PS_EV_OPTIONS) {                                    /* exit-complete: switch to the options hub */
+            if(e==PS_EV_OPEN_WORLD_MAP) {
+                pause_drop_view(p);p->view=PM_MAP;
+                p->visual=p->assets_open && p->compatible && fwm_bind(&p->map,&p->scr,&p->assets);
+                if(!p->visual) {
+                    fprintf(stderr,"world map: %s\n",p->map.status[0]?p->map.status:"resources unavailable");
+                    pause_map_back(p);
+                }
+            } else if (e == PS_EV_OPTIONS) {                                    /* exit-complete: switch to the options hub */
                 if (p->options_enabled) pause_open_hub(p);
                 else pause_start_pause_screen(p);                        /* cannot happen: the entry needs the settings */
             } else if (a == FE_ACTION_NONE) a = pause_action_of(e);
@@ -634,13 +738,15 @@ static void native_text(PauseMenu *p, const char *s, UgRect region, float max_sc
 }
 static void pause_draw_pills(PauseMenu *p) {
     if (!pause_pills_visible(p) || !p->scr.loaded) return;
-    float alpha = p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
+    float alpha = p->view!=PM_MAP && p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
     for (int k = 0; k < 2; k++) {
-        UgRect r = pause_menu_bounds(k ? PAUSE_CONTINUE : PAUSE_BACK);
+        UgRect r = pause_button_bounds(p,k ? PAUSE_CONTINUE : PAUSE_BACK);
         UgColor tint = k == p->pill_hover ? ug_anim_color(&p->pill_pulse) : UG_RGBA(255, 255, 255, 150);
         if (k == p->pill_hover) ug_kit_pill_glow(&p->canvas, r, ug_color_alpha(ug_anim_color(&p->pill_glow), alpha));
         ug_kit_pill_pc(&p->canvas, r, ug_color_alpha(tint, alpha));
-        native_text(p, k ? "Continue" : "Back", pause_menu_label_ink(k), .45f,
+        UgRect label=pause_menu_label_ink(k);
+        if(p->view==PM_MAP)label=(UgRect){r.x+8,r.y+4,r.w-16,r.h-8};
+        native_text(p, k ? (p->view==PM_MAP?(p->map_guide?"Activate GPS":"GPS unavailable"):"Continue") : "Back", label, .45f,
                     ug_color_alpha(k == p->pill_hover ? UG_ACCENT : UG_WHITE, alpha), UG_J_CENTER);
     }
 }
@@ -658,12 +764,20 @@ static void pause_compose(PauseMenu *p) {
         cv->visual_status = UG_VIS_UNAVAILABLE;
         return;
     }
+    if(p->view==PM_MAP && !fwm_draw(&p->map,&p->scr,cv)) {
+        p->visual=0;ug_cv_clear(cv);cv->visual_status=UG_VIS_UNAVAILABLE;return;
+    }
     if (p->dlg_loaded && pause_current_dialog(p) && !gv_screen_draw(&p->dlg_v.scr, &p->ui, cv)) {
         snprintf(p->dlg_status, sizeof p->dlg_status, "%s", p->dlg_v.scr.status);
         fprintf(stderr, "pause: %s\n", p->dlg_status);
     }
     ug_cv_translate(cv, -320, -240);
     pause_draw_pills(p);
+    if(p->view==PM_MAP) {
+        native_text(p,"Arrows / D-pad: Move",(UgRect){30,345,180,14},.4f,UG_WHITE,0);
+        native_text(p,"Wheel / +/- / X/Y: Zoom",(UgRect){30,365,180,14},.4f,UG_WHITE,0);
+        native_text(p,"Tab / Shoulders: Select",(UgRect){30,385,180,14},.4f,UG_WHITE,0);
+    }
 }
 
 void pause_menu_draw(PauseMenu *p, int width, int height) {
