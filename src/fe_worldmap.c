@@ -167,6 +167,55 @@ int fwm_bind(FeWorldMap *m,GvScreen *s,UgAssets *a){
   return fail(m,s,"world map category texture unavailable");
  m->status[0]=0;return fwm_sync(m,s);
 }
+/* Bind each present category to one authored row, in first-occurrence order. */
+static uint32_t category_template(uint32_t label){
+ static const struct {const char *key;uint32_t tmpl;} t[]={
+  {"QR_CIRCUIT",0x2c225881u},{"QR_SPRINT",0xf7ec30aeu},{"QR_DRAG",0x6e8333acu},{"QR_DRIFT",0xe24c8387u},
+  {"QR_STREET_CROSS",0x19ef4e85u},{"QR_URL",0x79498f01u},{"MINIMAP_CARLOT",0x62451571u},{"MINIMAP_GARAGE",0x409c6eecu},
+  {"MINIMAP_BODY",0x84c55e10u},{"MINIMAP_GRAPHICS",0xc11804c2u},{"MINIMAP_PERFORMANCE",0xb65634b8u}};
+ for(unsigned i=0;i<sizeof t/sizeof t[0];i++)if(ug_hash_upper(t[i].key)==label)return t[i].tmpl;
+ return label==0xa4e5ee6cu?0xa71e35f7u:0;
+}
+/* The page's own symbol of a category: the legend row and the map markers share its picture and colour. */
+static int category_symbol(GvScreen *s,uint32_t label,UgColor *color){
+ uint32_t hash=label?category_template(label):0;int i=hash?find_name(s,hash):-1;
+ if(i<0||s->scene.nodes[i].tex<=0)return 0;
+ *color=s->scene.nodes[i].obj->color;return s->scene.nodes[i].tex;
+}
+static int rows(FeWorldMap *m,GvScreen *s){
+ char name[24];uint32_t seen[14];int nrow=0;
+ for(int r=1;r<=14;r++)for(int c=0;c<4;c++){
+  snprintf(name,sizeof name,"DATA_%c_%d","ABCD"[c],r);int i=find_name(s,ug_hash_upper(name));
+  if(i>=0){s->scene.nodes[i].app_hidden=1;s->scene.nodes[i].text_override=NULL;}
+ }
+ uint32_t on=ug_hash_upper("Button_Highlight"),off=ug_hash_upper("Button_UnHighlight");
+ for(int i=0;i<s->scene.n;i++){UgNode *q=&s->scene.nodes[i];int has=0;
+  for(int k=0;k<q->obj->nscripts;k++)if(q->obj->scripts[k].id==on||q->obj->scripts[k].id==off)has=1;
+  if(!has)continue;
+  int top=i;while(s->scene.nodes[top].parent>=0)top=s->scene.nodes[top].parent;
+  const UgFngObject *g=s->scene.nodes[top].obj;
+  uint32_t target=g->type==UG_OBJ_GROUP&&g->pos[0]==-224.f&&g->pos[1]==-113.f?on:off;
+  if(!q->pl.cur||q->pl.cur->id!=target)ug_scene_start_script(&s->scene,i,target);
+ }
+ int tick=gv_texture(s->assets,0x62bc0dfcu);
+ for(int k=0;s->assets && k<m->n&&nrow<14;k++){uint32_t key=m->icon[k].label_key;int dup=0;
+  for(int j=0;j<nrow;j++)if(seen[j]==key)dup=1;
+  if(dup||!key)continue;
+  const char *label=ug_strtab_get(&s->assets->strings,key);UgColor c0;int tex=category_symbol(s,key,&c0);
+  if(!label||!*label||!tex)continue;
+  int row=nrow+1;
+  snprintf(name,sizeof name,"DATA_C_%d",row);int t=find_name(s,ug_hash_upper(name));
+  snprintf(name,sizeof name,"DATA_B_%d",row);int b=find_name(s,ug_hash_upper(name));
+  snprintf(name,sizeof name,"DATA_A_%d",row);int a=find_name(s,ug_hash_upper(name));
+  if(t<0||b<0)continue;
+  seen[nrow++]=key;
+  s->scene.nodes[t].app_hidden=0;s->scene.nodes[t].text_override=label;
+  UgNode *q=&s->scene.nodes[b];q->app_hidden=0;q->tex_override=tex;
+  float c[4]={c0.r,c0.g,c0.b,c0.a};ug_scene_app_write(&s->scene,b,UG_P_COLOR,4,c);
+  if(a>=0&&tick>0){s->scene.nodes[a].app_hidden=0;s->scene.nodes[a].tex_override=tick;}
+ }
+ return nrow;
+}
 int fwm_sync(FeWorldMap *m,GvScreen *s){
  if(!m||!m->view||!s||!s->loaded)return 0;
  int index=find_name(s,WM_MAP);if(index<0)return fail(m,s,"world map node missing");
@@ -184,14 +233,17 @@ int fwm_sync(FeWorldMap *m,GvScreen *s){
   /* Both authored selector images are replaced by the clipped selection marker. */
   if(q->obj->name_hash==WM_SELECTOR || q->obj->name_hash==WM_SELECTOR+1u ||
      (m->view->highlight>0 && (q->tex==m->view->highlight || q->tex_override==m->view->highlight)))q->app_hidden=1;
-  /* Category rows have no text here, so their highlight art stays hidden too. */
-  if(q->obj->type==UG_OBJ_GROUP)for(int j=0;j<q->obj->nscripts;j++)
-   if(q->obj->scripts[j].id==row_highlight)q->app_hidden=1;
  }
- /* Category filtering is outside this screen. Hide authored sample rows. */
- for(int r=1;r<=14;r++)for(int c=0;c<4;c++) {
-  char name[24];snprintf(name,sizeof name,"DATA_%c_%d","ABCD"[c],r);
-  gv_set_hidden(s,ug_hash_upper(name),1);
+ int nrow=rows(m,s);
+ for(int i=0;i<s->scene.n;i++){UgNode *q=&s->scene.nodes[i];
+  if(q->obj->type!=UG_OBJ_GROUP)continue;
+  for(int j=0;j<q->obj->nscripts;j++)if(q->obj->scripts[j].id==row_highlight){
+   int row=(int)lroundf((q->obj->pos[1]+113.f)/22.f)+1;
+   q->app_hidden=q->parent>=0 || (q->obj->pos[0]!=-224.f && q->obj->pos[0]!=-253.f) ||
+    row<1 || row>nrow || fabsf(q->obj->pos[1]-(-113.f+22.f*(row-1)))>2.f;
+   if(!q->app_hidden){uint32_t target=row==1?row_highlight:ug_hash_upper("Init");
+    if(!q->pl.cur||q->pl.cur->id!=target)ug_scene_start_script(&s->scene,i,target);}
+  }
  }
  s->scene.nodes[m->view->mini_node].app_hidden=1;
  s->scene.nodes[m->view->highlight_node].app_hidden=1;
@@ -252,11 +304,13 @@ int fwm_draw(FeWorldMap *m,GvScreen *s,UgCanvas *cv){
  const UgFngObject *mini=s->scene.nodes[v->mini_node].obj;
  const UgFngObject *highlight=s->scene.nodes[v->highlight_node].obj;
  for(int i=0;i<m->n;i++){FeMapIcon *q=&m->icon[i];float x,y;if(!visible(&m->projection,q->x,q->y)||!fwm_project(&m->projection,q->x,q->y,&x,&y))continue;
-  int tex=q->texture_key?gv_texture(s->assets,q->texture_key):v->mini;
+  UgColor color=UG_RGBA(q->rgb[0],q->rgb[1],q->rgb[2],mini->color.a);
+  int tex=category_symbol(s,q->label_key,&color);
+  if(!tex)tex=q->texture_key?gv_texture(s->assets,q->texture_key):v->mini;
   if(!tex)return fail(m,s,"world map category texture unavailable");
   int first=cv->n;
   if(i==m->selected)ug_cv_image_rect(cv,UG_RECT_C(x,y,highlight->size[0],highlight->size[1]),v->highlight,highlight->color);
-  ug_cv_image_rect(cv,UG_RECT_C(x,y,mini->size[0],mini->size[1]),tex,UG_RGBA(q->rgb[0],q->rgb[1],q->rgb[2],mini->color.a));
+  ug_cv_image_rect(cv,UG_RECT_C(x,y,mini->size[0],mini->size[1]),tex,color);
   if(!clip_images(cv,first,&m->projection))return fail(m,s,"world map icon clipping allocation failed");
  }
  float x,y;if(isfinite(m->heading)&&visible(&m->projection,m->player_x,m->player_y)&&fwm_project(&m->projection,m->player_x,m->player_y,&x,&y)){

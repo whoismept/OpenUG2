@@ -187,8 +187,12 @@ static void worldmap_view_checks(void) {
     o=add(pk,UG_OBJ_TEXT,"DATA_C_1",-200,30,80,10);o->text="sample";
     o=add(pk,UG_OBJ_IMAGE,"legend",0,0,4,4);
     script(pk,o,hn("Highlight"),100); /* focus scripts also occur outside row groups */
+    o=add(pk,UG_OBJ_IMAGE,"DATA_A_1",-200,30,5,5);
+    o=add(pk,UG_OBJ_IMAGE,"DATA_B_1",-190,30,5,5);
+    o=add(pk,UG_OBJ_IMAGE,NULL,0,320,5,5);o->name_hash=0x84c55e10u;
     finish(pk);
-    GvScreen scr={0};assert(gv_screen_attach(&scr,&pk->pk,NULL,"synthetic map"));
+    UgAssets assets={0};assert(ug_strtab_add(&assets.strings,"MINIMAP_BODY","Localized"));
+    GvScreen scr={0};assert(gv_screen_attach(&scr,&pk->pk,&assets,"synthetic map"));
     FeWorldMap m={0};m.view=calloc(1,sizeof *m.view);assert(m.view);
     m.view->mini_node=1;m.view->highlight_node=2;
     m.view->mini=1;m.view->highlight=2;m.view->car=3;
@@ -237,7 +241,69 @@ static void worldmap_view_checks(void) {
             assert(cv.v[i].x>=-50 && cv.v[i].x<=50 && cv.v[i].y>=-50 && cv.v[i].y<=50);
         }
     }
-    gv_screen_free(&scr);ug_cv_free(&cv);fwm_destroy(&m);free(pk);
+    FeMapIcon body={.x=50,.y=50,.kind=FWM_ICON_SHOP,.label_key=hn("MINIMAP_BODY")};
+    scr.scene.nodes[find_name(&scr,0x84c55e10u)].tex=4;fwm_open(&m,&body,1,50,50,0);
+    assert(fwm_sync(&m,&scr));
+    int b=find_name(&scr,hn("DATA_B_1")),c=find_name(&scr,hn("DATA_C_1"));
+    assert(scr.scene.nodes[b].visible && scr.scene.nodes[b].tex_override==4);
+    assert(scr.scene.nodes[c].visible && !strcmp(scr.scene.nodes[c].text_override,"Localized"));
+    fwm_open(&m,NULL,0,50,50,0);assert(fwm_sync(&m,&scr));
+    assert(!scr.scene.nodes[b].visible && !scr.scene.nodes[c].visible);
+    gv_screen_free(&scr);ug_cv_free(&cv);fwm_destroy(&m);ug_strtab_free(&assets.strings);free(pk);
+}
+/* Exercise evaluated authored rows using the player's installed resources. */
+static void worldmap_player_checks(const char *root) {
+    UgAssets a={0};char error[256];assert(ug_assets_open_ingame(&a,root,"French",error,sizeof error));
+    FeWorldMap m={0};GvScreen s={0};
+    FeMapIcon icons[]={
+        {.x=10,.y=20,.kind=FWM_ICON_SHOP,.label_key=hn("MINIMAP_BODY")},
+        {.x=20,.y=20,.kind=FWM_ICON_EVENT,.label_key=hn("QR_SPRINT")},
+        {.x=30,.y=20,.kind=FWM_ICON_SHOP,.label_key=hn("MINIMAP_BODY")}
+    };
+    fwm_open(&m,icons,3,10,20,0);assert(fwm_bind(&m,&s,&a));
+    for(int frame=0;frame<4;frame++){gv_screen_update(&s,250);assert(fwm_sync(&m,&s));}
+    for(int row=1;row<=14;row++)for(int col=0;col<4;col++) {
+        char name[24];snprintf(name,sizeof name,"DATA_%c_%d","ABCD"[col],row);
+        int i=find_name(&s,hn(name));assert(i>=0);
+        if(row<=2 && col<3)assert(s.scene.nodes[i].visible);
+        else assert(!s.scene.nodes[i].visible);
+    }
+    int a1=find_name(&s,hn("DATA_A_1")),b1=find_name(&s,hn("DATA_B_1")),c1=find_name(&s,hn("DATA_C_1"));
+    int b2=find_name(&s,hn("DATA_B_2")),c2=find_name(&s,hn("DATA_C_2"));
+    assert(!strcmp(s.scene.nodes[c1].text_override,ug_strtab_get(&a.strings,icons[0].label_key)));
+    assert(!strcmp(s.scene.nodes[c2].text_override,ug_strtab_get(&a.strings,icons[1].label_key)));
+    assert(s.scene.nodes[a1].tex_override==gv_texture(&a,0x62bc0dfcu));
+    assert(s.scene.nodes[b1].tex_override==s.scene.nodes[find_name(&s,category_template(icons[0].label_key))].tex);
+    assert(s.scene.nodes[b2].tex_override==s.scene.nodes[find_name(&s,category_template(icons[1].label_key))].tex);
+    int tmpl=find_name(&s,category_template(icons[0].label_key));
+    UgColor color=s.scene.nodes[tmpl].obj->color;
+    assert(s.scene.nodes[b1].props.w[UG_P_COLOR]==color.r && s.scene.nodes[b1].props.w[UG_P_COLOR+1]==color.g);
+    int bars[2]={-1,-1};
+    for(int i=0;i<s.scene.n;i++)if(s.scene.nodes[i].obj->type==UG_OBJ_GROUP && s.scene.nodes[i].obj->pos[0]==-224.f)
+        for(int r=0;r<2;r++)if(s.scene.nodes[i].obj->pos[1]==-113.f+22*r)bars[r]=i;
+    assert(bars[0]>=0 && bars[1]>=0 && s.scene.nodes[bars[0]].visible && s.scene.nodes[bars[1]].visible);
+    assert(s.scene.nodes[bars[0]].pl.cur && s.scene.nodes[bars[0]].pl.cur->id==hn("Highlight"));
+    assert(s.scene.nodes[bars[1]].pl.cur && s.scene.nodes[bars[1]].pl.cur->id==hn("Init"));
+    assert(s.scene.nodes[bars[0]].wcolor.a>s.scene.nodes[bars[1]].wcolor.a && s.scene.nodes[bars[1]].wcolor.a>0);
+    for(int i=0;i<s.scene.n;i++)if(s.scene.nodes[i].parent==bars[0]||s.scene.nodes[i].parent==bars[1])
+        assert(s.scene.nodes[i].visible && s.scene.nodes[i].wcolor.a>0 && s.scene.nodes[i].tex>0);
+    assert(fwm_input(&m,FWM_IN_NEXT,NULL)==FWM_EV_NONE && m.selected==1);
+    fwm_open(&m,icons+1,1,20,20,0);assert(fwm_sync(&m,&s));
+    assert(!strcmp(s.scene.nodes[c1].text_override,ug_strtab_get(&a.strings,icons[1].label_key)));
+    assert(!s.scene.nodes[c2].visible && !s.scene.nodes[b2].visible);
+    assert(!s.scene.nodes[bars[1]].visible);
+    for(int i=0;i<s.scene.n;i++)if(s.scene.nodes[i].parent==bars[1])assert(!s.scene.nodes[i].visible);
+    fwm_open(&m,icons,1,10,20,0);assert(fwm_sync(&m,&s));
+    char *label=(char *)ug_strtab_get(&a.strings,icons[0].label_key);char saved=*label;*label=0;
+    assert(fwm_sync(&m,&s) && !s.scene.nodes[c1].visible && !s.scene.nodes[b1].visible);*label=saved;
+    UgFngObject *obj=(UgFngObject *)s.scene.nodes[tmpl].obj;uint32_t old_name=obj->name_hash;obj->name_hash=0;
+    assert(fwm_sync(&m,&s) && !s.scene.nodes[c1].visible && !s.scene.nodes[b1].visible);obj->name_hash=old_name;
+    int old_tex=s.scene.nodes[tmpl].tex;s.scene.nodes[tmpl].tex=0;
+    assert(fwm_sync(&m,&s) && !s.scene.nodes[c1].visible && !s.scene.nodes[b1].visible);s.scene.nodes[tmpl].tex=old_tex;
+    icons[0].label_key=hn("MISSING_CATEGORY");fwm_open(&m,icons,1,10,20,0);assert(fwm_sync(&m,&s));
+    assert(!s.scene.nodes[c1].visible && !s.scene.nodes[b1].visible && !s.scene.nodes[bars[0]].visible);
+    gv_screen_free(&s);fwm_destroy(&m);ug_assets_close(&a);
+    puts("player worldmap legend checks PASS");
 }
 static void worldmap_checks(void) {
     worldmap_bind_checks();
@@ -292,6 +358,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "behavior-blink")) { behavior_blink(argv[2]); return 0; }
     if (!strcmp(argv[1], "behavior-resume")) { behavior_resume(argv[2]); return 0; }
     if (!strcmp(argv[1], "worldmap")) { worldmap_checks(); return 0; }
+    if (!strcmp(argv[1], "worldmap-player") && argc>2) { worldmap_player_checks(argv[2]); return 0; }
     if (!strcmp(argv[1], "checks")) { focused_checks(); return 0; }
     if (!strcmp(argv[1], "options")) { options_checks(); return 0; }
     if (!strcmp(argv[1], "correction")) { correction_vector(atoi(argv[2])); return 0; }

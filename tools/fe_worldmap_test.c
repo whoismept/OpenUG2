@@ -77,7 +77,9 @@ int main(void){
  g.found[2]=1;
  assert(fwm_city_icons(snapshot,8,shops,2,&g,&career,offered,pos,5)==3);
  assert(snapshot[0].kind==FWM_ICON_SHOP && snapshot[0].x==10);
+ assert(snapshot[0].label_key==shop_hash("MINIMAP_BODY"));
  assert(snapshot[1].id==123 && snapshot[1].x==1 && snapshot[1].y==2);
+ assert(snapshot[1].label_key==shop_hash("QR_SPRINT") && snapshot[2].label_key==shop_hash("QR_URL"));
  assert(snapshot[1].texture_key==shop_hash("MODE_ICON_SPRINT"));
  assert(fwm_city_icons(snapshot,1,shops,2,&g,&career,offered,pos,5)==1);
  assert(fwm_city_icons(snapshot,8,shops,2,NULL,&career,offered,pos,5)==0);
