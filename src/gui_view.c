@@ -319,6 +319,12 @@ void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *ent
         GcSlot g = gc_slot(car, i);
         int node = v->slot[i];
         UgNode *nd = &sc->nodes[node];
+        unsigned bit = 1u << i;
+        if (v->scr->enter_done && !v->scr->exit_started && !nd->pl.running && !(v->enter_applied & bit)) {
+            /* A slot's entry fade may outlast the package's entry message. */
+            v->last_alpha[i] = -1;
+            v->enter_applied |= bit;
+        }
         nd->tex_override = entries ? entries[i].tex : 0;
         hide(sc, node, !g.visible || nd->tex_override <= 0);   /* no art: omitted, never replaced */
         ug_scene_app_set_size(sc, node, g.w, g.h);

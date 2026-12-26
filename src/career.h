@@ -166,7 +166,7 @@ static int career_path(char *out, size_t cap) {
     return 0;
 }
 
-/* Replace the previous save only after the sibling file is complete. */
+/* Written to a sibling file first, so a crash or power cut keeps the old save. */
 static int career_save(const Career *c, const char *path) {
     char tmp[1024];
     if (!c || !path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return 0;
