@@ -3073,6 +3073,26 @@ static int event_circuit(const char *troot, const char *region, int id) {
     return 0;
 }
 
+/* 1 when the region's markers hold a backward starting grid for event `id` (0x34146, as world.c reads it). Not the
+   drag strips: backward their opponents meet obstacles, or find no clear grid at all. */
+static int event_reversible(const char *troot, const char *region, int id, int kind) {
+    if (kind == N2_RACE_DRAG) return 0;
+    static char have[64]; static unsigned char *d; static long len;
+    if (strcmp(have, region)) {
+        char path[1200]; snprintf(path, sizeof path, "%s/ROUTES%s/TrackPosMarkersAll.bin", troot, region + 6);
+        free(d); len = 0; d = n2_read_file(path, &len);
+        snprintf(have, sizeof have, "%s", region);
+    }
+    N2Leaf leaf[4]; int nl = 0;
+    if (d) n2_find_leaves(d, 0, len, 0x00034146u, leaf, &nl, 4);
+    for (int l = 0; l < nl; l++)
+        for (long at = leaf[l].off + 8; at + 48 <= leaf[l].off + leaf[l].size; at += 48) {
+            uint32_t name, track; memcpy(&name, d + at + 8, 4); memcpy(&track, d + at + 36, 4);
+            if (name == 0x8f90f7bfu && track == (uint32_t)id) return 1;
+        }
+    return 0;
+}
+
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
@@ -3312,6 +3332,7 @@ int main(int argc, char **argv) {
     const char *drive_trace_path = NULL;
     const char *circuit = "ROUTESL4RF/Paths4602.bin"; int explicit_circuit = 0;
     int want_event_id = 0;   /* --event <id>: boot straight into a race event */
+    int want_backward = 0;   /* --reverse: that event the other way round */
     int map_detail_opt = 0;  /* --map-detail: 512 (retail, default), 1024, 2048 or 4096 */
     int map_cache_opt = 1;   /* --no-map-cache: bake every run */
     int vehicle_quality_explicit = 0, road_reflections_explicit = 0;  /* CLI beats saved settings */
@@ -3350,6 +3371,7 @@ int main(int argc, char **argv) {
             i++; resolution_set = 1;
         }
         else if (!strcmp(argv[i], "--car")     && i+1 < argc) { carname = argv[++i]; car_opt_set = 1; }
+        else if (!strcmp(argv[i], "--reverse")) want_backward = 1;
         else if (!strcmp(argv[i], "--event")   && i+1 < argc) want_event_id = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frames")  && i+1 < argc) { shotframes = atoi(argv[++i]); shotframes_set = 1; }
         else if (!strcmp(argv[i], "--laps")    && i+1 < argc) want_laps = atoi(argv[++i]);
@@ -5529,7 +5551,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < world.city.nev; i++) if (world.city.ev[i].id == want_event_id) wi = i;
         if (wi < 0) fprintf(stderr, "--event %d: no such race event\n", want_event_id);
         else {
-            world_race_start(&world, troot, wi, want_laps);
+            world_race_start_way(&world, troot, wi, want_laps, want_backward);
             if (rtrace) {
                 printf("RT closures: %d\n", world.city.nbar);
                 for (int b=0; b<world.city.nbar; b++)
@@ -7722,7 +7744,7 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
                 char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
                 g_career_race_ev = g_offer_ev[race_near];
                 printf("Career: offered %s\n", x->name);
                 continue;
@@ -9128,7 +9150,7 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
                 char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world.city.ev[g_offer_world[race_near]].info.name, suffix);
+                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
                 g_career_race_ev = g_offer_ev[race_near];
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 shop_open_opt = -1000;   /* once */
@@ -9141,7 +9163,7 @@ int main(int argc, char **argv) {
                 shop_notice = notice;
             } else if (race_near >= 0 && race_near < g_offer_n && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %.40s" : "STOP TO ENTER %.40s",
-                         world.city.ev[g_offer_world[race_near]].info.name);
+                         world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
                 shop_notice = notice;
             }
         }
@@ -9165,7 +9187,7 @@ int main(int argc, char **argv) {
         if (quick_start) {
             quick_start = 0;
             int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == quick_ev) wi = k;
-            if (wi >= 0 && world_race_start(&world, troot, wi, quick_race.laps + 1) > 0) {
+            if (wi >= 0 && world_race_start_way(&world, troot, wi, quick_race.laps + 1, quick_race.reverse && event_reversible(troot, trackname, quick_ev, world.city.ev[wi].info.kind)) > 0) {
                 race_place_on_grid(&world, &scene, carpos, &heading);
                 race_prepare_pending = 1; ai_race = 1; nai = 0;
                 race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
@@ -9219,7 +9241,7 @@ int main(int argc, char **argv) {
                             if (!g_gdata || !n2_event_info(g_gdata, g_glen, id, &info) || info.kind == N2_RACE_UNKNOWN || info.length <= 0) continue;
                             if (!event_region(troot, tracklist, ntrack, id, region, sizeof region)) continue;
                             quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length,
-                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill), "" };
+                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill), event_reversible(troot, region, id, info.kind), { "", "" } };
                         }
                         static ShopMenu all; shop_menu_begin(&all, 0, SHOP_CARLOT); shop_menu_category(&all, "Cars");
                         for (int k = 0; k < ncars && nquick_car < 256; k++) {
@@ -9236,10 +9258,10 @@ int main(int argc, char **argv) {
                         printf("Quick Race: %d tracks, %d cars\n", nquick_track, nquick_car);
                     }
                     int first_car = 0; for (int k = 0; k < nquick_car; k++) if (quick_car_index[k] == selcar) first_car = k;
-                    for (int k = 0; k < nquick_track; k++) {
-                        double best = lap_record(&laps, quick_track[k].id); char text[64] = "";
+                    for (int k = 0; k < 2 * nquick_track; k++) {
+                        double best = lap_record(&laps, quick_track[k/2].id + (k & 1) * LAP_BACKWARD); char text[64] = "";
                         if (best > 0) hud_race_time(best, text);
-                        snprintf(quick_track[k].best, sizeof quick_track[k].best, "%.15s", text);
+                        snprintf(quick_track[k/2].best[k & 1], sizeof quick_track[0].best[0], "%.15s", text);
                     }
                     quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
@@ -10563,8 +10585,9 @@ int main(int argc, char **argv) {
         {   /* the player's lap records; drifting is scored instead */
             const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
-            if (lap > 0 && lap_record_offer(&laps, world.city.ev[R->ev].id, lap)) {
-                printf("lap record: track %d, %.2f s\n", world.city.ev[R->ev].id, lap);
+            int record = lap > 0 ? world.city.ev[R->ev].id + (world.city.ev[R->ev].backward ? LAP_BACKWARD : 0) : 0;
+            if (lap > 0 && lap_record_offer(&laps, record, lap)) {
+                printf("lap record: track %d, %.2f s\n", record, lap);
                 if (laps_writable) { cam_mkdir_parents(laps_file); if (!lap_records_save(&laps, laps_file)) fprintf(stderr, "Laps: could not write %s\n", laps_file); }
             }
         }
