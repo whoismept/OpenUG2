@@ -2,6 +2,7 @@
  * extracted verbatim from the original monolithic main.c; the parsing logic
  * (nfsu2.h) is untouched ground truth. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <limits.h>
@@ -17,6 +18,7 @@
 typedef struct { uint32_t shader; UG2WorldPipelines world; UG2CarPipelines car;
                  UG2EffectPipelines effect; UG2OverlayPipelines overlay; } ShaderPipelines;
 static const ShaderPipelines *pipelines_of(const RProg *r);
+static void pipelines_forget(RhiShader shader);
 static RhiPipelineDesc world_pipeline_desc(RhiShader shader);   /* below */
 
 /* World glows use world coordinates, never the preceding car/smoke matrix.
@@ -486,8 +488,13 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
 void free_car_environment(CarEnvironment *s) {
     rhi_texture_destroy(s->depth);
     for(int t=0;t<2;t++)rhi_texture_destroy(s->cube[t]);
+    pipelines_forget(s->capture.shader);
     rhi_shader_destroy(s->capture.shader);
     memset(s,0,sizeof *s);
+}
+
+void reset_car_environment(CarEnvironment *s) {
+    s->ready=s->face=s->failed=s->ticks=0;
 }
 
 int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
@@ -1757,13 +1764,33 @@ void render_effect_pipelines(const RProg *r, UG2EffectPipelines *p) {
     p->rain = rhi_pipeline_create(&d);
 }
 
-/* Two shaders use helpers (main view and environment capture). */
+/* Entries stay at stable addresses until their shader is destroyed. */
+typedef struct PipelineEntry {
+    ShaderPipelines value;
+    struct PipelineEntry *next;
+} PipelineEntry;
+static PipelineEntry *shader_pipelines;
+
+static void pipelines_forget(RhiShader shader) {
+    PipelineEntry **p = &shader_pipelines;
+    while (*p) {
+        PipelineEntry *entry = *p;
+        if (shader.id && entry->value.shader == shader.id) {
+            *p = entry->next; free(entry); return;
+        }
+        p = &entry->next;
+    }
+}
+
 static const ShaderPipelines *pipelines_of(const RProg *r) {
-    static ShaderPipelines cache[4];
-    static int count, next;
-    for (int i = 0; i < count; i++)
-        if (cache[i].shader == r->shader.id) return &cache[i];
-    int slot = count < 4 ? count++ : (next++ & 3);
+    PipelineEntry *entry;
+    for (entry = shader_pipelines; entry; entry = entry->next)
+        if (entry->value.shader == r->shader.id) return &entry->value;
+    entry = (PipelineEntry *)calloc(1, sizeof *entry);
+    if (!entry) abort();
+    entry->next = shader_pipelines; shader_pipelines = entry;
+    ShaderPipelines *cache = &entry->value;
+    int slot = 0;
     cache[slot].shader = r->shader.id;
     render_world_pipelines(r, &cache[slot].world);
     render_car_pipelines(r, &cache[slot].car);
