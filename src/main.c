@@ -51,6 +51,7 @@
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
+#include "boot_sequence.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
@@ -7420,6 +7421,8 @@ int main(int argc, char **argv) {
     int gear_changing = 0;                /* host gear-change interval, for the HUD (F1) */
     float menuspin = 0.0f;   /* orbit-camera angle on the menu screen */
     int running = 1, shotframe = 0, final_status = 0;
+    if (menu_wanted && menu_screen_opt < 0 && !menu_keys_opt)
+        running = boot_sequence_play(dataroot, adev);
     int pending_car = -1, pending_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
