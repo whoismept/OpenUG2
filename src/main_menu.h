@@ -32,7 +32,7 @@ typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
                MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP } MmScreen;
-typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE } MmAction;
+typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE, MM_FREE_RUN } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
 typedef struct {
@@ -58,7 +58,7 @@ int  main_menu_available(const MainMenu *m);        /* its packages, art and fon
 /* Opens on `first`. `saved_career`: a career is saved, so the career screen offers Resume Career and
  * a new career asks before it overwrites the save. */
 void main_menu_open(MainMenu *m, MmScreen first, int saved_career);
-/* The tracks and cars of Quick Race (borrowed); without both its entry stays disabled. `car` is the car the
+/* The tracks and cars of Quick Race (borrowed); races need both. `car` is the car the
  * car screen opens on. Call before main_menu_open. */
 void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car);
 void main_menu_set_race(MainMenu *m, MmRace *race);   /* lent by the host, edited in place; without it the option screens are left out */
@@ -68,6 +68,8 @@ int  main_menu_track(const MainMenu *m);            /* the chosen track's id, 0 
 int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */
 void main_menu_close(MainMenu *m);
+/* Free Run holds the menu open and ignores input until the host acknowledges it. */
+void main_menu_free_run_result(MainMenu *m, int success);
 void main_menu_key(MainMenu *m, int key);
 /* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it.
  * Returns 1 when the menu used the click (under the option screens the rest is theirs). */
@@ -75,7 +77,7 @@ int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
 /* Advances the screens; returns what the player chose. The menu has closed for every action except the
- * two of the option screens: MM_OPEN_OPTIONS (open them) and MM_OPTIONS_BACK (the bar's Back: one back). */
+ * options and MM_FREE_RUN, which stays open until main_menu_free_run_result. */
 MmAction main_menu_update(MainMenu *m, float seconds);
 void main_menu_draw(MainMenu *m, int width, int height);
 const char *main_menu_status(const MainMenu *m);
