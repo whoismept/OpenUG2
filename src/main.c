@@ -48,6 +48,7 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
+#include "career_messages.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
@@ -7764,6 +7765,8 @@ int main(int argc, char **argv) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
                     pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
+                    pause_menu_set_messages(pause_menu, career_on && !quick_ev ? &career : NULL,
+                        g_career_data_ok ? &g_career_data : NULL, career_writable ? career_file : NULL);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
@@ -9092,7 +9095,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && g_dbg.car_name[0] && !career_has_nonmessage_ownership(&career)) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9363,6 +9366,9 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
+                shop_prices_load(dataroot);
+                ShopProgress message_progress = shop_progress_of(&career);
+                career_messages_deliver(&career, &g_career_data, &message_progress, 1);
                 if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
                 if (g_garage_on) { garage_new(&g_garage);
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
@@ -10638,6 +10644,7 @@ int main(int argc, char **argv) {
                         char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
                         career_grant(&career, key);
                         ShopProgress after = shop_progress_of(&career);
+                        career_messages_deliver(&career, &g_career_data, &after, 0);
                         printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
                         if (pay < 0) pay = 0;
                         g_offer_dirty = 1;

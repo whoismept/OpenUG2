@@ -82,6 +82,7 @@ int pe_build(const PauseContext *c, PauseEntry out[PE_MAX]) {
 
 const char *pe_id_name(PeId id) {
     switch (id) {
+    case PE_SMS: return "sms";
     case PE_EXPLORE_FREE: return "explore_free";
     case PE_FREE_RUN: return "free_run";
     case PE_GARAGE: return "garage";
@@ -99,6 +100,7 @@ const char *pe_id_name(PeId id) {
 }
 const char *pe_action_name(PeAction a) {
     switch (a) {
+    case PE_ACT_OPEN_SMS: return "open:UI_SMS_Mailbox.fng";
     case PE_ACT_RESUME_EXPLORE: return "resume_explore";
     case PE_ACT_RESUME_RACE: return "resume_race";
     case PE_ACT_OPEN_OPTIONS: return "open:UI_PauseOptionsMain.fng";
