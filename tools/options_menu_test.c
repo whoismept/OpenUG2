@@ -874,30 +874,82 @@ static void test_host_rows(void) {   /* Quick Race's option screens */
     CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
 }
 
+static void test_window_sizes(void) {
+    Fx f; fx_open(&f, OM_CTX_INGAME, 0);
+    static const OmText size[3] = { { 0, "640x480" }, { 0, "1920x1080" }, { 0, "2560x1440" } };
+    int sel = 1;
+    const OmHostRow row = { 0xA9A76BBAu, "Resolution", size, 3, &sel };
+    int retail = f.g.v[ST_GFX_RESOLUTION];
+    f.cfg.resolution = &row;
+    om_open(&f.m, &f.cfg, &f.g, &f.caps, &f.store, 0);
+    CHECK(!strcmp(om_row_value_text(&f.m, 0, NULL), "1920x1080"), "Display shows the window's own size");
+    om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_RIGHT);
+    CHECK(sel == 2, "the largest size is the end");
+    om_input(&f.m, OM_IN_ACCEPT);
+    CHECK(sel == 2 && f.g.v[ST_GFX_RESOLUTION] == retail, "Accept does nothing; the retail value is left alone");
+    fx_close(&f);
+}
+
+static void test_profile_pages(void) {
+    Fx f; fx_open(&f, OM_CTX_INGAME, 0);
+    static StProfile p; st_profile_defaults(&p, 1);
+    int camera = 3;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "without a profile Audio stays inert");
+    f.cfg.profile = &p; f.cfg.camera = &camera;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_AUDIO && om_row_count(&f.m) == 4 && om_row(&f.m, 0)->kind == OM_ROW_SLIDER, "Audio opens with its sliders");
+    CHECK(om_row_value(&f.m, 0) == 20 && om_row_fill(&f.m, 0) == 1.0f && !om_row_value_text(&f.m, 0, NULL), "Master Volume 1.0 fills the bar");
+    om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.audio.master == 1.0f, "a slider stops at its end");
+    om_input(&f.m, OM_IN_LEFT);
+    CHECK(fabsf(p.audio.master - 0.95f) < 1e-6f && p.audio.sfx == 1.0f, "one step is 0.05, at once and only there");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE, "leaving asks once for a save");
+    press(&f, OM_IN_RIGHT, 2); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_GAMEPLAY && om_row_count(&f.m) == 3 && !strcmp(om_row_value_text(&f.m, 0, NULL), "KM/H"), "Gameplay lists units and map modes");
+    om_input(&f.m, OM_IN_ACCEPT); om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.gameplay.speedo_units == 0 && p.gameplay.race_map_mode == 0 && p.gameplay.explore_map_mode == 2, "units flip; Rotate comes round to Off");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
+    om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 6 && !strcmp(om_row_value_text(&f.m, 5, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 5); om_input(&f.m, OM_IN_LEFT);
+    CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
+    om_input(&f.m, OM_IN_START); settle(&f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
+    fx_close(&f);
+}
+
 static void test_rear_mirror_setting(void) {
-    for(int ctx=OM_CTX_FRONTEND;ctx<=OM_CTX_INGAME;ctx++)for(int mouse=0;mouse<2;mouse++) {
-        Fx f;fx_open(&f,(OmContext)ctx,0);
-        StProfile profile;st_profile_defaults(&profile,0);
-        CHECK(profile.gameplay.rearview_mirror==1,"mirror follows profile default On");
-        StGameplay original=profile.gameplay;StGraphics graphics=f.g;
-        int mouse_value=0;f.cfg.gameplay=&profile.gameplay;
-        f.cfg.mouse_look=mouse?&mouse_value:NULL;
-        if(ctx==OM_CTX_INGAME)om_open_hub(&f.m,&f.cfg,&f.g,&f.caps,&f.store);
-        else om_open_frontend_hub(&f.m,&f.cfg,&f.g,&f.caps,&f.store);
-        press(&f,OM_IN_RIGHT,2);om_input(&f.m,OM_IN_ACCEPT);settle(&f);
-        CHECK(om_screen(&f.m)==OM_SCREEN_GAMEPLAY,"Gameplay opens with borrowed settings");
-        CHECK(om_row_count(&f.m)==1+mouse && om_row(&f.m,0)->id==OM_ID_REAR_MIRROR,"mirror row precedes optional mouse row");
-        CHECK(om_row_value(&f.m,0)==1 && !strcmp(om_row_value_text(&f.m,0,NULL),"On"),"profile On shown");
-        om_input(&f.m,OM_IN_LEFT);
-        CHECK(!profile.gameplay.rearview_mirror && !strcmp(om_row_value_text(&f.m,0,NULL),"Off"),"Left disables borrowed mirror field");
-        om_input(&f.m,OM_IN_RIGHT);CHECK(profile.gameplay.rearview_mirror==1,"Right enables mirror");
-        om_input(&f.m,OM_IN_ACCEPT);CHECK(!profile.gameplay.rearview_mirror,"Accept disables mirror");
-        original.rearview_mirror=0;
-        CHECK(!memcmp(&profile.gameplay,&original,sizeof original) && !memcmp(&f.g,&graphics,sizeof graphics) && !mouse_value,"mirror changes only its existing gameplay byte");
-        om_input(&f.m,OM_IN_BACK);settle(&f);
-        om_input(&f.m,OM_IN_ACCEPT);settle(&f);
-        CHECK(om_screen(&f.m)==OM_SCREEN_GAMEPLAY && !om_row_value(&f.m,0),"reopening preserves chosen setting");
-        CHECK(f.m.registry_writes==0,"gameplay setting does not write graphics store");
+    for (int ctx = OM_CTX_FRONTEND; ctx <= OM_CTX_INGAME; ctx++) {
+        Fx f; fx_open(&f, (OmContext)ctx, 0);
+        StProfile profile; st_profile_defaults(&profile, 0);
+        StGameplay before = profile.gameplay; StGraphics graphics = f.g;
+        int mouse = 0, camera = 1;
+        f.cfg.profile = &profile; f.cfg.mouse_look = &mouse; f.cfg.camera = &camera;
+        if (ctx == OM_CTX_FRONTEND) om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        press(&f, OM_IN_RIGHT, 3); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER, "Player opens");
+        int row = -1;
+        for (int i = 0; i < om_row_count(&f.m); i++) if (om_row(&f.m, i)->label_key == 0x85A6CE05u) row = i;
+        CHECK(row >= 0, "mirror appears on Player");
+        if (row >= 0) {
+            press(&f, OM_IN_DOWN, row);
+            CHECK(profile.gameplay.rearview_mirror == 1, "mirror defaults on");
+            om_input(&f.m, OM_IN_LEFT); CHECK(!profile.gameplay.rearview_mirror, "left disables mirror");
+            om_input(&f.m, OM_IN_RIGHT); CHECK(profile.gameplay.rearview_mirror, "right enables mirror");
+            om_input(&f.m, OM_IN_ACCEPT); CHECK(!profile.gameplay.rearview_mirror, "accept disables mirror");
+            before.rearview_mirror = 0;
+            CHECK(!memcmp(&profile.gameplay, &before, sizeof before) && !memcmp(&f.g, &graphics, sizeof graphics) && !mouse && camera == 1,
+                  "mirror changes only the profile mirror field");
+            om_input(&f.m, OM_IN_BACK); settle(&f);
+            CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE,
+                  "leaving Player requests one profile save");
+        }
         fx_close(&f);
     }
 }
@@ -915,7 +967,9 @@ int main(int argc, char **argv) {
     test_frontend_hub();
     test_mouse_look_setting();
     test_host_rows();
+    test_profile_pages();
     test_rear_mirror_setting();
+    test_window_sizes();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }
