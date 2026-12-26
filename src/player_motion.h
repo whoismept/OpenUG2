@@ -10,4 +10,9 @@ static inline int player_motion_tick(PlayerMotion *s,int active,int placed,int r
     if(active && requested)s->awaiting_drive=0;
     return active && !s->awaiting_drive;
 }
+static inline int player_countdown_rev(int race_state,int preparing,int requested,int ready,
+                                      int stage1_active,int source_valid,int frozen) {
+    return race_state==0 && !preparing && requested && ready &&
+        (stage1_active || source_valid) && !frozen;
+}
 #endif

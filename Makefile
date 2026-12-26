@@ -751,6 +751,12 @@ drive-stage5-test: tools/drive_stage5_test.c tools/drive_stage4_test.c tools/dri
 	./build/drive_stage5_test
 .PHONY: drive-stage5-test
 
+countdown-test: tools/countdown_test.c tools/drive_stage5_test.c tools/drive_stage1_test.c src/player_motion.h src/body_response.c src/drive_contact.c src/contact.c src/drive_stage1.c src/drivetrain.c src/braking.c src/lateral.c src/resistance.c src/physics.c $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/countdown_test.c src/body_response.c src/drive_contact.c src/contact.c src/drive_stage1.c src/drivetrain.c src/braking.c src/lateral.c src/resistance.c src/physics.c -o build/countdown_test -lm
+	./build/countdown_test
+.PHONY: countdown-test
+
 drive-trace-test: tools/drive_trace_test.c src/drive_trace.h $(HDRS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/drive_trace_test.c -o build/drive_trace_test -lm

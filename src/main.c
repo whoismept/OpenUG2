@@ -7339,7 +7339,7 @@ int main(int argc, char **argv) {
     if(race_prepare_pending && !sstatic && !capture_policy.freeze_motion) {
         ai_race=1;nai=0;race_state=0;
     }
-    int racetimer = 0, finish_place = 0;
+    int racetimer = 0, finish_place = 0, start_settle=0;
     HudRaceClock hud_race_clock={0};
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
@@ -9648,17 +9648,28 @@ int main(int argc, char **argv) {
         int player_motion_allowed=player_motion_tick(&player_motion,race_state==1,
             player_placed,throttle>0 || throttle<0);
         player_placed=0;
+        int start_rev=player_countdown_rev(race_state,race_prepare_pending,g_stage1_requested,
+            g_stage1.ready,stage1_active,g_vehicle_source_valid,sstatic || capture_policy.freeze_motion);
+        g_stage1.start_hold=start_rev;
+        if(start_rev && stage1_active)start_settle=1;
+        if(player_motion_allowed || race_state>1)start_settle=0;
+        int hold_settle=stage1_active && race_state==1 && start_settle && !player_motion_allowed;
         if(!player_motion_allowed) {
-            throttle=steer=steer_filtered=0;handbrake=1;
+            throttle=start_rev && driving_keys?fmaxf(0,cx_throttle(&g_cx,ks)):0;
+            steer=steer_filtered=0;handbrake=1;
             vel[0]=vel[1]=speed=0;
-            if(g_stage1.dynamic_initialized || g_stage1.prepared)
+            if(!start_rev && !hold_settle && (g_stage1.dynamic_initialized || g_stage1.prepared))
                 stage1_drive_reset(&g_stage1,vel,heading);
+        }
+        if(start_rev && !stage1_active) {
+            float p[3]={carpos[0],carpos[1],carpos[2]},v[2]={0,0},h=heading,s=0;
+            stage1_drive_step(&g_stage1,p,v,&h,&s,throttle,0,1,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
         }
         float drive_trace_incoming[3];
         memcpy(drive_trace_incoming,g_stage1.body.force,sizeof drive_trace_incoming);
         float drive_trace_ground_fraction=1;
         float dmag = 0.0f, load_lat = 0.0f;
-        if (player_motion_allowed && !sstatic && !capture_policy.freeze_motion) {
+        if ((player_motion_allowed || hold_settle || (start_rev && stage1_active)) && !sstatic && !capture_policy.freeze_motion) {
             float oldvx = vel[0], oldvy = vel[1];
             if(g_vehicle_source_valid)
                 g_vehicle=phys_vehicle_from_source(&g_vehicle_source,
@@ -9717,10 +9728,9 @@ int main(int argc, char **argv) {
         }
         float nf[2] = { cosf(heading), sinf(heading) }, nr[2] = { nf[1], -nf[0] };
         /* engine note: 6-speed virtual gearbox drives RPM + load; shifts cut
-           the throttle for 150ms and let the revs sag (idles during the
-           countdown, since throttle is locked out until GO). */
+           the throttle for 150ms and let the revs sag. */
         { float sp = (speed < 0 ? -speed : speed) / PHYS_MAXSPD;
-          if(stage1_active) {
+          if(stage1_active || start_rev) {
               stage1_presentation(&g_stage1,&gear,&gear_changing);
           } else if(drag_active && g_vehicle_source_valid) {
               gear=drag_gear.gear;g_engine.target_rpm=drag_gear.rpm;g_engine.load=fmaxf(0,throttle);
@@ -13075,7 +13085,7 @@ int main(int argc, char **argv) {
             hud_host_shift(&hs,drag_hud?g_vehicle_source.redline_rpm:ENG_UPSHIFT_RPM,drag_hud);
             hs.gear = gear;
             hs.gear_change_in_progress = (unsigned char)gear_changing;
-            if(stage1_active) {
+            if(stage1_active || g_stage1.start_hold) {
                 hs.rpm_redline=g_stage1.drivetrain.car.shift_rpm;
                 hs.rpm_maximum=g_stage1.drivetrain.car.max_rpm;
                 hud_host_shift(&hs,g_stage1.drivetrain.car.shift_rpm,0);
@@ -13141,7 +13151,7 @@ int main(int argc, char **argv) {
                     if (ev >= 0 && ev < world.city.nev) hs.race_event_id = world.city.ev[ev].id;
                     hs.race_kind=wr->kind;hs.drift_score=wr->drift.bank;hs.drift_chain=wr->drift.chain;
                     hs.drift_angle=wr->drift.angle;
-                    if(wr->kind==N2_RACE_DRAG && g_vehicle_source_valid) {
+                    if(wr->kind==N2_RACE_DRAG && g_vehicle_source_valid && !g_stage1.start_hold) {
                         hs.rpm=drag_gear.rpm;hs.rpm_redline=g_vehicle_source.redline_rpm;hs.gear=drag_gear.gear;
                         hs.rpm_maximum=g_vehicle_source.limiter_rpm;
                         hs.engine_heat=drag_gear.heat;hs.engine_failed=wr->failed==1;

@@ -247,6 +247,7 @@ float stage1_drive_step(Stage1Drive *s,float pos[3],float vel[2],float *heading,
     DrvInput input={.throttle=braking||handbrake?0:fabsf(pedal),
         .brake=braking?fabsf(pedal):0,.handbrake=handbrake?1:0,
         .gear_cmd=s->reverse?DRV_GEAR_R:DRV_CMD_AUTO};
+    if(s->start_hold){s->reverse=0;input=stage1_start_hold_input(d,pedal);}
     unsigned mask=ride?ride->contact_mask:0;
     ResInput *r=&s->resistance_input;
     res_frame_inputs(r,s->state_code,s->alternate_movement,s->disable_stabilize,mask,s->body_surface);
