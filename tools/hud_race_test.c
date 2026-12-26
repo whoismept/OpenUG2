@@ -35,9 +35,11 @@ static void fields(void) {
     s.racing=1;s.position=2;s.cars=4;
     assert(hud_race_text(&s,HR_POSITION,out)&&!strcmp(out,"2"));
     assert(hud_race_text(&s,HR_ORDINAL,out)&&!strcmp(out,"nd"));
+    s.hide_position=1;assert(!hud_race_text(&s,HR_POSITION,out)&&!hud_race_text(&s,HR_CARS,out));s.hide_position=0;
     s.position=11;s.cars=12;assert(hud_race_text(&s,HR_ORDINAL,out)&&!strcmp(out,"th"));
     s.position=13;s.cars=12;assert(!hud_race_text(&s,HR_POSITION,out));
     s.circuit=1;s.lap=2;s.laps=3;assert(hud_race_text(&s,HR_LAP,out)&&!strcmp(out,"2"));
+    s.hide_laps=1;assert(!hud_race_text(&s,HR_LAP,out)&&!hud_race_text(&s,HR_LAPS,out)&&hud_race_text(&s,HR_POSITION,out)==0);s.hide_laps=0;
     s.lap=4;assert(hud_race_text(&s,HR_LAP,out)&&!strcmp(out,"3"));
     s.circuit=0;s.sprint_progress=.426f;
     assert(hud_race_text(&s,HR_LAP_LABEL,out)&&!strcmp(out,"Complete"));

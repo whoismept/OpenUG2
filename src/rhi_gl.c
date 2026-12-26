@@ -220,6 +220,8 @@ RhiResult rhi_device_create(const RhiDeviceDesc *desc) {
     return RHI_OK;
 }
 
+void rhi_set_vsync(int on) { if (g_rhi.context) SDL_GL_SetSwapInterval(on ? 1 : 0); }
+
 void rhi_device_destroy(void) {
     if (!g_rhi.context) return;
     SDL_GL_DeleteContext(g_rhi.context);

@@ -67,6 +67,11 @@ career-test: tools/career_test.c src/career.h
 
 SRC += src/lap_knockout.c
 HDRS += src/lap_knockout.h src/lap_knockout_host.h
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build

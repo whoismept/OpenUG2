@@ -17,6 +17,8 @@ typedef struct HudMapIcon { float xy[2]; RhiTexture texture; float rgb[3]; } Hud
 typedef struct {
     /* Approved bounded HUD inputs; map axes are translated at this boundary. */
     int skin_index, hide_map, hide_gauge;
+    int hide_position, hide_laps, hide_score;   /* the Player options, race HUD only */
+    int map_static;          /* north stays up and the player's arrow turns (Static map mode) */
     int career_context, suppress_cash;
     int map_heading_explicit;
     double map_heading_clockwise, map_window_world;
