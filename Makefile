@@ -110,17 +110,19 @@ check-gl:
 # names src_world_debug_120_vert / _frag (+ *_len). Regenerated when either
 # shader changes; a build-time artifact (gitignored, not committed).
 GEN := src/generated_world_debug_shaders.h src/generated_shaders.h
+# Written beside the target and renamed at the end, so a failing xxd stops the build
+# instead of leaving a partial header that looks up to date.
 src/generated_world_debug_shaders.h: src/world_debug_120.vert src/world_debug_120.frag
-	@echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" > $@
-	@xxd -i src/world_debug_120.vert >> $@
-	@xxd -i src/world_debug_120.frag >> $@
+	@( echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" && \
+	   xxd -i src/world_debug_120.vert && xxd -i src/world_debug_120.frag ) > $@.tmp && mv $@.tmp $@ || { rm -f $@.tmp; exit 1; }
 # Renderer shader sources (src/shaders/), embedded the same way: arrays named
 # src_shaders_<file>_<ext> (+ *_len), not NUL-terminated. Made static const so
 # more than one file can include the header.
 SHADERS := $(sort $(wildcard src/shaders/*.vert src/shaders/*.frag))
 src/generated_shaders.h: $(SHADERS)
-	@echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" > $@
-	@for f in $(SHADERS); do xxd -i $$f | sed 's/^unsigned/static const unsigned/' >> $@; done
+	@( echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" && \
+	   for f in $(SHADERS); do xxd -i $$f || exit 1; done ) > $@.raw && \
+	 sed 's/^unsigned/static const unsigned/' $@.raw > $@.tmp && mv $@.tmp $@ && rm -f $@.raw || { rm -f $@.raw $@.tmp; exit 1; }
 
 ifneq ($(WINDOWS),)
 # Preserve explicit `make nfsu2` calls while tracking the actual .exe output.
