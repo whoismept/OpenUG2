@@ -19,6 +19,13 @@
 
 enum { SHOP_BODY, SHOP_SPECIALTIES, SHOP_GRAPHICS, SHOP_PERFORMANCE, SHOP_CARLOT, SHOP_GARAGE, SHOP_KINDS };
 
+/* The car to load when the lot or the safe house closes: the last one bought or selected, else the one the
+ * player came in. -1 when it is already there. Looking at a car does not choose it. */
+static inline int shop_car_on_close(int entry, int chosen, int committed, int current, int pending) {
+    int target = chosen ? committed : entry;
+    return target >= 0 && (target != current || (pending >= 0 && pending != target)) ? target : -1;
+}
+
 typedef struct { const char *token, *label, *icon; float rgb[3]; } ShopKindInfo;
 static const ShopKindInfo shop_kinds[SHOP_KINDS] = {
     { "BODY",        "BODY SHOP",        "SHOP_ICON_BODY",        { 0.35f, 0.90f, 0.45f } },
@@ -253,6 +260,12 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 /* What buying an item does; main.c applies it. */
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
        SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL, SHOP_DO_DYNO };
+
+/* An owned car can be on show without being the chosen one, so accepting it always counts. */
+static inline int shop_choice_already_fitted(int action, int fitted) {
+    return action != SHOP_DO_CAR && fitted;
+}
+
 /* Car Specialties beyond trunk audio and neon: item.a is the SPEC_* slot, item.b its option (0 stock). */
 enum { SPEC_HEADLIGHT, SPEC_HYDRAULICS, SPEC_DOORS, SPEC_PURGE, SPEC_TINT, SPEC_COUNT };
 
@@ -296,6 +309,7 @@ typedef struct { char title[40]; int first, count; char icon[24]; int cam; } Sho
 
 typedef struct {
     int open, site, kind;
+    int free;            /* the front end's Customize: nothing is sold, so no prices */
     int first_car;       /* car lot of the career's opening: a free first car, and no leaving without one */
     int ncat, nitem;
     ShopCategory cat[SHOP_MAX_CATS];
@@ -525,6 +539,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
             for (long r = 0; r + 136 <= nev && c->nev < SHOP_CAREER_EVENTS; r += 136) {
                 const unsigned char *b = ev + r;
                 ShopCareerEvent *x = &c->ev[c->nev];
+                memset(x, 0, sizeof *x);   /* a row that was not kept leaves nothing behind */
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
