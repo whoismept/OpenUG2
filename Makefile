@@ -65,6 +65,11 @@ career-test: tools/career_test.c src/career.h
 	./build/career_test build
 .PHONY: career-test
 
+shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
+	./build/shop_car_choice_test
+.PHONY: shop-car-choice-test
 race-caption-test: tools/race_caption_test.c src/world.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
