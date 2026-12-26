@@ -56,8 +56,8 @@ void sfg_render(SfxGame *g, const SfgInput *in, int16_t *out, int n)
         /* Cycle through decodable clips without inventing material or severity
          * assignments. Preserve recorded pitch; cap peak gain at .4. */
         sfx_play(g->mix, &g->impact[g->next],
-                 .4f * master * clamp01(in->hit / .45f), 1.0f, 0);
+                 .4f * clamp01(in->hit / .45f), 1.0f, 0);
         g->next = (g->next + 1) % g->count;
     }
-    sfx_mix_s16(g->mix, out, n);
+    sfx_mix_s16_gain(g->mix, out, n, master);
 }

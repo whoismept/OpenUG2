@@ -32,6 +32,17 @@ int main(int argc, char **argv) {
         audio_race_start(device, root);
         int16_t out[4096];
         g_engine.master_volume = g_road_vol = g_skid = g_scrape = 0;
+        /* Master and effects scale newly started and already playing hits. */
+        g_vol_master = .5f; g_vol_sfx = .5f; g_hit = .45f;
+        audio_cb(NULL, (Uint8 *)out, 128 * (int)sizeof *out);
+        assert(out[0] == 819);
+        g_vol_sfx = 1.0f;
+        audio_cb(NULL, (Uint8 *)out, 128 * (int)sizeof *out);
+        assert(out[0] == 1638);
+        g_vol_master = 0.0f;
+        audio_cb(NULL, (Uint8 *)out, 128 * (int)sizeof *out);
+        assert(out[0] == 0);
+        g_vol_master = g_vol_sfx = 1.0f;
         g_hit = .45f;
         audio_cb(NULL, (Uint8 *)out, sizeof out);
         /* First fixture clip is constant +8192; host policy gain is .4. */

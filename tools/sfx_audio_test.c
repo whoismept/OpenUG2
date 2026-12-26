@@ -36,9 +36,14 @@ int main(int argc,char **argv) {
         g_engine.target_rpm = 3000;
         g_engine.current_rpm = 1000;
         float rpm = g_engine.current_rpm;
+        g_vol_master = .5f; g_vol_sfx = .5f;
         gui_nav_notify(i);
         audio_cb(NULL,(Uint8 *)out,sizeof out);
-        assert(out[0] == first_sample[i] && g_engine.current_rpm == rpm);
+        assert(abs(out[0] - first_sample[i] / 4) <= 1 && g_engine.current_rpm == rpm);
+        g_vol_master = 0;
+        audio_cb(NULL,(Uint8 *)out,sizeof out);
+        for (int k=0;k<128;k++) assert(out[k] == 0);
+        g_vol_master = g_vol_sfx = 1;
         assert(SDL_GetAudioDeviceStatus(device) == SDL_AUDIO_PAUSED);
         SDL_PauseAudioDevice(device,0);
         assert(SDL_GetAudioDeviceStatus(device) == SDL_AUDIO_PLAYING);

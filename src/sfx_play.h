@@ -63,5 +63,7 @@ int  sfx_active(const SfxPlayer *p, int voice);                  /* 1 while play
 
 /* ADD the mix of all voices into out[0..n) (mono s16), with saturation, never overwrite. */
 void sfx_mix_s16(SfxPlayer *p, int16_t *out, int n);
+/* As above, applying a bus gain to every active voice. */
+void sfx_mix_s16_gain(SfxPlayer *p, int16_t *out, int n, float gain);
 
 #endif /* SFX_PLAY_H */

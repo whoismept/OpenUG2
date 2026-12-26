@@ -15,6 +15,7 @@
 static SfxFe *menu_sounds;
 static SDL_AudioDeviceID menu_device;
 static int engine_paused;
+static float menu_gain = 1.0f;
 
 static void menu_event(void *user, int event) {
     static const int map[] = { SFX_FE_MOVE, SFX_FE_ACCEPT, SFX_FE_BACK, SFX_FE_ERROR };
@@ -31,6 +32,7 @@ void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
     if (!sounds) return;
     SDL_LockAudioDevice(device);
     menu_sounds = sounds;
+    menu_gain = 1.0f;
     menu_device = device;
     SDL_UnlockAudioDevice(device);
     gui_nav_set_hook(menu_event, NULL);
@@ -39,7 +41,7 @@ void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
 void audio_menu_volume(float gain) {
     if (!menu_device) return;
     SDL_LockAudioDevice(menu_device);
-    sfx_fe_set_volume(menu_sounds, gain);
+    menu_gain = !(gain >= 0.0f) ? 0.0f : gain > 1.0f ? 1.0f : gain;
     SDL_UnlockAudioDevice(menu_device);
 }
 
@@ -99,6 +101,7 @@ EngineSynthState g_engine = {
                { ENG_FIRE_HZ(7000.0f), 0, 0 } },
 };
 volatile float g_road_vol = 0.0f;
+volatile float g_vol_master = 1.0f, g_vol_engine = 1.0f, g_vol_tire = 1.0f, g_vol_sfx = 1.0f;
 volatile float g_hit = 0.0f;
 volatile float g_skid = 0.0f;
 volatile float g_scrape = 0.0f;
@@ -477,6 +480,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
     float new_hit = g_hit;
     if (race_sounds) hit = g_hit = 0.0f;
+    float vol = g_vol_master, vol_eng = g_vol_engine, vol_tire = g_vol_tire, vol_sfx = g_vol_sfx;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */
@@ -639,18 +643,19 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         hit_lp+=(frand()-hit_lp)*.08f;
         float thud = hit_lp * hit; hit *= 0.9985f;
         scrape+=(wall-scrape)*.0005f;scrape_lp+=(nz-scrape_lp)*.03f;
-        float s = eng + env + scr + thud*.8f + scrape_lp*scrape;
+        float s = (eng*vol_eng + (env + scr)*vol_tire + (thud*.8f + scrape_lp*scrape)*vol_sfx) * vol;
         int v = (int)(s * 11000.0f);
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
-    SfgInput effects = { new_hit, 1.0f };
+    SfgInput effects = { new_hit, vol * vol_sfx };
     sfg_render(race_sounds, &effects, out, n);
 }
 
 static void audio_cb(void *ud, Uint8 *stream, int len) {
     if (engine_paused) memset(stream, 0, (size_t)len);
     else driving_audio_cb(ud, stream, len);
+    sfx_fe_set_volume(menu_sounds, menu_gain * g_vol_master * g_vol_sfx);
     sfx_fe_render(menu_sounds, (int16_t *)stream, len / 2);
 }
 
