@@ -1,5 +1,7 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
+#include "music_player.h"
+
 #include <assert.h>
 #include <math.h>
 #include <ctype.h>
@@ -7,6 +9,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static MusicPlayer *g_music;
+void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
+{
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    g_music = music;
+    SDL_UnlockAudioDevice(device);
+}
 
 /* band center RPMs (idle / powerband / scream) */
 static const float ENG_CENTER[3] = { 1500.0f, 4000.0f, 7000.0f };
@@ -566,6 +577,7 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+    music_player_render(g_music, out, n);
 }
 
 /* asserts the crossfade math: pure bands at the centers, 50/50 at the
