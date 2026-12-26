@@ -2,6 +2,7 @@
  * loaded package, its icon carousel is bound by the authored object names and the state machine
  * (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "shop_ui.h"
+#include "fe_dyno_chart.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -63,9 +64,12 @@ static const uint32_t k_shop_name[SHOP_KINDS] = {
     0x0B9253E9u, 0x1CBFA047u, 0x373DAD1Au, 0x35B4E6B3u, 0x4DC0A646u, 0
 };
 
-typedef enum { SU_CLOSED = 0, SU_ENGAGE, SU_CATEGORY, SU_ITEMS } SuScreen;
+typedef enum { SU_CLOSED = 0, SU_ENGAGE, SU_CATEGORY, SU_ITEMS, SU_DYNO } SuScreen;
 
 struct ShopUi {
+    FeDynoCurve dyno;
+    char dyno_car[64];
+    int dyno_level;
     UgAssets assets;
     UgSkin skin;
     UgGL *gl;
@@ -156,6 +160,7 @@ static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
 }
 
 static const char *package_for(const ShopUi *u, SuScreen s) {
+    if (s == SU_DYNO) return "UI_PerformanceDyno_Chart.fng";
     if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
@@ -261,8 +266,11 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
     u->shown = s;
     if (!u->assets_open || !u->compatible) return;
     const char *name = package_for(u, s);
-    int ok = gv_screen_load(&u->scr, &u->assets, name);
-    if (ok && s == SU_ITEMS && swatches(u)) {             /* the swatch grid: one colour per PAINT_SWATCH_k */
+    int ok = (s != SU_DYNO || ug_assets_load_tuning(&u->assets)) &&
+             gv_screen_load(&u->scr, &u->assets, name);
+    if (ok && s == SU_DYNO) {
+        fe_dyno_chart_bind(&u->scr);
+    } else if (ok && s == SU_ITEMS && swatches(u)) {             /* the swatch grid: one colour per PAINT_SWATCH_k */
         gc_init(&u->car, GC_RAIL_PAUSE);
         ok = gv_carousel_bind(&u->cv, &u->scr, &u->car);
         if (ok) {
@@ -393,6 +401,15 @@ ShopUi *shop_ui_create(const char *dataroot) {
     return u;
 }
 
+void shop_ui_dyno_car(ShopUi *u, const char *name, const float torque[9],
+                      const float gains[4][9], float idle, float maximum, int power_level) {
+    if (!u) return;
+    int level = power_level < 0 ? 0 : power_level > 3 ? 3 : power_level;
+    fe_dyno_curve(&u->dyno, torque, level && gains ? gains[level] : NULL, idle, maximum);
+    snprintf(u->dyno_car, sizeof u->dyno_car, "%s", name ? name : "");
+    u->dyno_level = level;
+}
+
 void shop_ui_destroy(ShopUi *u) {
     if (!u) return;
     drop_quit(u);
@@ -461,8 +478,7 @@ int shop_ui_take_quit(ShopUi *u) { int q = u && u->quit_chosen; if (u) u->quit_c
 void shop_ui_notice(ShopUi *u, const char *text) { if (u) snprintf(u->notice, sizeof u->notice, "%s", text ? text : ""); }
 const char *shop_ui_status(const ShopUi *u) { return u ? u->status : "shop screens unavailable"; }
 
-/* The browse level a shop starts at: the car lot, the safe house and one-category shops skip the
- * category carousel. */
+/* The car lot and one-category shops skip the category carousel. */
 static SuScreen first_screen(const ShopUi *u) {
     if (u->menu->kind == SHOP_CARLOT || u->menu->ncat <= 1) return SU_ITEMS;
     return SU_CATEGORY;
@@ -487,6 +503,10 @@ void shop_ui_key(ShopUi *u, int key) {
         if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT;
         else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && u->engage_focus)) shop_ui_close(u);
         else if (key == SHOP_UI_ACCEPT) { u->cat = 0; u->want = first_screen(u); load_screen(u, u->want, 0); }
+        return;
+    }
+    if (u->want == SU_DYNO) {
+        if (key == SHOP_UI_BACK) { u->want = SU_CATEGORY; load_screen(u, SU_CATEGORY, u->cat); }
         return;
     }
     if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) {
@@ -525,7 +545,11 @@ void shop_ui_key(ShopUi *u, int key) {
         if (u->want == SU_CATEGORY) {
             int c = focused(u);
             if (c < 0 || c >= u->menu->ncat || !u->menu->cat[c].count) return;
-            u->cat = c; u->want = SU_ITEMS;
+            u->cat = c;
+            if (u->menu->item[u->menu->cat[c].first].action == SHOP_DO_DYNO) {
+                u->want = SU_DYNO; load_screen(u, SU_DYNO, 0); return;
+            }
+            u->want = SU_ITEMS;
             /* open on the fitted item when there is one */
             load_screen(u, SU_ITEMS, 0);
         } else if (u->want == SU_ITEMS) {
@@ -560,6 +584,9 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     if (u->want != SU_ENGAGE && u->want != SU_CLOSED) load_bar(u);
     if (u->bar.loaded) {
         gv_screen_update(&u->bar, ms);
+        gv_set_hidden(&u->bar, hb_icon[1], u->shown == SU_DYNO);
+        gv_set_hidden(&u->bar, hb_text[1], u->shown == SU_DYNO);
+        if (u->shown == SU_DYNO) gv_set_hidden(&u->bar, hb_glow[1], 1);
         gv_set_text(&u->bar, HB_CASH, u->cash[0] == '$' ? u->cash + 1 : u->cash);   /* the bar shows the bare amount */
     }
     /* Quit Game: the confirmation runs over the shop, which it dims; OK ends the game */
@@ -628,6 +655,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (line >= 0) { float white[4] = { 255, 255, 255, 255 }; ug_scene_app_write(&u->scr.scene, line, UG_P_COLOR, 4, white); }
         return pick;
     }
+    if (u->shown == SU_DYNO) return pick;
     gc_update(&u->car, seconds);
     GvEntry e[GC_MAX];
     int n = u->total - u->off < GC_MAX ? u->total - u->off : GC_MAX;
@@ -773,6 +801,12 @@ void shop_ui_draw(ShopUi *u, int width, int height) {
         ug_cv_clear(&u->canvas);
     }
     int drew = gv_screen_draw(&u->scr, &u->ui, &u->canvas);
+    if (drew && u->shown == SU_DYNO) {
+        ug_cv_push(&u->canvas);
+        if (u->quit.open) ug_cv_mul_alpha(&u->canvas, .3f);
+        fe_dyno_chart_draw(&u->dyno, u->dyno_car, u->dyno_level, &u->canvas);
+        ug_cv_pop(&u->canvas);
+    }
     if (drew && u->quit_loaded && u->quit.open && !gv_screen_draw(&u->quit_v.scr, &u->ui, &u->canvas)) {
         fprintf(stderr, "shop: quit dialog: %s\n", u->quit_v.scr.status);
         drop_quit(u); u->quit_failed = 1;

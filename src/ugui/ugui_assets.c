@@ -256,6 +256,19 @@ int ug_assets_open_ingame(UgAssets *a, const char *dir, const char *language, ch
     return assets_open(a, dir, language, msg, msglen, 1);
 }
 
+int ug_assets_load_tuning(UgAssets *a) {
+    static const char *paths[] = {"GLOBAL/InGamePerformanceTuning.bun", "GLOBAL/InGamePerformanceTuning.lzc"};
+    char used[64]; UgBuf b;
+    if (!a) return 0;
+    if (ug_assets_package(a, "UI_PerformanceDyno_Chart.fng")) return 1;
+    if (!load_first(a, paths, 2, paths[0], &b, used, sizeof used)) return 0;
+    int before = a->npk;
+    walk_file(a, &b, used, 0);
+    ug_texlib_index(&a->tex);
+    if (a->npk > 1) qsort(a->pk, (size_t)a->npk, sizeof(UgAssetPackage), cmp_pkg);
+    return a->npk > before && ug_assets_package(a, "UI_PerformanceDyno_Chart.fng") != NULL;
+}
+
 static int visit_textures(void *u, const UgChunkRef *c) {
     UgAssets *a = (UgAssets *)u;
     char err[128];
