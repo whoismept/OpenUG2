@@ -55,11 +55,11 @@ static void options_checks(void) {
     assert(pause_menu_options_open(p) && p->open && om_screen(pause_menu_options(p)) == OM_SCREEN_HUB);
     assert(pause_menu_options(p)->cfg.ctx == OM_CTX_INGAME);
     assert(p->view == PM_HUB && !strcmp(view_name(p), "UI_PauseOptionsMain.fng") && p->visual);
-    /* hub: Audio first, four entries, the header, no pills */
+    /* hub: Audio first, four entries, the header, and this draft's Back-only pill */
     OptionsMenu *om = pause_menu_options(p);
     assert(om_hub_focus(om) == 0 && !strcmp(pause_menu_caption(p), "Audio"));
     assert(!strcmp(p->scr.scene.nodes[p->car_v.header].text_override, "PAUSE OPTIONS"));
-    assert(!pause_pills_visible(p));
+    assert(pause_pills_visible(p) && !pause_continue_visible(p));
     key(p, SDLK_UP); key(p, SDLK_DOWN);
     assert(om_hub_focus(om) == 0);                                                       /* Up/Down ignored */
     key(p, SDLK_RIGHT);
@@ -130,8 +130,9 @@ static void options_checks(void) {
     assert(om_screen(om) == OM_SCREEN_HUB && !strcmp(view_name(p), "UI_PauseOptionsMain.fng") && om_hub_focus(om) == 1);   /* reopens on Display */
     { uint32_t v = 0; assert(st_reg_get_dword(&fx_store, "g_VSyncOn", &v)); }
     assert(om_apply_pending(om));                                                          /* flags survive until consumed */
-    /* Back from the hub: a fresh pause screen on entry 1 */
-    key(p, SDLK_ESCAPE);
+    /* Back from the hub: the mouse pill opens a fresh pause screen on entry 1. */
+    UgRect back = pause_button_bounds(p, PAUSE_BACK);
+    pause_menu_pointer(p, back.x + back.w / 2, back.y + back.h / 2, 640, 480);
     settle_ms(p, 330);
     assert(!pause_menu_options_open(p) && p->open && p->view == PM_PAUSE && p->ps.car.cur == 0);
     assert(om_hub_remembered(om) == 0);

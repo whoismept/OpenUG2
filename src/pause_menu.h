@@ -6,11 +6,14 @@
 #include "options_menu.h"
 #include "pause_entries.h"
 #include "pause_screen.h"
+#include "career_messages.h"
 /* Verification captures are bounded to 6,000 ten-millisecond UI substeps. */
 #define PAUSE_MENU_CAPTURE_MAX_MS 60000.0f
 int pause_menu_capture_duration_valid(float elapsed_ms);
 
 typedef struct PauseMenu PauseMenu;
+/* Lent state must outlive the menu; NULL removes the career mailbox entry. */
+void pause_menu_set_messages(PauseMenu *p, Career *career, const ShopCareer *data, const char *path);
 PauseMenu *pause_menu_create(const char *dataroot);
 void pause_menu_destroy(PauseMenu *p);
 void pause_menu_open(PauseMenu *p);
