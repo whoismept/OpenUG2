@@ -36,6 +36,7 @@ typedef struct {
     float poly[WORLD_EVPOLY][2];    /* closed track-outline polygon, world XY */
     float bb[4];                    /* x0,x1,y0,y1 of the outline */
     int   node0, node1;             /* [node0,node1) = this event's nav nodes */
+    unsigned char backward;  /* driven the other way: poly is turned round, lanes and grid are the B ones */
 } WEvent;
 
 /* A road closed off by the active race event: the point where a drivable link
