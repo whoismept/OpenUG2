@@ -175,9 +175,9 @@ OpenUG2's own state (`src/career.h`), not the retail career; see `docs/GAME_FLOW
 
 | ID | Item | Status | Code | Ref |
 |---|---|---|---|---|
-| CAR-01 | Starting balance 0 | guessed | `src/career.h` | GAME_FLOW open items |
-| CAR-02 | Only first place pays; amount by race kind (400/300/250/350/400/1000) | guessed | `src/career.h` | GAME_FLOW "reward amounts" |
-| CAR-03 | A repeat win pays a quarter | guessed | `src/career.h` | — |
+| CAR-01 | Starting balance 0, retained as a project choice; no independent original-game support | choice | `src/career.h` | GAME_FLOW open items |
+| CAR-02 | Event purse from GLOBALB 0x34A11, 136-byte records, little-endian u32 at +48. Independent file count: 224 rows; all five stage-1 purses are 250. Using that field as cash and paying only first place are project choices without independent observation. Missing records/files or out-of-range purses keep the guessed amounts by kind (400/300/250/350/400/1000); zero is a valid purse | data / choice | `src/shop.h`, `src/career.h`, `src/main.c` | Player file aggregates; GAME_FLOW "reward amounts" |
+| CAR-03 | A repeat win pays a quarter of the event purse, rounded down, as a retained project choice without independent original-game support. Repeat identity uses the existing CEV ownership key for a usable purse; fallback keeps track-based accounting. Distinct career events sharing a track have separate first prizes | choice | `src/career.h`, `src/main.c` | Existing career save keys |
 | CAR-04 | State kept in `career.sav`, separate from the retail profile | choice | `src/career.h` | Settings SPEC 3, 5 |
 | CAR-05 | A new career starts in Rachel's borrowed 350Z, with guidance to the nearest car lot; that lot offers PEUGOT, FOCUS, COROLLA, 240SX, MIATA and CIVIC free, cannot be left without choosing (language key 0x272EBEBA, "Rachel needs her car back. You have to select a new car before you leave.", in GenericDialog_SMALL with its centre button), and the 350Z goes back when one is chosen. Basis: the walkthrough in GAME_FLOW for the 350Z, the first lot and the six North American starters, which are also car records 0..5 of GLOBALB; the text is in the language file. Choices: that any car lot serves, the start pose (the city's own, not the airport), the GPS guidance, the free price, and that shops and races stay open to the borrowed car. The loan is the key INTRO/350Z in `career.sav` | data / reported / choice | `src/career.h`, `src/main.c`, `src/shop_ui.c` | GAME_FLOW opening |
 

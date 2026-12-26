@@ -3,8 +3,9 @@
  * Header-only, GL-free and data-free: tools/career_test.c drives it directly.
  * This is not the retail career. The retail save's career region is opaque and
  * stays untouched (settings.c preserves it); this state lives in its own text
- * file next to camera.cfg (PROVENANCE[CAR-04]). Payouts and the starting balance
- * are guesses, listed in docs/PROVENANCE.md as CAR-01..03. */
+ * file next to camera.cfg (PROVENANCE[CAR-04]). Event purses come from the
+ * player's files when available; the starting balance,
+ * fallback amounts and repeat policy are listed in docs/PROVENANCE.md as CAR-01..03. */
 #ifndef OPENUG2_CAREER_H
 #define OPENUG2_CAREER_H
 
@@ -30,7 +31,7 @@ typedef struct {
 
 static void career_new(Career *c) {
     memset(c, 0, sizeof *c);
-    c->money = 0;   /* PROVENANCE[CAR-01]: starting balance is a guess */
+    c->money = 0;   /* PROVENANCE[CAR-01]: starting balance is a project choice */
 }
 
 static const CareerEvent *career_event(const Career *c, uint32_t id) {
@@ -50,19 +51,30 @@ static int career_wins(const Career *c) {
     return n;
 }
 
-/* PROVENANCE[CAR-02]: only a win pays, by race kind; the amounts are guesses.
- * PROVENANCE[CAR-03]: winning an event again pays a quarter. */
-static int career_payout(int kind, int place, int already_won) {
+/* PROVENANCE[CAR-02..03]: first place pays the event purse, or a guessed
+ * amount by kind when purse is negative. Repeats pay a quarter by choice. */
+static int career_payout_purse(int purse, int kind, int place, int already_won) {
     /* indexed by race.h's N2_RACE_*: circuit, sprint, drag, drift, Street X, URL */
     static const int first[] = { 0, 400, 300, 250, 350, 400, 1000 };
-    if (place != 1 || kind < 1 || kind > 6) return 0;
-    return already_won ? first[kind] / 4 : first[kind];
+    if (place != 1) return 0;
+    if (purse < 0) {
+        if (kind < 1 || kind > 6) return 0;
+        purse = first[kind];
+    }
+    return already_won ? purse / 4 : purse;
+}
+
+static int career_payout(int kind, int place, int already_won) {
+    return career_payout_purse(-1, kind, place, already_won);
 }
 
 /* Record a finished event and bank its payout. place is 1-based; failed is a
  * blown engine or wreck, which counts as a start and nothing else. Returns the
- * money added, or -1 when the event table is full or the input is invalid. */
-static int career_race_result(Career *c, uint32_t id, int kind, int place, int failed) {
+ * money added, or -1 when the event table is full or the input is invalid.
+ * A usable purse uses the career event's already_won flag; a negative purse
+ * keeps the old track-based payout and repeat accounting. */
+static int career_race_result_purse(Career *c, uint32_t id, int kind, int place, int failed,
+                                    int purse, int already_won) {
     if (!c || id == 0 || place < 1) return -1;
     CareerEvent *e = (CareerEvent *)career_event(c, id);
     if (!e) {
@@ -73,11 +85,15 @@ static int career_race_result(Career *c, uint32_t id, int kind, int place, int f
     }
     e->starts++;
     if (failed) return 0;
-    int pay = career_payout(kind, place, e->wins > 0);
+    int pay = career_payout_purse(purse, kind, place, purse >= 0 ? already_won : e->wins > 0);
     if (!e->best_place || place < e->best_place) e->best_place = place;
     if (place == 1) e->wins++;
     c->money += pay;
     return pay;
+}
+
+static int career_race_result(Career *c, uint32_t id, int kind, int place, int failed) {
+    return career_race_result_purse(c, id, kind, place, failed, -1, 0);
 }
 
 static int career_key_valid(const char *key) {
