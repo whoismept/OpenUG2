@@ -95,6 +95,7 @@ typedef struct {
     uint32_t car_material; /* trusted 0x134013 hash; 0 for absent/mixed/invalid data */
     long car_source; /* payload offset of the owning car object, for its attachments */
     unsigned char car_mount; /* N2_MOUNT_*; shared by every slice of a car part */
+    float wheel_face, wheel_brake; /* prepared wheel offsets from its centre */
     unsigned char car_part; /* independent modification slot + 1, or zero */
     unsigned char car_under; /* hood underside, retained beneath replacement skins */
     unsigned char car_door;  /* 1 left, 2 right: a door, its inner panel or the mirror on it (not the sill) */
@@ -2351,6 +2352,19 @@ typedef struct {
     const N2CarConfig *cfg;
     int prelight;
 } N2CarWalk;
+/* A wheel's brake marker gives its depth inside the authored outer face. */
+static float n2_brake_marker(const unsigned char *d,long beg,long end) {
+    N2Leaf leaf[4];int n=0;n2_find_leaves(d,beg,end,0x0013401Au,leaf,&n,4);
+    for(int i=0;i<n;i++) {
+        long at=leaf[i].off,stop=at+leaf[i].size;
+        while(at+4<=stop && n2_u32(d+at)==0x11111111u)at+=4;
+        for(;at+80<=stop;at+=80)if(n2_u32(d+at)==0xEA8DFB05u) {
+            float y;memcpy(&y,d+at+68,4);
+            return isfinite(y) && y>0 && y<1?y:0;
+        }
+    }
+    return 0;
+}
 static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,void *context) {
     N2CarWalk *walk=(N2CarWalk *)context;
     N2Scene *scene=walk->scene;
@@ -2458,6 +2472,7 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
            atomically instead of resolving each split slice on its own. */
         static uint32_t g_car_tierid_next = 1;
         uint32_t tierid = g_car_tierid_next++;
+        float brake_marker = n2_brake_marker(d,ds,end);
         if (part_ok && nsub > 1 && (differ || clsdiffer || matdiffer)) {
             for (int k = 0; k < nsub; k++) {
                 int before = scene->count;
@@ -2469,6 +2484,7 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].trim = trim;
                     scene->meshes[before].car_material = submat[k];
                     scene->meshes[before].car_source = ds;
+                    scene->meshes[before].wheel_brake = brake_marker;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
                     scene->meshes[before].car_door=n2_car_door_of(part);
@@ -2501,6 +2517,7 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].trim = trim;
                     scene->meshes[before].car_material = trust_cls && nsub && !matdiffer ? submat[0] : 0;
                     scene->meshes[before].car_source = ds;
+                    scene->meshes[before].wheel_brake = brake_marker;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
                     scene->meshes[before].car_door=n2_car_door_of(part);
@@ -2699,6 +2716,8 @@ static void n2_prepare_wheel_mesh(N2Mesh *m) {
     m->car_mount=N2_MOUNT_WHEEL; /* includes selected aftermarket library slices */
     float bb[6]; n2_mesh_bbox(m,bb);
     float ymid=0.5f*(bb[2]+bb[3]);
+    m->wheel_face=ymid;
+    m->wheel_brake=m->wheel_brake!=0 ? ymid-m->wheel_brake : ymid-0.092f;
     for (int v=0;v<m->nverts;v++) {
         m->verts[v*5] = -m->verts[v*5];
         m->verts[v*5+1] = ymid-m->verts[v*5+1];
@@ -3190,7 +3209,7 @@ static long n2_global_car_record(const unsigned char *g,long glen,const char *ca
  * No render bounds, contact footprint or handling constants are replaced here.
  * The four wheel entries stay in source index order. Wheel Z is the hub height
  * above the body origin (the Stage5 contact mount Z). */
-typedef struct { float x,y,z,radius,width; } N2WheelShapeAttr;
+typedef struct { float x,y,z,radius,width,outer; } N2WheelShapeAttr;
 typedef struct {
     long record_offset;
     float mass_tonnes,body[3],inertia[3]; /* L/W/H metres; Ixx/Iyy/Izz tonne*m^2 */
@@ -3216,6 +3235,8 @@ static int n2_global_car_shape(const unsigned char *g,long glen,const char *name
         N2WheelShapeAttr *v=&a.wheel[k];
         memcpy(&v->x,g+w,4);memcpy(&v->y,g+w+4,4);memcpy(&v->z,g+w+8,4);
         memcpy(&v->radius,g+w+0x10,4);memcpy(&v->width,g+w+0x14,4);
+        memcpy(&v->outer,g+w+0x1c,4);
+        if(!isfinite(v->outer))v->outer=0;
         if(!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) || !isfinite(v->radius) ||
            v->radius<=0 || !isfinite(v->width) || v->width<=0)return 0;
     }

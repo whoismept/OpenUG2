@@ -837,6 +837,13 @@ static VehicleWheelConfig wheel_config_for(const char *name, const N2CarProfile 
         c.front_axle = wa.front_axle; c.rear_axle = wa.rear_axle;
         c.front_track = wa.front_track; c.rear_track = wa.rear_track;
         c.ride_y = p->hub_z;
+        c.outer_valid = have_shape;
+        for(int a=0;have_shape && a<2;a++) {
+            float outer=shape.wheel[2*a].outer;
+            float half=.5f*(a?wa.rear_track:wa.front_track);
+            if(outer==0)c.outer_valid=0;
+            c.outer_shift[a]=fabsf(outer)-half;
+        }
         if (from_global) *from_global = 1;
         return c;
     }
@@ -906,11 +913,25 @@ static void wheel_visual_fit(const VehicleWheelConfig *wheel,int k,float m[16]) 
     for(int i=0;i<3;i++){m[i]*=r;m[4+i]*=w;m[8+i]*=r;}
 }
 
+static void wheel_config_mount(VehicleWheelConfig *w,const N2Scene *s,int mesh) {
+    int ok=s && mesh>=0 && mesh<s->count && s->meshes[mesh].car_mount==N2_MOUNT_WHEEL;
+    w->wheel_face=ok?s->meshes[mesh].wheel_face:.092f;
+    w->wheel_brake=ok?s->meshes[mesh].wheel_brake:0;
+}
+/* Preserve live track edits as an offset from the recorded outer face. */
+static float wheel_lateral(const VehicleWheelConfig *w,int axle) {
+    float half=.5f*(axle?w->rear_track:w->front_track);
+    return w->outer_valid && w->wheel_face>0 ? half+w->outer_shift[axle]-w->wheel_face : half;
+}
+static void wheel_side_turn(float side,float m[16]) {
+    if(side<0)for(int i=0;i<3;i++)m[i]=-m[i];
+}
+
 static void ai_wheel_matrices(const VehicleWheelConfig *wheel,float scale,
                               float angle,float steer,const PhysRideState *ride,
                               float out[4][16],float brake[4][16]) {
     float c=cosf(angle),sn=sinf(angle),sc=cosf(steer),ss=sinf(steer);
-    float half[2]={wheel->front_track*.5f,wheel->rear_track*.5f};
+    float half[2]={wheel_lateral(wheel,0),wheel_lateral(wheel,1)};
     float axle[2]={wheel->front_axle,wheel->rear_axle};
     for(int k=0;k<4;k++) {
         int a=k/2;float side=(k&1)?-1.0f:1.0f,sy=scale*side;
@@ -918,14 +939,15 @@ static void ai_wheel_matrices(const VehicleWheelConfig *wheel,float scale,
         float M[16]={scale*c,0,-scale*sn,0, 0,sy,0,0,
                      scale*sn,0,scale*c,0,
                      axle[a],half[a]*side,wz,1};
-        float B[16]={scale,0,0,0, 0,sy,0,0, 0,0,scale,0,
-                     axle[a],half[a]*side,wz,1};
+        float B[16]={scale,0,0,0, 0,-sy,0,0, 0,0,scale,0,
+                     axle[a],(half[a]+wheel->wheel_brake)*side,wz,1};
         if(k<2) {
             M[0]=scale*c*sc;M[1]=scale*c*ss;
             M[4]=-sy*ss;M[5]=sy*sc;
             M[8]=scale*sn*sc;M[9]=scale*sn*ss;
-            B[0]=scale*sc;B[1]=scale*ss;B[4]=-sy*ss;B[5]=sy*sc;
+            B[0]=scale*sc;B[1]=scale*ss;B[4]=sy*ss;B[5]=-sy*sc;
         }
+        wheel_side_turn(side,M);
         wheel_visual_fit(wheel,k,M);
         memcpy(out[k],M,sizeof M);memcpy(brake[k],B,sizeof B);
     }
@@ -1011,6 +1033,7 @@ static int load_rim_style(const unsigned char *wldata, long wllen,
             N2Mesh *mm = &lib->meshes[mi];
             for (int v = 0; v < mm->nverts; v++)
                 for (int a = 0; a < 3; a++) mm->verts[v*5+a] *= sc;
+            mm->wheel_face *= sc; mm->wheel_brake *= sc;
         }
         printf("  rim fit: rimR %.3f -> car wheel %.3f (x%.2f)\n", rimR, fitR, sc);
     }
@@ -1204,6 +1227,7 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
     int from_global = 0;
     candidate->wheel = wheel_config_for(name, &candidate->profile,
         candidate->globaldata, candidate->globallen, &from_global);
+    wheel_config_mount(&candidate->wheel,&candidate->scene,candidate->stock_wheel);
     candidate->profile.fender_drop = candidate->wheel.hub_body_z > 0.001f ? 0.0f   /* ai_body_ride applies hub_body_z */
         : car_fender_drop(&candidate->scene, candidate->wheel.front_axle, candidate->wheel.rear_axle, candidate->profile.wheel_r);
     candidate->has_physics=n2_global_physics_attr(candidate->globaldata,
@@ -5968,6 +5992,7 @@ int main(int argc, char **argv) {
     const int opponent_stock_wheel=stock_wheel;
     const N2CarProfile opponent_profile=carprof;
     const float opponent_floor=car_floor;
+    wheel_config_mount(&g_dbg.wheel,&car,stock_wheel);
     const VehicleWheelConfig opponent_wheel=g_dbg.wheel;
     const N2CarConfig opponent_config=carcfg;
     uint32_t opponent_mapkey[128]; RhiTexture opponent_maptex[128];
@@ -11760,7 +11785,9 @@ int main(int argc, char **argv) {
               /* Explicit per-car stance (g_dbg.wheel): absolute axle X, per-axle
                  track and hub height, set at load from the table/fallback and
                  live-edited by the ImGui stance sliders. No fraction math here. */
-              float fht = g_dbg.wheel.front_track*0.5f, rht = g_dbg.wheel.rear_track*0.5f,
+              if(nwheelgm>0 && (wheel_brand!=0 || wheel_style!=1))wheel_config_mount(&g_dbg.wheel,&wheellib,0);
+              else wheel_config_mount(&g_dbg.wheel,&car,stock_wheel);
+              float fht = wheel_lateral(&g_dbg.wheel,0), rht = wheel_lateral(&g_dbg.wheel,1),
                     s=g_dbg.wheel_scale, wz=g_dbg.wheel.ride_y;
               float wp[4][2]={{g_dbg.wheel.front_axle, fht},{g_dbg.wheel.front_axle,-fht},
                               {g_dbg.wheel.rear_axle,  rht},{g_dbg.wheel.rear_axle, -rht}};
@@ -11773,14 +11800,14 @@ int main(int argc, char **argv) {
                      heaves, pitches and rolls above it. A single shared height
                      would float or sink tyres on every bump. */
                   float wzk = wz + (render_player.ride_ready && !showroom && !sstatic && !capture_policy.freeze_motion ? render_player.ride.compression[k] : 0.0f);
-                  if(render_dynamic_body){wp[k][0]=dynamic_render.hub[k][0];wp[k][1]=dynamic_render.hub[k][1];wzk=dynamic_render.hub[k][2];}
+                  if(render_dynamic_body){wp[k][0]=dynamic_render.hub[k][0];wp[k][1]=wheel_lateral(&g_dbg.wheel,k/2)*(sy<0?-1:1);wzk=dynamic_render.hub[k][2];}
                   float c=cosf(wang),sn=sinf(wang);
                   if(render_dynamic_body&&!g_dbg.wheel_demo){c=(float)cos(dynamic_render.phase[k]);sn=(float)sin(dynamic_render.phase[k]);}
                   /* Disc + caliper are one authored part. Keep the assembly at
                      its axle, steering with the front hub without spinning the
                      caliper. Independent disc rotation needs a material/part split. */
-                  float B[16]={s,0,0,0, 0,sy,0,0, 0,0,s,0, wp[k][0],wp[k][1],wzk,1};
-                  if (k<2) { B[0]=s*sc; B[1]=s*ss; B[4]=-sy*ss; B[5]=sy*sc; }
+                  float B[16]={s,0,0,0, 0,-sy,0,0, 0,0,s,0, wp[k][0],wp[k][1]+(sy<0?-1:1)*g_dbg.wheel.wheel_brake,wzk,1};
+                  if (k<2) { B[0]=s*sc; B[1]=s*ss; B[4]=sy*ss; B[5]=-sy*sc; }
                   memcpy(brakeT[k],B,sizeof B);
                   /* rear axle: plain scale * rotY(wang) */
                   float M[16]={s*c,0,-s*sn,0, 0,sy,0,0, s*sn,0,s*c,0,
@@ -11792,6 +11819,7 @@ int main(int argc, char **argv) {
                                      wp[k][0], wp[k][1], wzk, 1 };
                       memcpy(M, m2, sizeof M);
                   }
+                  wheel_side_turn(sy,M);
                   wheel_visual_fit(&g_dbg.wheel,k,M);
                   memcpy(wheelT[k],M,sizeof(M)); } }
             float wheelWorld[4][16],brakeWorld[4][16];

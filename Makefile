@@ -360,7 +360,7 @@ wheel-render-test: tools/wheel_render_test.c src/render.c src/render_params.c sr
 wheel-reload-test: tools/wheel_reload_test.c $(SRC) $(HDRS) $(GEN)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/wheel_reload_test.c $(filter-out src/main.c,$(SRC)) -o build/wheel_reload_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) -lz -lm
-	./build/wheel_reload_test
+	WHEEL_TEST_DATA="$(DATA)" ./build/wheel_reload_test
 
 .PHONY: wheel-reload-test
 
