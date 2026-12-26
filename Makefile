@@ -79,6 +79,11 @@ career-movie-test: tools/career_movie_test.c src/career_movie.c src/career_movie
 
 career-movie-data-check:
 	python3 tools/career_movie_data_check.py "$(DATA)"
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
 
 lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
