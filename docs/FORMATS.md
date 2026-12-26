@@ -693,7 +693,7 @@ library, minus a `0x0C` padding prefix that this in-place variant omits):
 +0x24 Offset (u32)          // texture data offset
 +0x28 PaletteOffset (u32)   // palette offset (P8 only)
 +0x2c Size (u32)
-+0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry RGBA
++0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry BGRA
 +0x38 Width  (u16)
 +0x3a Height (u16)
 +0x3e format (u8)           // PROVEN (M135-R): 0x08 P8, 0x22 DXT1, 0x24 DXT3
@@ -714,7 +714,7 @@ relative to the data start after the `0x11` alignment filler** that prefixes it
 (same quirk as vertex buffers). Three pixel formats occur, distinguished by the
 record, not the (always-0) compression byte:
 
-- **P8** (`format == 0x08`, palette present) — a 256-entry RGBA palette at
+- **P8** (`format == 0x08`, palette present) — a 256-entry BGRA palette at
   `PaletteOffset` then 8-bit indices at `Offset`. This is what the
   road-surface textures use (`RDP_AIRPORT_ROADPATCH_A` is 512×512 P8), which
   is why they looked like high-entropy noise until decoded through the
