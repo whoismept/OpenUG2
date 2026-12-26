@@ -697,6 +697,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
 
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
+
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
 	@mkdir -p build

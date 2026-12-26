@@ -186,6 +186,23 @@ int gv_screen_draw(GvScreen *s, UgCtx *ctx, UgCanvas *cv) {
     return 1;
 }
 
+int gv_image_hit(const GvScreen *s, int node, float x, float y) {
+    if (!s || !s->loaded || !s->draw_ok || node < 0 || node >= s->scene.n) return 0;
+    const UgNode *n = &s->scene.nodes[node];
+    if (!n->obj || (n->obj->type != UG_OBJ_IMAGE && n->obj->type != UG_OBJ_SIMPLEIMAGE) ||
+        !n->visible || !n->wcolor.a || (!n->untextured && n->tex_override <= 0 && n->tex <= 0)) return 0;
+    /* Application visibility can change between relayouts (including on a containing group). */
+    for (int i = node; i >= 0; i = s->scene.nodes[i].parent)
+        if (s->scene.nodes[i].app_hidden) return 0;
+    float det = n->wa * n->wd - n->wb * n->wc;
+    if (fabsf(det) < 1e-8f) return 0;
+    float dx = x - n->we, dy = y - n->wf;
+    float lx = (n->wd * dx - n->wc * dy) / det;
+    float ly = (n->wa * dy - n->wb * dx) / det;
+    float w = fabsf(n->props.w[UG_P_SIZE]), h = fabsf(n->props.w[UG_P_SIZE + 1]);
+    return w > 0 && h > 0 && fabsf(lx) <= w / 2 && fabsf(ly) <= h / 2;
+}
+
 /* ---- node helpers ------------------------------------------------------------------------------- */
 
 static void hide(UgScene *sc, int node, int on) { if (node >= 0) sc->nodes[node].app_hidden = on; }

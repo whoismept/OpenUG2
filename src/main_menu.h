@@ -80,8 +80,9 @@ int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */
 void main_menu_close(MainMenu *m);
 void main_menu_key(MainMenu *m, int key);
-/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it.
- * Returns 1 when the menu used the click (under the option screens the rest is theirs). */
+/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button; a click presses
+ * a button or navigates the carousel. Returns 1 when the menu used the click (under the option
+ * screens the rest is theirs). */
 int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */

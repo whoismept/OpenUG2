@@ -135,6 +135,7 @@ struct MainMenu {
     GvScreen bar;
     int bar_hover;
     int visual;
+    int pointer_wait;             /* wait for the new screen to be updated */
     GvCarousel cv;
     GuiCarousel car;
     MmEntry entry[GC_MAX];
@@ -336,6 +337,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     drop_screen(m);
     drop_bar(m);
     m->shown = s;
+    m->pointer_wait = 1;
     build_entries(m, s);
     if (!m->assets_open || !m->compatible) return;
     if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
@@ -531,7 +533,7 @@ void main_menu_key(MainMenu *m, int key) {
     if (key == MM_LEFT || key == MM_RIGHT) {
         int dir = key == MM_RIGHT ? 1 : -1;
         if (car_screen(m)) {
-            if (m->at + dir >= 0 && m->at + dir < m->npick) m->qcar = m->pick[m->at += dir];
+            if (m->at + dir >= 0 && m->at + dir < m->npick) { m->qcar = m->pick[m->at += dir]; m->pointer_wait = 1; }
             return;
         }
         if (m->shown == MM_QR_TRACK) qr_window(m, qr_pos(m));   /* keep the focus amid the ten slots */
@@ -598,6 +600,7 @@ int main_menu_pointer(MainMenu *m, float x, float y, int click) {
     if (m->shown == MM_SPLASH) { if (click) main_menu_key(m, MM_ACCEPT); return click; }
     int b = bar_button_at(m, x, y);
     if (m->bar.loaded) bar_glow(m, b);
+    if (click && m->pointer_wait) return 1;
     if (click && b < 0 && car_screen(m)) {               /* the filter's arrows */
         static const uint32_t arrow[2] = { N_QC_FILTER_L, N_QC_FILTER_R };
         for (int k = 0; k < 2; k++) {
@@ -607,10 +610,41 @@ int main_menu_pointer(MainMenu *m, float x, float y, int click) {
         }
     }
     if (click && b < 0 && qr_options(m)) { om_pointer_click(&m->opt, x - 320.0f, y - 240.0f); return 1; }
-    if (!click || b < 0) return 0;
-    if (b == 0) open_dialog(m, DLG_QUIT);
-    else if (m->shown == MM_OPTIONS) m->pending = MM_OPTIONS_BACK;
-    else main_menu_key(m, b == 1 ? MM_ACCEPT : b == 4 ? MM_DELETE : MM_BACK);
+    if (!click) return 0;
+    if (b >= 0) {
+        if (b == 0) open_dialog(m, DLG_QUIT);
+        else if (m->shown == MM_OPTIONS) m->pending = MM_OPTIONS_BACK;
+        else main_menu_key(m, b == 1 ? MM_ACCEPT : b == 4 ? MM_DELETE : MM_BACK);
+        return 1;
+    }
+    if (m->shown == MM_OPTIONS || qr_options(m)) return 0;
+    if (!m->visual || !m->scr.loaded || !m->scr.draw_ok) return 1;
+    if (!car_screen(m) && gc_tweening(&m->car)) return 1;
+    x -= 320.0f; y -= 240.0f;
+    int arrow = 0;
+    for (int dir = -1; dir <= 1; dir += 2) {
+        int node = ug_scene_find_name(&m->scr.scene, ug_hash_upper(dir < 0 ? "ScrollBar_Arrow_1" : "ScrollBar_Arrow_2"));
+        if (gv_image_hit(&m->scr, node, x, y)) { arrow = dir; break; }
+    }
+    int pos = car_screen(m) ? m->at : m->shown == MM_QR_TRACK ? qr_pos(m) : m->car.cur;
+    int count = car_screen(m) ? m->npick : m->shown == MM_QR_TRACK ? m->nlist : m->car.n;
+    if (arrow) {
+        if ((arrow < 0 && pos > 0) || (arrow > 0 && pos + 1 < count))
+            main_menu_key(m, arrow < 0 ? MM_LEFT : MM_RIGHT);
+        return 1;
+    }
+    if (car_screen(m)) {
+        int logo = ug_scene_find_name(&m->scr.scene, N_QC_LOGO);
+        if (count > 0 && gv_image_hit(&m->scr, logo, x, y)) main_menu_key(m, MM_ACCEPT);
+        return 1;
+    }
+    if (!m->cv.bound) return 1;
+    for (int i = 0; i < m->car.n && i < m->cv.nslots; i++) {
+        if (m->car.disabled[i] || !gv_image_hit(&m->scr, m->cv.slot[i], x, y)) continue;
+        if (i == m->car.cur) main_menu_key(m, MM_ACCEPT);
+        else main_menu_key(m, i < m->car.cur ? MM_LEFT : MM_RIGHT);
+        return 1;
+    }
     return 1;
 }
 
@@ -618,6 +652,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
     if (!m) return MM_NONE;
     MmAction done = m->pending; m->pending = MM_NONE;
     if (!m->open) return done;
+    m->pointer_wait = 0;
     float ms = seconds > 0 ? seconds * 1000.0f : 0.0f;
     m->ui_ms += ms;
     m->ui.time_ms = m->ui_ms;
