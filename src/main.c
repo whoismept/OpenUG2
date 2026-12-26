@@ -6349,6 +6349,7 @@ int main(int argc, char **argv) {
     AiRace race_drivers[N_RACE_AI]={0};
     PhysManual drag_gear={0};AiDrive drag_line={0};
     float drag_lane=0,drag_lanes[WORLD_MAXGRID];int drag_lanen=0,drag_shift=0,drag_change=0;
+    int shift_tap=0;   /* 1 up, 2 down: a press shorter than a frame still changes gear */
     int race_prepare_pending=world.city.race.active;
     /* load_circuit also REWRITES spawn/heading0 to the circuit start; a static
        capture must keep the region's own showcase spawn, so skip it entirely. */
@@ -7791,6 +7792,7 @@ int main(int argc, char **argv) {
             }
             /* Pad presses of once-per-press actions (the keyboard ones are handled by the key-down paths below). */
             if (pad_edge) {
+                shift_tap|=(pad_edge&(1u<<CB_ACT_SHIFT_UP)?1:0)|(pad_edge&(1u<<CB_ACT_SHIFT_DOWN)?2:0);
                 if (race_state==1 && !g_dbg.freecam && world.city.race.active && world.city.race.kind==N2_RACE_DRAG) {
                     if (pad_edge & ((1u<<CB_ACT_SHIFT_UP)|(1u<<CB_ACT_SHIFT_DOWN))) { drag_shift=(pad_edge&(1u<<CB_ACT_SHIFT_UP))?1:-1; continue; }
                     if (pad_edge & ((1u<<CB_ACT_STEER_LEFT)|(1u<<CB_ACT_STEER_RIGHT))) { drag_change=(pad_edge&(1u<<CB_ACT_STEER_LEFT))?1:-1; continue; }
@@ -7811,6 +7813,7 @@ int main(int argc, char **argv) {
             if(e.type==SDL_KEYDOWN && !e.key.repeat && !text_input) {
                 SDL_Keycode key=e.key.keysym.sym;
                 int evsc=(int)e.key.keysym.scancode;
+                shift_tap|=(cx_key_is(&g_cx,evsc,CB_ACT_SHIFT_UP)?1:0)|(cx_key_is(&g_cx,evsc,CB_ACT_SHIFT_DOWN)?2:0);
                 if((key==SDLK_PERIOD || key==SDLK_KP_PERIOD) && !cx_key_bound(&g_cx,evsc)){g_dbg.race_log_mark=1;continue;}
                 if(race_state==1 && !g_dbg.freecam && world.city.race.active &&
                    world.city.race.kind==N2_RACE_DRAG) {
@@ -9524,6 +9527,10 @@ int main(int argc, char **argv) {
             ai_pose_now[k]=ais[k];
         }
         pose_ready=1;
+        stage1_drive_controls(&g_stage1,!deterministic_sim && g_cx.profile?g_cx.profile->player[0].transmission:0,
+            cx_action_down(&g_cx,ks,CB_ACT_SHIFT_UP) || (shift_tap&1),cx_action_down(&g_cx,ks,CB_ACT_SHIFT_DOWN) || (shift_tap&2),
+            stage1_active && race_state==1 && driving_keys && !pause_frame && !deterministic_sim && !g_dbg.freecam);
+        shift_tap=0;
         for(int sim_tick=0;sim_tick<sim_steps;sim_tick++) {
         int pose_nai=draw_nai;
         pose_before=pose_now;dynamic_before=dynamic_now;shake_before=landing_offset;
@@ -13201,7 +13208,7 @@ int main(int argc, char **argv) {
             if(stage1_active) {
                 hs.rpm_redline=g_stage1.drivetrain.car.shift_rpm;
                 hs.rpm_maximum=g_stage1.drivetrain.car.max_rpm;
-                hud_host_shift(&hs,g_stage1.drivetrain.car.shift_rpm,0);
+                hud_host_shift(&hs,g_stage1.drivetrain.car.shift_rpm,g_stage1.transmission_manual);
             }
 
             hs.nitro_active = nitro_active;

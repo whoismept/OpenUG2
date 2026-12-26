@@ -915,8 +915,8 @@ static void test_profile_pages(void) {
     om_input(&f.m, OM_IN_BACK); settle(&f);
     CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
     om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
-    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 5 && !strcmp(om_row_value_text(&f.m, 4, NULL), "Far"), "Player ends with the camera");
-    press(&f, OM_IN_DOWN, 4); om_input(&f.m, OM_IN_LEFT);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 6 && !strcmp(om_row_value_text(&f.m, 5, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 5); om_input(&f.m, OM_IN_LEFT);
     CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
     om_input(&f.m, OM_IN_START); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
