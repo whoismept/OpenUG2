@@ -62,7 +62,10 @@ int main(void)
     profile.audio.master = 1; profile.audio.menu_music = .5f; profile.audio.game_music = 1;
     profile.trax[0] = (StTraxEntry){5, 1}; profile.trax[1] = (StTraxEntry){3, 2};
     MusicPlayer *p = music_player_create("", 44100); assert(p);
+    assert(music_player_serial(p) == 0);
     music_player_configure(p, &profile); assert(music_player_song(p) == 5);
+    unsigned serial = music_player_serial(p); assert(serial == 1);
+    music_player_configure(p, &profile); assert(music_player_serial(p) == serial);
     int16_t samples[1024] = {0};
     render(p, samples, 1); music_player_pump(p); render(p, samples, 32);
     assert(samples[31] > 3000 && samples[31] < 3100);
@@ -73,6 +76,7 @@ int main(void)
     music_player_pause(p, 0); render(p, frozen, 32);
     assert(frozen[0] >= samples[31] && frozen[0] <= samples[31] + 1);
     music_player_mode(p, MUSIC_WORLD); assert(music_player_song(p) == 3);
+    assert(music_player_serial(p) == ++serial);
     memset(samples, 0, sizeof samples); render(p, samples, 1); music_player_pump(p); render(p, samples, 32);
     assert(samples[31] > 4000 && samples[31] < 4100);
     profile.audio.master = 0; music_player_configure(p, &profile);
@@ -93,7 +97,8 @@ int main(void)
     music_player_configure(p, &profile); assert(music_player_song(p) == -1);
     render(p, samples, 1); before = reads; music_player_pump(p); assert(reads == before);
     profile.trax[0].mode = 3; empty = 1; music_player_configure(p, &profile); render(p, samples, 1);
-    before = reads; music_player_pump(p); assert(reads - before == 64);
+    before = reads; serial = music_player_serial(p); music_player_pump(p); assert(reads - before == 64);
+    assert(music_player_serial(p) == serial + 64);
     empty = 0;
     MixThread t = { .player = p };
     SDL_Thread *thread = SDL_CreateThread(mix_thread, "music-test", &t); assert(thread);

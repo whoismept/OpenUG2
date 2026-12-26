@@ -13,6 +13,7 @@ struct MusicPlayer {
     MusicTrax trax;
     MusicMode mode;
     int song, rate, out_rate, channels;
+    unsigned serial;
     float gain[2], previous, current;
     double phase;
     int16_t ring[RING];
@@ -46,7 +47,7 @@ static void next_song(MusicPlayer *p)
         int song = music_trax_next(&candidates, p->mode == MUSIC_WORLD);
         if (song < 0) break;
         p->stream = music_stream_open(&p->file, music_song_stream(&p->file, song), &p->rate, &p->channels);
-        if (p->stream) { p->song = song; break; }
+        if (p->stream) { p->song = song; p->serial++; break; }
         /* Retry each enabled song once, including with random selection. */
         for (int j = 0; j < ST_TRAX_COUNT; j++)
             if (candidates.entries[j].track == (unsigned)song) candidates.entries[j].mode = 0;
@@ -89,6 +90,7 @@ void music_player_mode(MusicPlayer *p, MusicMode mode)
 }
 void music_player_pause(MusicPlayer *p, int paused) { if (p) SDL_AtomicSet(&p->paused, !!paused); }
 int music_player_song(const MusicPlayer *p) { return p ? p->song : -1; }
+unsigned music_player_serial(const MusicPlayer *p) { return p ? p->serial : 0; }
 
 void music_player_pump(MusicPlayer *p)
 {
