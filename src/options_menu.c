@@ -3,6 +3,7 @@
  * docs/cleanroom-settings/IMPL_DESIGN_GUI.md. No GL, SDL or drawing: the screens are the authored
  * packages, evaluated by gui_view. */
 #include "options_menu.h"
+#include "gui_nav.h"
 
 #include <string.h>
 
@@ -132,6 +133,7 @@ int om_list_move(OmList *l, int dir) {
     while (k != last && !l->selectable[k]) k += step;      /* stop at a selectable row or at the end */
     l->focus = k;
     list_fit_window(l);
+    gui_nav_notify(GUI_NAV_MOVE);
     return 1;
 }
 
@@ -476,8 +478,9 @@ static void finish_exit(OptionsMenu *m) {
     }
 }
 
-static void row_adjust(OptionsMenu *m, int dir) {
+static void row_adjust(OptionsMenu *m, int dir, int event) {
     const OmRow *r = &m->rows[m->list.focus];
+    int before = om_row_value(m, m->list.focus);
     StGraphics *g = m->gfx;
     if (r->kind == OM_ROW_CHOICE || r->kind == OM_ROW_SLIDER) blink(m, dir);   /* the arrow blinks on any press */
     if(r->id==OM_ID_MOUSE_LOOK){
@@ -498,6 +501,7 @@ static void row_adjust(OptionsMenu *m, int dir) {
         else g->v[r->gfx] = v;
         changed(m, r);
     }
+    if (om_row_value(m, m->list.focus) != before) gui_nav_notify(event);
 }
 
 static void open_defaults_dialog(OptionsMenu *m) {
@@ -509,13 +513,16 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK)row_adjust(m,1);
+    if(r->id==OM_ID_MOUSE_LOOK)row_adjust(m,1,GUI_NAV_ACCEPT);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
         changed(m, r);
     } else if (r->id == OM_ID_CUSTOMIZE) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         begin_exit(m, OM_EXIT_TO_CUSTOMIZE);
     } else if (r->id == OM_ID_DEFAULTS) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         open_defaults_dialog(m);
     }
 }
@@ -548,6 +555,8 @@ static void hub_activate(OptionsMenu *m) {
     if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
     else if(page==2 && m->cfg.mouse_look)begin_exit(m,OM_EXIT_TO_GAMEPLAY);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
+    else { gui_nav_notify(GUI_NAV_REFUSED); return; }
+    gui_nav_notify(GUI_NAV_ACCEPT);
     /* Audio and Player pages are not implemented. */
 }
 
@@ -560,7 +569,7 @@ static void hub_input(OptionsMenu *m, OmInput in) {
         }
         break;
     case OM_IN_ACCEPT: hub_activate(m); break;
-    case OM_IN_BACK: begin_exit(m, OM_EXIT_TO_PAUSE); break;
+    case OM_IN_BACK: gui_nav_notify(GUI_NAV_BACK); begin_exit(m, OM_EXIT_TO_PAUSE); break;
     case OM_IN_START: if (m->cfg.ctx == OM_CTX_INGAME) begin_exit(m, OM_EXIT_RESUME); break;   /* front end: no game to resume */
     default: break;                                          /* Up/Down are ignored */
     }
@@ -624,10 +633,11 @@ void om_input(OptionsMenu *m, OmInput in) {
     switch (in) {
     case OM_IN_UP:    om_list_move(&m->list, -1); break;
     case OM_IN_DOWN:  om_list_move(&m->list, 1); break;
-    case OM_IN_LEFT:  row_adjust(m, -1); break;
-    case OM_IN_RIGHT: row_adjust(m, 1); break;
+    case OM_IN_LEFT:  row_adjust(m, -1, GUI_NAV_MOVE); break;
+    case OM_IN_RIGHT: row_adjust(m, 1, GUI_NAV_MOVE); break;
     case OM_IN_ACCEPT: row_accept(m); break;
     case OM_IN_BACK:
+        gui_nav_notify(GUI_NAV_BACK);
         begin_exit(m,m->screen==OM_SCREEN_GAMEPLAY?OM_EXIT_LEAVE_GAMEPLAY:
                      m->screen == OM_SCREEN_DISPLAY ? OM_EXIT_LEAVE_DISPLAY : OM_EXIT_TO_DISPLAY);
         break;
@@ -664,9 +674,9 @@ void om_pointer_click(OptionsMenu *m, float x, float y) {
             if (in_rect(x, y, a.tx, ry, a.tw, a.th)) { m->list.focus = i; row_accept(m); return; }
         } else if (i == m->list.focus) {                     /* arrows of the focused row; left tested first */
             GlPt l = gl_left_arrow_tl(&a, k, OM_ARROW_SIZE), rt = gl_right_arrow_tl(&a, k);
-            if (in_rect(x, y, l.x, l.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, -1); return; }
-            if (in_rect(x, y, rt.x, rt.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, 1); return; }
-            if (r->kind == OM_ROW_CHOICE && in_rect(x, y, a.dx, gl_data_top(&a, k), a.dw, a.dh)) { row_adjust(m, 1); return; }
+            if (in_rect(x, y, l.x, l.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, -1, GUI_NAV_MOVE); return; }
+            if (in_rect(x, y, rt.x, rt.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, 1, GUI_NAV_MOVE); return; }
+            if (r->kind == OM_ROW_CHOICE && in_rect(x, y, a.dx, gl_data_top(&a, k), a.dw, a.dh)) { row_adjust(m, 1, GUI_NAV_MOVE); return; }
         }
     }
 }

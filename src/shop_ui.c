@@ -2,6 +2,7 @@
  * loaded package, its icon carousel is bound by the authored object names and the state machine
  * (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "shop_ui.h"
+#include "gui_nav.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -493,17 +494,17 @@ void shop_ui_key(ShopUi *u, int key) {
         int dir = key == SHOP_UI_RIGHT ? 1 : -1;
         u->notice[0] = 0;
         if (car_lot(u) && u->shown == SU_ITEMS) {
-            if (u->lot + dir >= 0 && u->lot + dir < u->total) u->lot += dir;
+            if (u->lot + dir >= 0 && u->lot + dir < u->total) { u->lot += dir; gui_nav_notify(GUI_NAV_MOVE); }
             return;
         }
         if (swatches(u) && u->shown == SU_ITEMS) {
             int n = u->menu->cat[u->cat].count;
-            if (u->lot + dir >= 0 && u->lot + dir < n) u->lot += dir;
+            if (u->lot + dir >= 0 && u->lot + dir < n) { u->lot += dir; gui_nav_notify(GUI_NAV_MOVE); }
             return;
         }
         if (!gc_step(&u->car, dir)) {                       /* at the window edge: slide the window */
             int f = focused(u) + dir;
-            if (f >= 0 && f < u->total) set_window(u, f);
+            if (f >= 0 && f < u->total) { set_window(u, f); gui_nav_notify(GUI_NAV_MOVE); }
             else return;
         }
         u->move_serial++; u->move_dir = dir;
@@ -511,10 +512,11 @@ void shop_ui_key(ShopUi *u, int key) {
     }
     if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && swatches(u) && u->shown == SU_ITEMS) {
         int n = u->menu->cat[u->cat].count, to = u->lot + (key == SHOP_UI_DOWN ? 20 : -20);
-        if (to >= 0 && to < n) { u->lot = to; u->notice[0] = 0; }
+        if (to >= 0 && to < n) { u->lot = to; u->notice[0] = 0; gui_nav_notify(GUI_NAV_MOVE); }
         return;
     }
     if (key == SHOP_UI_BACK) {
+        gui_nav_notify(u->menu->first_car ? GUI_NAV_REFUSED : GUI_NAV_BACK);
         u->notice[0] = 0;
         if (u->menu->first_car) { open_need_car(u); return; }
         if (u->want == SU_ITEMS && first_screen(u) == SU_CATEGORY) { u->want = SU_CATEGORY; load_screen(u, SU_CATEGORY, u->cat); }
@@ -522,6 +524,7 @@ void shop_ui_key(ShopUi *u, int key) {
         return;
     }
     if (key == SHOP_UI_ACCEPT) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         if (u->want == SU_CATEGORY) {
             int c = focused(u);
             if (c < 0 || c >= u->menu->ncat || !u->menu->cat[c].count) return;
