@@ -59,13 +59,22 @@ int main(void) {
     cb_pad_defaults(&input.b.pad[0].dev, &input.b.pad[0].info);
     input.b.pad[0].dev.binding[0] = 7;
     input.b.kb.e[0].key = SDL_SCANCODE_F14;
+    /* The options pages edit this selected profile and cx_save persists it. */
+    input.profile->audio.master = .35f;
+    input.profile->audio.sfx = .6f;
+    input.profile->gameplay.speedo_units = 0;
+    input.profile->player[0].gauges = 0;
     assert(cx_save(&input) == 0);
     assert(cx_profile(&input, beta, 1));
     assert(input.b.kb.e[0].key != SDL_SCANCODE_F14);
+    assert(input.profile->audio.master != .35f && input.profile->player[0].gauges);
+    assert(input.profile->gameplay.speedo_units == 1);
     input.b.pad[0].dev.binding[0] = 9;
     input.b.kb.e[0].key = SDL_SCANCODE_F15; assert(cx_save(&input) == 0);
     assert(cx_profile(&input, alpha, 1)); assert(input.b.kb.e[0].key == SDL_SCANCODE_F14);
     assert(input.b.pad[0].dev.binding[0] == 7);
+    assert(input.profile->audio.master == .35f && input.profile->audio.sfx == .6f);
+    assert(!input.profile->gameplay.speedo_units && !input.profile->player[0].gauges);
     assert(cx_profile(&input, NULL, 1)); assert(input.b.kb.e[0].key == SDL_SCANCODE_F13);
     free(a); free(b); a = ch_load(&p, "Alpha"); b = ch_load(&p, "Beta"); assert(a && b);
     assert(a->career.money == 202 && b->career.money == 303);

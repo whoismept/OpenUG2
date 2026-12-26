@@ -56,6 +56,10 @@ static void open_pad(CxInput *c, int device_index, int slot) {
     p->present = 1;
 }
 
+/* The retail default is MPH with the English language (SPEC 5.3); this engine has always shown KM/H, and profiles
+ * written before the option existed hold the retail value unchosen. Until the first save with it, KM/H stands. */
+#define UNITS_CHOSEN "OpenUG2_Units"
+
 void cx_init(CxInput *c) {
     memset(c, 0, sizeof *c);
     cb_bindings_defaults(&c->b);
@@ -66,7 +70,9 @@ void cx_init(CxInput *c) {
     }
     char path[1024];
     StRegStore s;
+    int units_chosen = 0;
     if (st_default_config_path(path, sizeof path) == ST_OK && st_reg_open_ini(&s, path) == ST_OK) {
+        units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
         c->keyboard_writable = cs_kb_load(&s, &c->b.kb) || !st_reg_exists(&s, CS_KB_VALUE);
         st_reg_close(&s);
     }
@@ -85,6 +91,7 @@ void cx_init(CxInput *c) {
             snprintf(c->profile->name, sizeof c->profile->name, "%s", CS_PROFILE_NAME);
         }
         cs_pads_load(c->profile, &c->b);
+        if (!units_chosen) c->profile->gameplay.speedo_units = 1;
     }
     c->ready = 1;
 }
@@ -105,7 +112,7 @@ int cx_save(CxInput *c) {
     int have_path = c->config_path[0] ? snprintf(path, sizeof path, "%s", c->config_path) < (int)sizeof path :
         st_default_config_path(path, sizeof path) == ST_OK;
     if (c->keyboard_writable && have_path && st_reg_open_ini(&s, path) == ST_OK) {
-        if (cs_kb_save(&s, &c->b.kb) != ST_OK) rc = -1;
+        if (cs_kb_save(&s, &c->b.kb) != ST_OK || st_reg_set_dword(&s, UNITS_CHOSEN, 1) != ST_OK) rc = -1;
         st_reg_close(&s);
     } else rc = -1;
     if (c->profile && c->have_root && c->profile_writable) {
@@ -156,15 +163,18 @@ int cx_profile(CxInput *c, const char *directory, int apply) {
         cb_pad_defaults(&b.pad[i].dev, &b.pad[i].info);
     }
     StRegStore s;
+    int units_chosen = 0;
     if (rc == ST_OK) {
         rc = st_reg_open_ini(&s, config);
         if (rc == ST_OK) {
+            units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
             if (directory && config_exists && !st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
             if (!cs_kb_load(&s, &b.kb) && st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
             st_reg_close(&s);
         }
     }
     if (rc == ST_OK && apply) {
+        if (!units_chosen) next->gameplay.speedo_units = 1;
         cs_pads_load(next, &b);
         free(c->profile); c->profile = next; next = NULL;
         c->b = b; strcpy(c->profile_root, root);
