@@ -1497,16 +1497,19 @@ int world_set_mode(World *w, int mode, int evidx) {
    gate order, so only the forward grid belongs to it: on a divided road the
    backward grid sits across the median. Unnamed grids keep every slot. */
 #define GRID_FORWARD_POSITION 0x8e55c895u  /* "ForwardStartingPosition" */
+#define GRID_BACKWARD_POSITION 0x8f90f7bfu /* "BackwardStartingPosition" */
 static int race_load_grid_named(const World *w, const char *troot, int evid,
-                                float (*out)[3], int cap, int forward_only,float *heading);
+                                float (*out)[3], int cap, unsigned only,float *heading);
 static int race_load_grid(const World *w, const char *troot, int evid,
                           WRace *race) {
-    int n = race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,1,&race->grid_heading);
+    int n = race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,
+        w->city.ev[race->ev].backward?GRID_BACKWARD_POSITION:GRID_FORWARD_POSITION,&race->grid_heading);
     race->grid_named=n>0;
-    return n ? n : race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,0,&race->grid_heading);
+    /* no unnamed fallback backward: those slots belong to the outline's own direction */
+    return n || w->city.ev[race->ev].backward ? n : race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,0,&race->grid_heading);
 }
 static int race_load_grid_named(const World *w, const char *troot, int evid,
-                                float (*out)[3], int cap, int forward_only,float *heading) {
+                                float (*out)[3], int cap, unsigned only,float *heading) {
     int n = 0;unsigned slots[WORLD_MAXGRID];
     for (int r = 0; r < w->neighborhood.nreg && n < cap; r++) {
         const char *rn = w->neighborhood.rgn[r].name;
@@ -1528,12 +1531,12 @@ static int race_load_grid_named(const World *w, const char *troot, int evid,
                 /* Forward/BackwardStartLine are never parking slots, including
                    the legacy fallback when numbered positions are absent. */
                 if(name==0x6a56b90au || name==0xeec70374u)continue;
-                if (forward_only && name != GRID_FORWARD_POSITION) continue;
+                if (only && name != only) continue;
                 float pos[3];memcpy(pos,d+off+16,sizeof pos);
                 if(!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]))continue;
                 unsigned slot;memcpy(&slot,d+off+12,4);
                 int at=n;
-                if(forward_only) {
+                if(only) {
                     if(slot>=(unsigned)cap)continue;
                     for(at=0;at<n && slots[at]<slot;at++);
                     if(at<n && slots[at]==slot)continue;
@@ -1563,10 +1566,23 @@ int world_race_grid_ground(const N2Scene *scene,const WEvent *event,const float 
     return wg_unique_road(scene,grid[0],grid[1],z);
 }
 
+/* Direction of travel: the outline an event is ordered by, turned round for a backward race. Its lanes and
+   starting grid then come from Routes<id>B.bin and the Backward markers. */
+static void race_turn_event(WEvent *e,int backward) {
+    if(e->backward==(backward!=0))return;
+    e->backward=backward!=0;
+    for(int k=0;k<e->npoly/2;k++)for(int axis=0;axis<2;axis++) {
+        float t=e->poly[k][axis];e->poly[k][axis]=e->poly[e->npoly-1-k][axis];e->poly[e->npoly-1-k][axis]=t;
+    }
+}
 int world_race_start(World *w, const char *troot, int evidx, int maxlaps) {
+    return world_race_start_way(w,troot,evidx,maxlaps,0);
+}
+int world_race_start_way(World *w, const char *troot, int evidx, int maxlaps, int backward) {
     WRace *R = &w->city.race;
     memset(R, 0, sizeof *R);
     if (evidx < 0 || evidx >= w->city.nev) return 0;
+    race_turn_event(&w->city.ev[evidx],backward);
     world_set_mode(w, MODE_RACE_EVENT, evidx);
     const WEvent *e = &w->city.ev[evidx];
     R->kind=e->info.kind;
@@ -1601,9 +1617,9 @@ int world_race_start(World *w, const char *troot, int evidx, int maxlaps) {
     R->ngrid = race_load_grid(w, troot, e->id, R);
     R->active = R->ngate > 0;
     R->next = 0; R->lap = 0; R->cleared = 0; R->havep = 0;
-    printf("race armed: event %d (%s), %d gates from the 0x3414c outline, "
+    printf("race armed: event %d (%s%s), %d gates from the 0x3414c outline, "
            "%d start-grid slots (0x34146), %d lap(s)\n",
-           e->id, n2_race_name(e->info.kind), R->ngate, R->ngrid, R->maxlaps);
+           e->id, n2_race_name(e->info.kind), e->backward?", backward":"", R->ngate, R->ngrid, R->maxlaps);
     return R->ngate;
 }
 
