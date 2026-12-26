@@ -39,6 +39,8 @@ void pause_menu_set_context(PauseMenu *p, const PauseContext *ctx);
  * the store may be NULL. */
 void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps, StRegStore *store);
 void pause_menu_set_mouse_look(PauseMenu *p, int *enabled); /* host-owned OpenUG2 camera setting */
+void pause_menu_set_resolution(PauseMenu *p, const OmHostRow *row);   /* the window sizes Display offers, borrowed */
+void pause_menu_set_camera(PauseMenu *p, int *option);      /* host-owned driving camera (camera.h's CAM_OPT_*), Player page */
 /* Controls screen (CONTROLS_SPEC): lends the bindings and joysticks and verifies the original resources the
  * screen needs; the hub gets its fifth entry only when they are all present. Call after pause_menu_set_options. */
 struct CxInput;
