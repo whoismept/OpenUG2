@@ -305,15 +305,13 @@ int main(void) {
     {
         fresh(&t, 0);
         SDL_Event e = finger(SDL_FINGERDOWN, 9, .25f, .75f);
-        CHECK(tc_pointer_event(&t, &e, 800, 400, 1));
-        CHECK(e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT);
-        CHECK(e.button.x == 200 && e.button.y == 300 && e.button.which == SDL_TOUCH_MOUSEID);
+        CHECK(!tc_pointer_event(&t, &e, 800, 400, 1));
         e = finger(SDL_FINGERMOTION, 9, .26f, .76f);
-        CHECK(tc_pointer_event(&t, &e, 800, 400, 1));
-        CHECK(e.type == SDL_MOUSEMOTION && e.motion.x == 208 && e.motion.y == 304);
+        CHECK(!tc_pointer_event(&t, &e, 800, 400, 1));
         e = finger(SDL_FINGERUP, 9, .26f, .76f);
         CHECK(tc_pointer_event(&t, &e, 800, 400, 1));
-        CHECK(e.type == SDL_MOUSEBUTTONUP && e.button.state == SDL_RELEASED);
+        CHECK(e.type == SDL_MOUSEBUTTONDOWN && e.button.state == SDL_PRESSED);
+        CHECK(e.button.x == 208 && e.button.y == 304 && e.button.which == SDL_TOUCH_MOUSEID);
         e.type = SDL_KEYDOWN;
         CHECK(!tc_pointer_event(&t, &e, 800, 400, 1) && e.type == SDL_KEYDOWN);
         e = finger(SDL_FINGERDOWN, 9, .25f, .75f);
@@ -326,7 +324,7 @@ int main(void) {
         for (int i = 0; i < 4; i++) {
             fresh(&t, 0);
             SDL_Event e = finger(SDL_FINGERDOWN, 1, .5f, .5f);
-            CHECK(tc_pointer_event(&t, &e, 800, 400, 1));
+            CHECK(!tc_pointer_event(&t, &e, 800, 400, 1));
             e = finger(SDL_FINGERDOWN, 2, .5f, .5f);
             CHECK(!tc_pointer_event(&t, &e, 800, 400, 1));
             e = finger(SDL_FINGERUP, 2, x[i], y[i]);

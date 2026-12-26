@@ -183,7 +183,9 @@ int tc_pointer_event(TouchControls *t, SDL_Event *e, int w, int h, int browse) {
         if (t->menu_finger) return 0;
         t->menu_finger = 1; t->menu_id = (int64_t)e->tfinger.fingerId;
         t->menu_x = e->tfinger.x; t->menu_y = e->tfinger.y;
+        if (browse) return 0;
     } else if (!t->menu_finger || t->menu_id != (int64_t)e->tfinger.fingerId) return 0;
+    if (browse && e->type == SDL_FINGERMOTION) return 0;
     memset(&out, 0, sizeof out);
     if (e->type == SDL_FINGERUP) {
         float dx = (e->tfinger.x - t->menu_x) * w, dy = (e->tfinger.y - t->menu_y) * h;
@@ -208,11 +210,12 @@ int tc_pointer_event(TouchControls *t, SDL_Event *e, int w, int h, int browse) {
         out.motion.x = (int)(e->tfinger.x * w);
         out.motion.y = (int)(e->tfinger.y * h);
     } else {
-        out.type = e->type == SDL_FINGERDOWN ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        int press = e->type == SDL_FINGERDOWN || browse;
+        out.type = press ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
         out.button.timestamp = e->tfinger.timestamp;
         out.button.which = SDL_TOUCH_MOUSEID;
         out.button.button = SDL_BUTTON_LEFT;
-        out.button.state = e->type == SDL_FINGERDOWN ? SDL_PRESSED : SDL_RELEASED;
+        out.button.state = press ? SDL_PRESSED : SDL_RELEASED;
         out.button.x = (int)(e->tfinger.x * w);
         out.button.y = (int)(e->tfinger.y * h);
     }
