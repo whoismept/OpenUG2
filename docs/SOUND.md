@@ -41,11 +41,10 @@ The game thread locks the SDL device for event publication and volume changes;
 the callback owns rendering. Pause freezes driving audio while the callback continues menu playback.
 Clips remain alive until the callback no longer has access to them. The menu bus is independent of any music mixer.
 
-`audio_menu_volume` accepts master times effects gain, clamped to 0..1.
-Muting drains the queue and stops active voices. Upstream currently has an
-unimplemented Audio options page and does not connect a saved profile to the
-running audio system; this draft uses gain 1 and adds no settings. A future
-Audio page can call the setter without changing the mixer or save format.
+Menu sounds follow the active profile’s Master and Sound Effects levels,
+including changes made on the Audio options page. `audio_menu_volume` provides
+an additional gain, clamped to 0..1. Muting drains the queue and stops active
+voices.
 
 Origin: the bank layout, PT fields and mono decoder derive from observations
 of sound data and the existing engine decoder. Menu indices derive from

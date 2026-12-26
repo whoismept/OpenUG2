@@ -117,6 +117,8 @@ SDL_AudioDeviceID audio_init(void);
  * are implemented. The engine and music buses have independent ownership. */
 void audio_menu_start(SDL_AudioDeviceID device, const char *root);
 void audio_menu_volume(float gain);
+/* Apply the active profile levels to the driving and menu buses. */
+void audio_profile_volumes(float master, float engine, float tire, float sfx);
 void audio_menu_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);

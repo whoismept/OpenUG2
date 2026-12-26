@@ -66,6 +66,12 @@ career-test: tools/career_test.c src/career.h src/save_replace.h src/save_text.h
 	./build/career_test build
 .PHONY: career-test
 
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
+
 profile-test: tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c $(HDRS)
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c -o build/fe_profile_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
@@ -117,11 +123,17 @@ sfx-fe-test: tools/sfx_fe_test.c tools/sfx_test_bank.h $(SFX_SRC) $(SFX_HDR)
 	$(CC) $(CFLAGS) -Isrc tools/sfx_fe_test.c $(SFX_SRC) -o build/sfx_fe_test -lm
 	./build/sfx_fe_test build
 .PHONY: sfx-fe-test
-sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
+sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) $(SFX_HDR)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/gui_nav.c $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) $(SETTINGS_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/sfx_audio_test build
 .PHONY: sfx-audio-test
+
+menu-sound-filter-test: tools/menu_sound_filter_test.c src/main_menu.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) $(UGUI_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/menu_sound_filter_test.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/menu_sound_filter_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm -lz
+	./build/menu_sound_filter_test
+.PHONY: menu-sound-filter-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build

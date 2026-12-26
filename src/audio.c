@@ -16,6 +16,7 @@
 static SfxFe *menu_sounds;
 static SDL_AudioDeviceID menu_device;
 static int engine_paused;
+static float menu_gain = 1.0f;
 
 static void menu_event(void *user, int event) {
     static const int map[] = { SFX_FE_MOVE, SFX_FE_ACCEPT, SFX_FE_BACK, SFX_FE_ERROR };
@@ -32,6 +33,7 @@ void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
     if (!sounds) return;
     SDL_LockAudioDevice(device);
     menu_sounds = sounds;
+    menu_gain = 1.0f;
     menu_device = device;
     SDL_UnlockAudioDevice(device);
     gui_nav_set_hook(menu_event, NULL);
@@ -40,7 +42,7 @@ void audio_menu_start(SDL_AudioDeviceID device, const char *root) {
 void audio_menu_volume(float gain) {
     if (!menu_device) return;
     SDL_LockAudioDevice(menu_device);
-    sfx_fe_set_volume(menu_sounds, gain);
+    menu_gain = !(gain >= 0.0f) ? 0.0f : gain > 1.0f ? 1.0f : gain;
     SDL_UnlockAudioDevice(menu_device);
 }
 
@@ -86,6 +88,10 @@ EngineSynthState g_engine = {
 };
 volatile float g_road_vol = 0.0f;
 volatile float g_vol_master = 1.0f, g_vol_engine = 1.0f, g_vol_tire = 1.0f, g_vol_sfx = 1.0f;
+void audio_profile_volumes(float master, float engine, float tire, float sfx) {
+    g_vol_master = fminf(1, fmaxf(0, master)); g_vol_engine = fminf(1, fmaxf(0, engine));
+    g_vol_tire = fminf(1, fmaxf(0, tire)); g_vol_sfx = fminf(1, fmaxf(0, sfx));
+}
 volatile float g_hit = 0.0f;
 volatile float g_skid = 0.0f;
 volatile float g_scrape = 0.0f;
@@ -636,6 +642,7 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
     if (engine_paused) memset(stream, 0, (size_t)len);
     else driving_audio_cb(ud, stream, len);
     music_player_render(g_music, (int16_t *)stream, len / 2);
+    sfx_fe_set_volume(menu_sounds, menu_gain * g_vol_master * g_vol_sfx);
     sfx_fe_render(menu_sounds, (int16_t *)stream, len / 2);
 }
 

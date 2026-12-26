@@ -50,6 +50,16 @@ int main(void) {
     main_menu_key(m, MM_BACK); assert(main_menu_screen(m) == MM_PROFILE);
     main_menu_pointer(m, 320, 240, 1);
     /* Existing career actions still return once, and overwrite still defaults to No. */
+    /* Car deletion and profile deletion use different confirmation results. */
+    MmCar cars[2] = { { .name = "SYNTH_A", .custom = 1 }, { .name = "SYNTH_B" } };
+    main_menu_set_quick_race(m, NULL, 0, cars, 2, 0);
+    main_menu_open(m, MM_CUST_CAR, 0);
+    assert(main_menu_car_filter(m) == MM_CARS_MINE);
+    main_menu_key(m, MM_DELETE); assert(main_menu_dialog_open(m));
+    main_menu_key(m, MM_ACCEPT); assert(tick(m) == MM_NONE); assert(tick(m) == MM_NONE);
+    main_menu_key(m, MM_DELETE); main_menu_key(m, MM_LEFT); main_menu_key(m, MM_ACCEPT);
+    assert(tick(m) == MM_NONE && tick(m) == MM_DELETE_CAR && tick(m) == MM_NONE);
+    main_menu_set_quick_race(m, NULL, 0, NULL, 0, 0); /* restore the earlier unavailable-car fixture */
     main_menu_set_profiles(m, NULL); main_menu_open(m, MM_CAREER, 1);
     main_menu_key(m, MM_ACCEPT); assert(tick(m) == MM_RESUME_CAREER && tick(m) == MM_NONE);
     main_menu_open(m, MM_CAREER, 1); main_menu_key(m, MM_RIGHT); main_menu_key(m, MM_ACCEPT);

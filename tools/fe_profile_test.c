@@ -59,13 +59,22 @@ int main(void) {
     cb_pad_defaults(&input.b.pad[0].dev, &input.b.pad[0].info);
     input.b.pad[0].dev.binding[0] = 7;
     input.b.kb.e[0].key = SDL_SCANCODE_F14;
+    /* The options pages edit this selected profile and cx_save persists it. */
+    input.profile->audio.master = .35f;
+    input.profile->audio.sfx = .6f;
+    input.profile->gameplay.speedo_units = 0;
+    input.profile->player[0].gauges = 0;
     assert(cx_save(&input) == 0);
     assert(cx_profile(&input, beta, 1));
     assert(input.b.kb.e[0].key != SDL_SCANCODE_F14);
+    assert(input.profile->audio.master != .35f && input.profile->player[0].gauges);
+    assert(input.profile->gameplay.speedo_units == 1);
     input.b.pad[0].dev.binding[0] = 9;
     input.b.kb.e[0].key = SDL_SCANCODE_F15; assert(cx_save(&input) == 0);
     assert(cx_profile(&input, alpha, 1)); assert(input.b.kb.e[0].key == SDL_SCANCODE_F14);
     assert(input.b.pad[0].dev.binding[0] == 7);
+    assert(input.profile->audio.master == .35f && input.profile->audio.sfx == .6f);
+    assert(!input.profile->gameplay.speedo_units && !input.profile->player[0].gauges);
     assert(cx_profile(&input, NULL, 1)); assert(input.b.kb.e[0].key == SDL_SCANCODE_F13);
     free(a); free(b); a = ch_load(&p, "Alpha"); b = ch_load(&p, "Beta"); assert(a && b);
     assert(a->career.money == 202 && b->career.money == 303);
@@ -79,8 +88,23 @@ int main(void) {
 
     CareerHost *live = ch_load(&p, FEP_LEGACY); assert(live);
     ChBinding binding = { &live->career, &live->garage, &live->laps, &input,
-        live->career_file, live->garage_file, live->laps_file, &live->saved };
+        live->career_file, live->garage_file, live->laps_file, &live->saved, &live->custom, live->custom_file };
+    /* Equal-size customized garages remain isolated across profile switches. */
+    assert(garage_fit(&a->custom, "CUSTOM_A")); assert(garage_save(&a->custom, a->custom_file));
+    assert(garage_fit(&b->custom, "CUSTOM_B")); assert(garage_save(&b->custom, b->custom_file));
+    assert(garage_fit(&legacy->custom, "CUSTOM_LEGACY")); assert(garage_save(&legacy->custom, legacy->custom_file));
     assert(ch_change(&p, "Alpha", CH_LOAD, &binding));
+    assert(live->custom.n == 1 && garage_find(&live->custom, "CUSTOM_A"));
+    assert(!strcmp(live->custom_file, a->custom_file));
+    assert(ch_change(&p, "Beta", CH_LOAD, &binding));
+    assert(live->custom.n == 1 && garage_find(&live->custom, "CUSTOM_B"));
+    assert(!garage_find(&live->custom, "CUSTOM_A") && !strcmp(live->custom_file, b->custom_file));
+    garage_find(&live->custom, "CUSTOM_B")->kit = 3;
+    assert(garage_save(&live->custom, live->custom_file));
+    assert(ch_change(&p, FEP_LEGACY, CH_LOAD, &binding));
+    assert(live->custom.n == 1 && garage_find(&live->custom, "CUSTOM_LEGACY"));
+    assert(ch_change(&p, "Alpha", CH_LOAD, &binding));
+    assert(live->custom.n == 1 && garage_find(&live->custom, "CUSTOM_A"));
     assert(live->career.money == 202 && input.b.kb.e[0].key == SDL_SCANCODE_F14);
     char last[ST_NAME_MAX + 1];
     assert(fep_last(&p, last) && !strcmp(last, "Alpha"));
@@ -145,6 +169,21 @@ int main(void) {
         put(a->garage_file, bad_garage[i]); assert(!ch_load(&p, "Alpha")); intact(a->garage_file, bad_garage[i]);
     }
     assert(garage_save(&a->garage, a->garage_file));
+    /* A bad custom save or sibling blocks the whole switch without altering live data. */
+    put(a->custom_file, "future-save-version\n");
+    assert(!ch_change(&p, "Alpha", CH_LOAD, &binding));
+    assert(!strcmp(p.active, FEP_LEGACY) && garage_find(&live->custom, "CUSTOM_LEGACY"));
+    intact(a->custom_file, "future-save-version\n");
+    assert(unlink(a->custom_file) == 0);
+    assert(symlink("missing", a->custom_file) == 0);
+    assert(!ch_change(&p, "Alpha", CH_LOAD, &binding)); assert(unlink(a->custom_file) == 0);
+    snprintf(path, sizeof path, "%s.tmp", a->custom_file);
+    assert(symlink("missing", path) == 0);
+    assert(!ch_change(&p, "Alpha", CH_LOAD, &binding)); assert(unlink(path) == 0);
+    assert(ch_change(&p, "Alpha", CH_LOAD, &binding));
+    assert(!live->custom.n); /* missing custom.sav starts empty */
+    assert(ch_change(&p, FEP_LEGACY, CH_LOAD, &binding));
+    assert(garage_save(&a->custom, a->custom_file));
     /* NUL bytes cannot conceal a second version or an extra token. */
     FILE *nul = fopen(a->career_file, "wb"); assert(nul);
     const char hidden[] = "openug2-career 1\nmoney 1\0junk\n";

@@ -163,15 +163,18 @@ int cx_profile(CxInput *c, const char *directory, int apply) {
         cb_pad_defaults(&b.pad[i].dev, &b.pad[i].info);
     }
     StRegStore s;
+    int units_chosen = 0;
     if (rc == ST_OK) {
         rc = st_reg_open_ini(&s, config);
         if (rc == ST_OK) {
+            units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
             if (directory && config_exists && !st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
             if (!cs_kb_load(&s, &b.kb) && st_reg_exists(&s, CS_KB_VALUE)) rc = ST_E_CORRUPT;
             st_reg_close(&s);
         }
     }
     if (rc == ST_OK && apply) {
+        if (!units_chosen) next->gameplay.speedo_units = 1;
         cs_pads_load(next, &b);
         free(c->profile); c->profile = next; next = NULL;
         c->b = b; strcpy(c->profile_root, root);
