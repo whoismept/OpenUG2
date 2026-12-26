@@ -10,6 +10,9 @@ extern "C" {
 #endif
 
 typedef struct MovieScreen MovieScreen;
+/* Services input state before the movie consumes each event. */
+typedef void (*MsEventHandler)(void *user, const SDL_Event *event);
+void ms_set_event_handler(MsEventHandler handler, void *user);
 
 MovieScreen *ms_open(const char *dataroot, const char *name);
 void ms_close(MovieScreen *ms);

@@ -12,6 +12,13 @@
 #define MS_MAX_SIDE 1024
 #define MS_AUDIO_TAIL 0.25
 
+static MsEventHandler ms_events;
+static void *ms_events_user;
+void ms_set_event_handler(MsEventHandler handler, void *user) {
+    ms_events = handler;
+    ms_events_user = user;
+}
+
 struct MovieScreen {
     MoviePlayer *mp;
     char name[128];
@@ -447,6 +454,7 @@ int ms_play(MovieScreen *movie, SDL_AudioDeviceID device) {
         RhiFrameInfo frame;
         RhiResult result;
         while (SDL_PollEvent(&event)) {
+            if (ms_events) ms_events(ms_events_user, &event);
             if (event.type == SDL_QUIT ||
                 (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE)) {
                 ms_close(movie);

@@ -53,6 +53,7 @@
 #include "shop_ui.h"
 #include "main_menu.h"
 #include "boot_sequence.h"
+#include "movie_screen.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
@@ -3016,6 +3017,9 @@ static int event_circuit(const char *troot, const char *region, int id) {
 }
 
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
+static void movie_input_event(void *user, const SDL_Event *event) {
+    if (event) (void)cx_joy_edges((CxInput *)user, event);
+}
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
     if (!pm) return NULL;
@@ -4824,6 +4828,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks() && !controller; i++)
         if (SDL_IsGameController(i)) controller = SDL_GameControllerOpen(i);
     cx_init(&g_cx);                                      /* bindings: retail defaults, then the persisted ones */
+    ms_set_event_handler(movie_input_event, &g_cx);
     if (perf_csv) pf_open(perf_csv);
     /* S3TC lets car/rim TPK textures upload their DXT blocks directly
        (glCompressedTexImage2D) instead of the CPU-decoded RGBA. */
@@ -14231,6 +14236,7 @@ int main(int argc, char **argv) {
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif
+    ms_set_event_handler(NULL, NULL);
     cx_shutdown(&g_cx);
     if (controller) SDL_GameControllerClose(controller);
     world_texture_cache_clear();
