@@ -19,10 +19,30 @@ int main(int argc, char **argv) {
     garage_new(&g_garage); g_garage_on = 1; snprintf(g_dbg.car_name, sizeof g_dbg.car_name, "TESTCAR");
     ShopItem item = {0}; item.action = SHOP_DO_PAINT; item.a = 1;
     shop_remember(&item); assert(!save_notice_active());
+    garage_find(&g_garage, "TESTCAR")->kit = 2;
     g_customizing = 1; g_custom_on = 0; g_custom_file[0] = 0; garage_new(&g_custom);
+    shop_remember(&item); assert(!save_notice_active());
+    custom_delete("TESTCAR"); assert(!save_notice_active() && !g_custom.n);
     shop_remember(&item); assert(!save_notice_active());
     assert(snprintf(g_custom_file, sizeof g_custom_file, "%s/custom.sav", dir) < (int)sizeof g_custom_file);
     shop_remember(&item); assert(save_notice_active()); dismiss_notice();
+    /* Customize starts from stock, independent of the career setup. */
+    assert(garage_find(&g_custom, "TESTCAR")->kit == -1);
+    g_custom_on = 1;
+    shop_remember(&item); assert(!save_notice_active());
+    Garage stored; assert(garage_load(&stored, g_custom_file) == 1 && stored.n == 1);
+    char blocked[600]; snprintf(blocked, sizeof blocked, "%s.tmp", g_custom_file);
+    assert(!mkdir(blocked, 0700));
+    custom_delete("TESTCAR"); assert(save_notice_active()); dismiss_notice();
+    assert(!garage_find(&g_custom, "TESTCAR"));
+    assert(garage_load(&stored, g_custom_file) == 1 && stored.n == 1); /* old save retained */
+    assert(!rmdir(blocked));
+    shop_remember(&item); assert(!save_notice_active());
+    custom_delete("TESTCAR"); assert(!save_notice_active());
+    assert(garage_load(&stored, g_custom_file) == 1 && stored.n == 0);
+    shop_remember(&item); assert(!save_notice_active());
+    g_custom_on = 0;
+    custom_delete("TESTCAR"); assert(save_notice_active()); dismiss_notice();
     g_customizing = 0;
     assert(!chmod(dir, 0500)); shop_remember(&item); assert(save_notice_active()); dismiss_notice();
     assert(!chmod(dir, 0700));
@@ -30,7 +50,7 @@ int main(int argc, char **argv) {
     assert(signal(SIGXFSZ, SIG_IGN) != SIG_ERR); assert(!setrlimit(RLIMIT_FSIZE, &limit));
     shop_remember(&item); assert(save_notice_active()); assert(!setrlimit(RLIMIT_FSIZE, &old)); dismiss_notice();
     GameCam cam = {0}; gamecam_save(&cam); assert(!save_notice_active());   /* a camera choice never stops the drive */
-    unlink(g_garage_file); rmdir(dir);
+    unlink(g_custom_file); unlink(g_garage_file); rmdir(dir);
     puts("save notice: actual shop and camera callers passed");
     return 0;
 }
