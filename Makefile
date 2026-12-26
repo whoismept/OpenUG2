@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/shop_performance.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
@@ -76,6 +76,15 @@ shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
 .PHONY: shop-test
+
+shop-performance-test: build/shop_performance_test
+	./build/shop_performance_test
+.PHONY: shop-performance-test
+
+SHOP_PERFORMANCE_TEST_SRC := src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/drivetrain.c src/braking.c src/resistance.c src/physics.c src/camera.c
+build/shop_performance_test: tools/shop_performance_test.c src/main.c $(SHOP_PERFORMANCE_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/shop_performance_test.c $(SHOP_PERFORMANCE_TEST_SRC) -o $@ -lm -lz
 
 shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	@mkdir -p build

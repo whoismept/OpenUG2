@@ -49,6 +49,7 @@
 #include "graphics_policy.h"
 #include "career.h"
 #include "shop.h"
+#include "shop_performance.h"
 #include "shop_ui.h"
 #include "main_menu.h"
 #include "lap_records.h"
@@ -64,6 +65,16 @@ static const Career *g_shop_career;   /* read by shop_owned while the shop scree
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
 static int g_fit_pending; static GarageFit g_fit_restore;
+static ShopPerformanceSource g_performance_source;
+static int g_performance_dirty;
+static void shop_performance_available(void);
+static int shop_performance_can_fit(const ShopItem *it);
+static void shop_performance_levels(int level[SHOP_PERF_CATS]);
+static void shop_restore_performance(const GarageFit *f) {
+    memcpy(g_dbg.perf_level, f->performance, sizeof g_dbg.perf_level);
+    if (f->engine >= 0) g_dbg.perf_power_level = f->engine;
+    if (f->gearbox >= 0) g_dbg.perf_transmission_level = f->gearbox;
+}
 /* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
    reaches the career's cars. A car without one stands in the front end as the career has it. */
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
@@ -428,6 +439,13 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                                               l ? shop_retail(shop_perf_price(&g_prices, SHOP_PERF_TRANSMISSION, l), shop_price(SHOP_DO_GEARBOX, l)) : 0);
                 shop_perf_contents(it, SHOP_PERF_TRANSMISSION, l); shop_lock(it, 5, l);
             }
+            shop_performance_available();
+            int first = m->nitem;
+            shop_performance_menu(m, &g_prices, car, g_dbg.perf_available);
+            for (int i = first; i < m->nitem; i++)
+                for (int c = 0; c < SHOP_PERFORMANCE_COUNT; c++)
+                    if (m->item[i].a == shop_performance_categories[c].cat)
+                        shop_lock(&m->item[i], shop_performance_categories[c].group, m->item[i].b);
         }
     } else if (kind == SHOP_CARLOT || kind == SHOP_GARAGE) {
         shop_menu_category(m, kind == SHOP_CARLOT ? "Car Lot" : "Car Select");
@@ -459,6 +477,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
 static unsigned char *load_global_car_data(const char *root, long *len);
 static void shop_car_stats(ShopMenu *m, const char *dataroot) {
     static unsigned char *global; static long glen;
+    if (!global && g_gdata) { global = g_gdata; glen = g_glen; }
     if (!global) global = load_global_car_data(dataroot, &glen);
     if (!global) { fprintf(stderr, "shop: car stats unavailable: no GLOBAL car data\n"); return; }
     /* one value per car in the game, so a bar compares the car with the whole fleet */
@@ -486,11 +505,21 @@ static void shop_car_stats(ShopMenu *m, const char *dataroot) {
     int set = 0;
     for (int i = 0; i < m->nitem; i++) {
         ShopItem *it = &m->item[i];
-        int car = it->action == SHOP_DO_CAR ? it->a
-                : (it->action == SHOP_DO_ENGINE || it->action == SHOP_DO_GEARBOX) ? g_dbg.sel_car : -1;
+        int performance = it->action == SHOP_DO_ENGINE || it->action == SHOP_DO_GEARBOX || it->action == SHOP_DO_PERFORMANCE;
+        int car = it->action == SHOP_DO_CAR ? it->a : performance ? g_dbg.sel_car : -1;
         if (car < 0 || car >= n || !ok[car]) continue;
+        float value[3]; memcpy(value, raw[car], sizeof value);
+        if (performance) {
+            int level[SHOP_PERF_CATS]; ShopPerformanceCar preview;
+            shop_performance_levels(level);
+            if (it->action == SHOP_DO_ENGINE) level[SHOP_PERF_ENGINE] = it->a;
+            else if (it->action == SHOP_DO_GEARBOX) level[SHOP_PERF_TRANSMISSION] = it->a;
+            else level[it->a] = it->b;
+            if (!shop_performance_read(&g_performance_source, &g_prices, level, 1, &preview) ||
+                !shop_performance_stats(&preview.drive, value)) continue;
+        }
         for (int a = 0; a < 3; a++)
-            it->stat[a] = hi[a] > lo[a] ? 0.25f + 0.75f * (raw[car][a] - lo[a]) / (hi[a] - lo[a]) : 0.75f;
+            it->stat[a] = hi[a] > lo[a] ? fmaxf(0, fminf(1, 0.25f + 0.75f * (value[a] - lo[a]) / (hi[a] - lo[a]))) : 0.75f;
         it->has_stat = 1; set++;
     }
     printf("shop: drivetrain stats for %d items\n", set);
@@ -508,6 +537,7 @@ static int shop_item_fitted(const ShopItem *it) {
     case SHOP_DO_PAINT:    return it->a ? g_dbg.paint_override && shop_rgb_is(it->rgb, g_dbg.paint) : !g_dbg.paint_override;
     case SHOP_DO_VINYL:    return it->a == g_dbg.vinyl_current;
     case SHOP_DO_RIMPAINT: return it->a ? g_dbg.rim_paint && shop_rgb_is(it->rgb, g_dbg.rim_color) : !g_dbg.rim_paint;
+    case SHOP_DO_PERFORMANCE: return it->a >= 0 && it->a < SHOP_PERF_CATS && it->b == g_dbg.perf_level[it->a];
     case SHOP_DO_ENGINE:   return it->a == g_dbg.perf_power_level;
     case SHOP_DO_GEARBOX:  return it->a == g_dbg.perf_transmission_level;
     case SHOP_DO_CAR:      return it->a == g_dbg.sel_car && shop_owned(it);   /* a previewed car is not yet yours */
@@ -659,6 +689,7 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_PAINT:    f->paint_on = it->a != 0; memcpy(f->paint, it->rgb, sizeof f->paint); break;
     case SHOP_DO_VINYL:    f->vinyl = it->a; break;
     case SHOP_DO_RIMPAINT: f->rim_on = it->a != 0; memcpy(f->rim, it->rgb, sizeof f->rim); break;
+    case SHOP_DO_PERFORMANCE: if (it->a >= 0 && it->a < SHOP_PERF_CATS) f->performance[it->a] = it->b; break;
     case SHOP_DO_ENGINE:   f->engine = it->a; break;
     case SHOP_DO_GEARBOX:  f->gearbox = it->a; break;
     case SHOP_DO_SPECIAL:  if (it->a >= 0 && it->a < SPEC_COUNT) f->spec[it->a] = it->b; break;
@@ -689,6 +720,7 @@ static void shop_apply(const ShopItem *it) {
     case SHOP_DO_PAINT:    g_dbg.paint_override = it->a != 0; if (it->a) memcpy(g_dbg.paint, it->rgb, sizeof g_dbg.paint); break;
     case SHOP_DO_VINYL:    g_dbg.vinyl_request = it->a; break;
     case SHOP_DO_RIMPAINT: g_dbg.rim_paint = it->a != 0; if (it->a) memcpy(g_dbg.rim_color, it->rgb, sizeof g_dbg.rim_color); break;
+    case SHOP_DO_PERFORMANCE: if (it->a >= 0 && it->a < SHOP_PERF_CATS) g_dbg.perf_level[it->a] = it->b; break;
     case SHOP_DO_ENGINE:   g_dbg.perf_power_level = it->a; break;
     case SHOP_DO_GEARBOX:  g_dbg.perf_transmission_level = it->a; break;
     case SHOP_DO_CAR:      if (it->a != g_dbg.sel_car) g_shop_want_car = it->a; break;
@@ -706,6 +738,9 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
         return;
     }
     if (it->locked) { snprintf(m->message, sizeof m->message, "%s", it->why[0] ? it->why : "Locked"); return; }
+    if (it->action == SHOP_DO_PERFORMANCE && !shop_performance_can_fit(it)) {
+        snprintf(m->message, sizeof m->message, "Package unavailable for this setup"); return;
+    }
     int result = CAREER_BUY_OWNED;
     int needs_buy = career_on && it->key[0] && it->price > 0 && !career_owns(career, it->key);
     if (it->action == SHOP_DO_KIT || it->action == SHOP_DO_PART) {
@@ -2086,6 +2121,8 @@ static float source_peak_kw(const N2PhysicsAttr *a,int level) {
 
 static void publish_performance_source(const N2PhysicsAttr *a,const unsigned char *data,long len,const char *name) {
     DrvCar stock;BrkCar brakes;CtCar contacts;N2CarShapeAttr shape;
+    shop_performance_source(&g_performance_source, data, len, name);
+    g_performance_dirty = 1;
     g_dbg.perf_stock_available=stage1_car_read(data,len,name,&stock) &&
         stage3_car_read(data,len,name,&brakes) && stage5_car_read(data,len,name,&contacts) &&
         n2_global_car_shape(data,len,name,&shape);
@@ -2832,6 +2869,39 @@ static int select_car_vinyl(int choice) {
 
 static Stage1Drive g_stage1;
 static int g_stage1_requested;
+static void shop_performance_levels(int level[SHOP_PERF_CATS]) {
+    memcpy(level, g_dbg.perf_level, sizeof g_dbg.perf_level);
+    level[SHOP_PERF_ENGINE] = g_dbg.perf_power_level;
+    level[SHOP_PERF_TRANSMISSION] = g_dbg.perf_transmission_level;
+}
+static void shop_performance_available(void) {
+    shop_performance_options(&g_performance_source, &g_prices, g_stage1_requested && g_stage1.ready,
+        g_dbg.perf_power_level, g_dbg.perf_transmission_level, g_dbg.perf_available);
+}
+static int shop_performance_can_fit(const ShopItem *it) {
+    if (it->a < 0 || it->a >= SHOP_PERF_CATS || it->b < 0 || it->b > 3) return 0;
+    shop_performance_available();
+    if (it->b && !(g_dbg.perf_available[it->a] & (1 << it->b))) return 0;
+    int level[SHOP_PERF_CATS]; ShopPerformanceCar before, after;
+    int chassis = g_stage1_requested && g_stage1.ready;
+    shop_performance_levels(level);
+    if (!shop_performance_read(&g_performance_source, &g_prices, level, chassis, &before)) return 0;
+    level[it->a] = it->b;
+    return shop_performance_read(&g_performance_source, &g_prices, level, chassis, &after) &&
+        shop_performance_live_effect(&before, &after, it->a, chassis, g_dbg.perf_power_level, g_dbg.perf_transmission_level);
+}
+static void shop_performance_refresh(const float velocity[2], float heading) {
+    static int applied[SHOP_PERF_CATS], applied_chassis;
+    int level[SHOP_PERF_CATS], chassis = g_stage1_requested && g_stage1.ready;
+    shop_performance_levels(level);
+    if (!g_performance_dirty && chassis == applied_chassis && !memcmp(level, applied, sizeof level)) return;
+    ShopPerformanceCar fitted;
+    if (!shop_performance_read(&g_performance_source, &g_prices, level, chassis, &fitted)) return;
+    g_vehicle_source = fitted.legacy;
+    for (int l = 0; l <= 3; l++) g_dbg.perf_peak_kw[l] = source_peak_kw(&fitted.legacy, l);
+    if (chassis) shop_performance_drive_apply(&g_stage1, &fitted, velocity, heading);
+    memcpy(applied, level, sizeof applied); applied_chassis = chassis; g_performance_dirty = 0;
+}
 /* S5-11 world contact source. The scene selects the support height/normal; the
  * collision polygon selected at the same query point supplies the contact's
  * surface ID (attribute byte, identity over 0..28). The collision view follows
@@ -3579,9 +3649,9 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--hud-glyph-half-texel-inset")) { hud_opt = 1; hud_settings.glyph_half_texel_inset = 1; } /* set 8 G6 item 4 */
         /* --hud-fitted nos,turbo | none: override which performance parts the
-           HUD believes are FITTED. The engine cannot yet report this (the
-           performance shop models power curves and transmission only), so
-           this exists to exercise the show/hide rule. It changes what is
+           HUD believes are FITTED. Shop levels do not yet feed these flags;
+           there is no purchased nitrous tank or boost-pressure model. This
+           override exercises the show/hide rule. It changes what is
            DRAWN, never a telemetry value. */
         else if (!strcmp(argv[i], "--hud-fitted") && i+1 < argc) {
             const char *v = argv[++i];
@@ -8179,6 +8249,7 @@ int main(int argc, char **argv) {
                         g_vehicle_source_valid=candidate.has_physics;
                         if(candidate.has_physics)g_vehicle_source=candidate.physics;
                         g_dbg.perf_power_level=g_dbg.perf_transmission_level=0;
+                        memset(g_dbg.perf_level, 0, sizeof g_dbg.perf_level);
                         publish_performance_source(candidate.has_physics?&g_vehicle_source:NULL,candidate.globaldata,candidate.globallen,next_car);
                         g_vehicle = candidate.has_physics
                             ? phys_vehicle_from_source(&candidate.physics,0,0,bh,wb,
@@ -9048,8 +9119,7 @@ int main(int argc, char **argv) {
                     if (f->neon_on >= 0) { g_dbg.neon_on = f->neon_on; memcpy(g_dbg.neon_col, f->neon, sizeof g_dbg.neon_col); }
                     if (f->rim_on >= 0) { g_dbg.rim_paint = f->rim_on; memcpy(g_dbg.rim_color, f->rim, sizeof g_dbg.rim_color); }
                     if (f->vinyl >= 0) { g_dbg.vinyl_catalog_request = !g_dbg.vinyl_catalog_ready; g_dbg.vinyl_request = f->vinyl; }
-                    if (f->engine >= 0) g_dbg.perf_power_level = f->engine;
-                    if (f->gearbox >= 0) g_dbg.perf_transmission_level = f->gearbox;
+                    shop_restore_performance(f);
                     spec_tint_load(dataroot);
                     for (int s = 0; s < SPEC_COUNT; s++) if (f->spec[s] >= 0) spec_set(s, f->spec[s]);
                     printf("Garage: restoring %s\n", f->car);
@@ -9381,6 +9451,7 @@ int main(int argc, char **argv) {
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
                 shop_choose(&shop_menu, pick, &career, career_on && !g_customizing, career_writable, career_file);
+                if (shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 const ShopItem *chosen = &shop_menu.item[pick];
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {
@@ -9712,6 +9783,7 @@ int main(int argc, char **argv) {
             if (da> 0.06f) da= 0.06f; if (da<-0.06f) da=-0.06f;
             heading += da;
         }
+        shop_performance_refresh(vel, heading);
         float ground_old[3]={carpos[0],carpos[1],carpos[2]}, ground_oldh=heading;
         int player_motion_allowed=player_motion_tick(&player_motion,race_state==1,
             player_placed,throttle>0 || throttle<0);
@@ -13162,14 +13234,9 @@ int main(int argc, char **argv) {
             hs.clock_ms = (double)SDL_GetTicks();
             if (nitro_active && !hud_prev_nitro) hud_nos_glow_event(hud, hs.clock_ms);
             hud_prev_nitro = nitro_active;
-            /* FITTED-PART state. The performance shop models four power curves
-               and four transmissions from GLOBALB and nothing else -- its own
-               UI says turbo mapping and nitrous "remain pending". So:
-                 - nitrous IS fitted, because the engine grants every car a
-                   working boost on N (it really raises top speed); it is just
-                   not a purchasable part yet, and has no tank model.
-                 - a turbo is NOT fitted, because no boost system exists at
-                   all. The dial is removed, not greyed out. */
+            /* Legacy nitrous is a granted boost with no purchasable tank.
+               Turbo packages change the secondary torque curve, but there is
+               no pressure model to drive a boost dial. */
             hs.have_nos = !stage1_active && race_nos_allowed;
             hs.have_turbo = 0;
             if (hud_fitted_set) {     /* developer override, display only */
