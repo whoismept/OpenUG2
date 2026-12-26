@@ -969,6 +969,30 @@ void render_headlights(const RProg *r, const float model[16], const float anchor
 /* Matched by eye to a retail night capture: a cool white patch about two and a
  * half car widths across that fades out three car lengths ahead. */
 RenderPool render_pool = { 15.0f, 10.0f, 1.6f, { 0.84f, 0.92f, 1.0f }, 0.55f };
+void render_headlight_projector(const float position[3],const float model[16],
+                                float origin[3],float fwd[3],float right[3],float shape[4]) {
+    for(int i=0;i<3;i++) {
+        origin[i]=position[i]+0.75f*model[8+i];
+        fwd[i]=model[i];
+    }
+    fwd[2]-=0.1f;
+    vnorm(fwd);
+    right[0]=fwd[1]; right[1]=-fwd[0]; right[2]=0.0f;
+    vnorm(right);
+    const float turn=6.283185307179586f/65536.0f;
+    const float fov=floorf(2.5f*10430.3779296875f);
+    shape[0]=1.0f/tanf(floorf(fov*0.5f)*turn);
+    shape[1]=1.0f/tanf(floorf(fov*0.6002401113510132f*0.5f)*turn);
+    shape[2]=1.0f; shape[3]=100.0f;
+}
+int render_headlight_pool_batch(const N2Batch *b,const float origin[3],const float fwd[3]) {
+    float center=0.0f,radius=0.0f;
+    for(int i=0;i<3;i++) {
+        center+=(0.5f*(b->bbox_min[i]+b->bbox_max[i])-origin[i])*fwd[i];
+        radius+=0.5f*(b->bbox_max[i]-b->bbox_min[i])*fabsf(fwd[i]);
+    }
+    return center+radius>1.5625f && center-radius<51.5625f;
+}
 void render_headlight_pool_frame(const float model[16],int high,float origin[3],
                                  float fwd[3],float right[3],float size[2]) {
     fwd[0]=model[0];fwd[1]=model[1];fwd[2]=0;right[0]=model[4];right[1]=model[5];right[2]=0;

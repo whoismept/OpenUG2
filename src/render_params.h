@@ -67,6 +67,8 @@ typedef struct UG2Params {
     float uRimTint, uVista, uAlphaTest, uTextureAlpha, uEmissiveTex, uFresnel, uClearcoat;
     float uHeadGain, uHeadLow, uHeadShadow;
     int32_t uTex, uEnvCube, uReflectionColor, uReflectionDepth, uHeadShadowMap[2];
+    float uPoolOn; int32_t uHeadPool; float uPoolPad[3];
+    float uPoolOrigin[4], uPoolFwd[4], uPoolRight[4], uPoolShape[4], uPoolColor[4];
 } UG2Params;
 
 extern const RhiParamLayout ug2_params_layout;

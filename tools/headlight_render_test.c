@@ -135,6 +135,40 @@ static void tail_lamp_test(const RProg *r) {
     puts("PASS: rear lamps retain texture detail; day/night brakes, running lights and nitro response");
 }
 
+/* A fabricated pool lights the surface texture, and an out-of-range projection
+   leaves the same surface unchanged. */
+static void world_pool_test(const RProg *r) {
+    GpuMesh quad=make_quad();
+    unsigned char base_rgb[]={80,40,20}, pool_rgb[]={255,255,255};
+    N2Tex base_image={.w=1,.h=1,.rgb=base_rgb}, pool_image={.w=1,.h=1,.rgb=pool_rgb};
+    RhiTexture base=upload_tex(&base_image),pool=upload_tex(&pool_image);
+    float mvp[]={2,0,0,0,0,2,0,0,0,0,1,0,-1,-1,0,1};
+    render_model(r,NULL);ug2_copy(r->p->uMVP,mvp,16);
+    r->p->uUseTex=1;r->p->uTex=0;r->p->uHeadPool=6;
+    rhi_cmd_bind_texture(0,base);rhi_cmd_bind_texture(6,pool);
+    r->p->uAmbient=.2f;r->p->uDiffuse=0;r->p->uVColor=0;
+    r->p->uSpec=0;r->p->uClearcoat=0;r->p->uEnv=0;r->p->uFresnel=0;
+    r->p->uAlpha=1;r->p->uHeadGain=0;r->p->uFogDensity=0;r->p->uWetness=0;
+    ug2_vec3(r->p->uEmissive,0,0,0);ug2_vec3(r->p->uCamPos,0,0,5);
+    ug2_vec4(r->p->uPoolOrigin,.5f,.5f,-5,0);
+    ug2_vec4(r->p->uPoolFwd,0,0,1,0);ug2_vec4(r->p->uPoolRight,1,0,0,0);
+    ug2_vec4(r->p->uPoolShape,1,1,1,100);ug2_vec4(r->p->uPoolColor,.5f,.5f,.5f,0);
+    unsigned char pixel[3][4];
+    for(int i=0;i<3;i++) {
+        r->p->uPoolOn=i==0?0:1;
+        if(i==2)r->p->uPoolOrigin[0]=100;
+        glClear(GL_COLOR_BUFFER_BIT);draw_gpumesh(&quad);glFinish();
+        glReadPixels(64,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel[i]);
+    }
+    assert(pixel[1][0]>pixel[0][0]+10 && pixel[1][1]>pixel[0][1]+5);
+    assert(pixel[1][0]>pixel[1][1] && pixel[1][1]>pixel[1][2]);
+    for(int c=0;c<3;c++)assert(abs(pixel[0][c]-pixel[2][c])<=1);
+    r->p->uPoolOn=0;
+    rhi_texture_destroy(base);rhi_texture_destroy(pool);
+    rhi_buffer_destroy(quad.vbo);rhi_buffer_destroy(quad.nbo);rhi_buffer_destroy(quad.ibo);
+    puts("PASS: world pool modulates the surface and leaves pixels outside it unchanged");
+}
+
 int main(void) {
     /* Window and lamp-cover order uses each slice's indices, not the shared
        pool (which also contains an unrelated far vertex). Equal depths are stable. */
@@ -278,6 +312,7 @@ int main(void) {
     puts("PASS: car glass tint/reflection/opacity agree from both sides");
     model_lighting_test(&r);
     tail_lamp_test(&r);
+    world_pool_test(&r);
     free_headlight_shadows(&shadows);
     free_scene_gpu(road,1);rhi_texture_destroy(texture);rhi_shader_destroy(r.shader);
     SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();return 0;

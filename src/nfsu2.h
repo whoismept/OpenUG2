@@ -3990,10 +3990,11 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
             int w = d[i+0x38] | d[i+0x39]<<8, hh = d[i+0x3a] | d[i+0x3b]<<8;
             if (w<=0 || hh<=0 || w>4096 || hh>4096) continue;
             unsigned char fmt = d[i+0x3e];
+            int is_bgra = fmt == N2_TEXFMT_BGRA8 && palsz < 1024;
             int is_p8   = fmt == N2_TEXFMT_P8   && palsz >= 1024;
             int is_dxt1 = fmt == N2_TEXFMT_DXT1 && palsz <  1024;
             int is_dxt3 = fmt == N2_TEXFMT_DXT3 && palsz <  1024;
-            if (!is_p8 && !is_dxt1 && !is_dxt3) continue;   /* unknown/contradictory tag */
+            if (!is_bgra && !is_p8 && !is_dxt1 && !is_dxt3) continue;   /* unknown/contradictory tag */
             tex->w = w; tex->h = hh; tex->rgb = (unsigned char *)malloc((long)w*hh*3);
             tex->dxt = NULL; tex->dxtlen = 0; tex->dxtfmt = 0;
             /* order/usage/blend/wz: the last field read is wz at +0x4b, so a
@@ -4013,7 +4014,18 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
             unsigned char *alf = (unsigned char *)malloc((long)w*hh);
             tex->alpha = NULL;
             tex->afmt = 0;
-            if (is_p8) {
+            if (is_bgra) {
+                if ((uint64_t)off + (uint64_t)w * hh * 4 > available) {
+                    free(tex->rgb); free(alf); continue;
+                }
+                const unsigned char *pixels = d + dbase + off;
+                for (long p = 0; p < (long)w * hh; p++) {
+                    tex->rgb[p*3] = pixels[p*4+2];
+                    tex->rgb[p*3+1] = pixels[p*4+1];
+                    tex->rgb[p*3+2] = pixels[p*4];
+                    if (alf) alf[p] = pixels[p*4+3];
+                }
+            } else if (is_p8) {
                 /* Tagged P8 AND has a real palette (checked above); still
                  * bounds-check the actual palette/index bytes -- a record
                  * whose declared offsets don't fit the file is corrupt, not

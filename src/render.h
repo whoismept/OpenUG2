@@ -115,6 +115,9 @@ void free_headlight_shadows(HeadlightShadows *s);
  * longer. */
 typedef struct { float length, width, lead, tint[3], strength; } RenderPool;
 extern RenderPool render_pool;
+void render_headlight_projector(const float position[3], const float model[16],
+                                float origin[3], float fwd[3], float right[3], float shape[4]);
+int render_headlight_pool_batch(const N2Batch *b, const float origin[3], const float fwd[3]);
 void render_headlight_pool_frame(const float model[16], int high, float origin[3],
                                  float fwd[3], float right[3], float size[2]);
 int render_headlight_pool(const RProg *r, const float model[16], const float mvp[16],
