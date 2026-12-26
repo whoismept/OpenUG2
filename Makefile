@@ -54,6 +54,7 @@ GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_d
 GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
+HDRS += src/sky_morph.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
@@ -215,6 +216,12 @@ vinyl-census: tools/vinyl_census.c src/nfsu2.h
 texkey-probe: tools/texkey_probe.c src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/texkey_probe.c -o build/texkey_probe -lz -lm
+
+sky-morph-test: tools/sky_morph_test.c src/sky_morph.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/sky_morph_test.c -o build/sky_morph_test
+	./build/sky_morph_test
+.PHONY: sky-morph-test
 
 car-material-test: tools/car_material_test.c src/nfsu2.h src/car_config.h src/car_mod.h
 	@mkdir -p build

@@ -169,6 +169,7 @@ void main(){
   }
   if(u.uEmissiveTex>0.5){
     vec4 t=texture(uTex,vUV);
+    if(u.uEmissiveTex>1.5) t=mix(texture(uHeadShadowMap0,vUV),t,u.uSoft);
     /* uVColor 3: batched flares carry their own colour and strength per vertex */
     vec4 tint=u.uVColor>2.5?vColor:vec4(1.0);
     float a=t.a*u.uAlpha*tint.a; if(a<0.02) discard;
