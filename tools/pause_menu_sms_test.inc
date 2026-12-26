@@ -51,7 +51,11 @@ static void sms_checks(void) {
     assert(p->sms_active && p->sms.n == 2 && p->sms.sel == 1);
     pause_key(p, PMK_UP); pause_key(p, PMK_ACCEPT);
     assert(fe_sms_showing(&p->sms) && strlen(fe_sms_text(&p->sms)->body) == strlen(body));
-    pause_key(p, PMK_BACK); assert(!fe_sms_showing(&p->sms));
+    p->view = PM_SMS;
+    UgRect back = pause_button_bounds(p, PAUSE_BACK), read = pause_button_bounds(p, PAUSE_CONTINUE);
+    pause_pointer_press(p, back.x + back.w/2, back.y + back.h/2); assert(!fe_sms_showing(&p->sms));
+    pause_pointer_press(p, read.x + read.w/2, read.y + read.h/2); assert(fe_sms_showing(&p->sms));
+    pause_pointer_press(p, back.x + back.w/2, back.y + back.h/2); assert(!fe_sms_showing(&p->sms));
     pause_key(p, PMK_DOWN); pause_key(p, PMK_ACCEPT);
     assert(fe_sms_showing(&p->sms) && !fe_sms_unread(&p->sms));
     assert(career_load(&loaded, "build/sms-test.sav") == 1 && career_message_has(&loaded, data.sms[1].hash, 1));
