@@ -7,17 +7,20 @@ typedef enum { FR_OFF, FR_TRACK, FR_CAR, FR_DRIVING, FR_RETURN_TRACK, FR_RETURN_
 typedef enum { FR_NONE, FR_SWITCH_TRACK, FR_SWITCH_CAR, FR_ENTER, FR_RETURNED, FR_FAILED, FR_RETURN_FAILED } FrAction;
 typedef struct {
     FrState state;
-    int target_track, home_track, car, career, requested, fit_custom;
+    int target_track, home_track, car, career, requested, car_filter;
     float home_pos[3], home_heading;
 } FreeRun;
 static int free_run_waiting(const FreeRun *f) {
     return f->state != FR_OFF && f->state != FR_DRIVING;
 }
 
-static void free_run_begin(FreeRun *f, int track, int home_track, int car, int *career,
+static int free_run_selected_car(const int *cars, int count, int selected, int current) {
+    return selected >= 0 && selected < count ? cars[selected] : current;
+}
+static void free_run_begin(FreeRun *f, int track, int home_track, int car, int filter, int *career,
                            const float pos[3], float heading) {
     f->state = FR_TRACK; f->target_track = track; f->home_track = home_track;
-    f->car = car; f->career = *career; *career = 0; f->requested = 0;
+    f->car = car; f->car_filter = filter; f->career = *career; *career = 0; f->requested = 0;
     for (int i = 0; i < 3; i++) f->home_pos[i] = pos[i];
     f->home_heading = heading;
 }

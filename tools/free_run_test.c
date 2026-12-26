@@ -17,7 +17,7 @@ static void menu_test(void) {
     MmTrack tracks[6] = {{4001,1,1000,1,1,""},{4002,2,1000,1,1,""},
                          {4003,5,1000,1,1,""},{4004,3,1000,1,1,""},
                          {4005,4,1000,1,1,""},{4006,6,1000,1,1,""}};
-    MmCar car = {"CAR", {0}, 0};
+    MmCar car = { .name = "CAR" };
     for (int mode = 0; mode < 6; mode++) {
         MainMenu *m = main_menu_create("build/scratch/no-menu-assets"); assert(m);
         MmRace race = {0}; main_menu_set_race(m, &race);
@@ -51,6 +51,27 @@ static void menu_test(void) {
     main_menu_open(m, MM_MAIN, 0); key(m, MM_RIGHT); key(m, MM_ACCEPT); key(m, MM_ACCEPT);
     assert(tick(m) == MM_FREE_RUN); main_menu_destroy(m);
 }
+static void selected_car_test(void) {
+    MmTrack track = {4001, 1, 1000, 1, 1, ""};
+    MmCar cars[2] = {{ .name = "FIRST", .career = 1, .custom = 1 },
+                     { .name = "SECOND", .career = 1, .custom = 1 }};
+    MainMenu *m = main_menu_create("build/scratch/no-menu-assets"); assert(m);
+    main_menu_set_quick_race(m, &track, 1, cars, 2, 0);
+    main_menu_open(m, MM_MAIN, 0);
+    key(m, MM_RIGHT); key(m, MM_ACCEPT); key(m, MM_ACCEPT);
+    key(m, MM_ACCEPT); assert(main_menu_screen(m) == MM_QR_CAR);
+    key(m, MM_RIGHT); assert(main_menu_quick_car(m) == 1);
+    for (int i = 0; i < MM_CAR_FILTERS; i++) {
+        int filter = main_menu_car_filter(m);
+        assert(main_menu_quick_car_filter(m) == filter);
+        key(m, MM_DOWN);
+    }
+    key(m, MM_BACK); key(m, MM_BACK);
+    assert(main_menu_screen(m) == MM_QR_MODE);
+    assert(main_menu_quick_car(m) == 1);
+    assert(main_menu_quick_car_filter(m) == MM_CARS_MINE);
+    main_menu_destroy(m);
+}
 static void flow_test(int career_enabled) {
     Career career, before; career_new(&career);
     if (career_enabled) {
@@ -62,7 +83,7 @@ static void flow_test(int career_enabled) {
     }
     before = career;
     float pos[3] = {1,2,3}; FreeRun f = {0}; int enabled = career_enabled;
-    free_run_begin(&f, 4, 2, 7, &enabled, pos, 1.25f); assert(!enabled);
+    free_run_begin(&f, 4, 2, 7, MM_CARS_CAREER, &enabled, pos, 1.25f); assert(!enabled);
     assert(free_run_waiting(&f));
     assert(free_run_step(&f, 2, 8, -1, 7, 0, 1) == FR_NONE);
     assert(free_run_step(&f, 2, 7, -1, -1, 1, 1) == FR_NONE);
@@ -97,16 +118,16 @@ static void failures_test(void) {
     int ai = 1, prep = 1, state = 0, timer = 2, ready = 1, reset = 0; float speed = 1, vel[2] = {1,1};
     free_run_stop(&w, &ai, &prep, &state, &timer, &speed, vel, &ready, &reset);
     assert(!w.city.race.active && !ai && !prep && state == 1 && !timer);
-    free_run_begin(&f, -1, 2, 3, &career, pos, 0);
+    free_run_begin(&f, -1, 2, 3, MM_CARS_CAREER, &career, pos, 0);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_FAILED && !career);
     free_run_return(&f); assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_RETURNED);
     free_run_restore_career(&f, &career); assert(career);
-    free_run_begin(&f, 4, 2, 3, &career, pos, 0);
+    free_run_begin(&f, 4, 2, 3, MM_CARS_CAREER, &career, pos, 0);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_SWITCH_TRACK);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_FAILED);
     free_run_return(&f); assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_RETURNED);
     free_run_restore_career(&f, &career); assert(career);
-    free_run_begin(&f, 4, 2, 3, &career, pos, 0);
+    free_run_begin(&f, 4, 2, 3, MM_CARS_CAREER, &career, pos, 0);
     assert(free_run_step(&f, 2, 8, -1, -1, 0, 1) == FR_SWITCH_TRACK);
     assert(free_run_step(&f, 4, 8, -1, -1, 0, 1) == FR_SWITCH_CAR);
     assert(free_run_step(&f, 4, 8, -1, -1, 0, 1) == FR_FAILED);
@@ -119,7 +140,7 @@ static void failures_test(void) {
     assert(free_run_step(&f, 2, 8, -1, -1, 0, 1) == FR_SWITCH_CAR);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_RETURNED);
     free_run_restore_career(&f, &career); assert(career);
-    free_run_begin(&f, 4, 2, 3, &career, pos, 0);
+    free_run_begin(&f, 4, 2, 3, MM_CARS_CAREER, &career, pos, 0);
     assert(free_run_step(&f, 2, 8, -1, -1, 0, 1) == FR_SWITCH_TRACK);
     assert(free_run_step(&f, 4, 8, -1, -1, 0, 1) == FR_SWITCH_CAR);
     assert(free_run_step(&f, 4, 8, -1, 3, 0, 1) == FR_NONE);
@@ -128,8 +149,26 @@ static void failures_test(void) {
     free_run_return(&f); assert(free_run_step(&f, 4, 3, -1, -1, 0, 1) == FR_SWITCH_TRACK);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_RETURNED);
     free_run_restore_career(&f, &career); assert(career);
-    free_run_begin(&f, 4, 2, -1, &career, pos, 0);
+    free_run_begin(&f, 4, 2, -1, MM_CARS_CAREER, &career, pos, 0);
     assert(free_run_step(&f, 2, 3, -1, -1, 0, 0) == FR_FAILED);
+}
+static void selected_setup_test(void) {
+    int indices[] = {7, 3}, enabled = 1; float pos[3] = {0};
+    for (int filter = 0; filter < MM_CAR_FILTERS; filter++) {
+        FreeRun f = {0};
+        int chosen = free_run_selected_car(indices, 2, 1, 7);
+        assert(chosen == 3 && free_run_selected_car(indices, 2, -1, 7) == 7);
+        free_run_begin(&f, 4, 2, chosen, filter, &enabled, pos, 0);
+        assert(f.car == 3 && f.car_filter == filter);
+        assert(free_run_step(&f, 2, 7, -1, 3, 0, 1) == FR_NONE);
+        assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_SWITCH_TRACK);
+        assert(free_run_step(&f, 4, 3, -1, -1, 0, 1) == FR_ENTER);
+        free_run_return(&f);
+        assert(free_run_step(&f, 4, 3, -1, -1, 0, 1) == FR_SWITCH_TRACK);
+        assert(free_run_step(&f, 2, 3, -1, -1, 0, 1) == FR_RETURNED);
+        assert(f.car == 3 && f.car_filter == filter);
+        free_run_restore_career(&f, &enabled);
+    }
 }
 static void scheduled_frame_test(void) {
     PlayerMotion motion = {0};
@@ -141,4 +180,4 @@ static void scheduled_frame_test(void) {
     assert(!player_motion_tick(&motion, 1, 0, 0));
     assert(player_motion_tick(&motion, 1, 0, 1)); /* ordinary first pedal */
 }
-int main(void) { menu_test(); flow_test(0); flow_test(1); failures_test(); scheduled_frame_test(); puts("Free Run menu and host transitions: ok"); return 0; }
+int main(void) { menu_test(); selected_car_test(); flow_test(0); flow_test(1); failures_test(); selected_setup_test(); scheduled_frame_test(); puts("Free Run menu and host transitions: ok"); return 0; }
