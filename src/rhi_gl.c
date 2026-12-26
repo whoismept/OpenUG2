@@ -220,6 +220,8 @@ RhiResult rhi_device_create(const RhiDeviceDesc *desc) {
     return RHI_OK;
 }
 
+void rhi_set_vsync(int on) { if (g_rhi.context) SDL_GL_SetSwapInterval(on ? 1 : 0); }
+
 void rhi_device_destroy(void) {
     if (!g_rhi.context) return;
     SDL_GL_DeleteContext(g_rhi.context);
@@ -1050,6 +1052,9 @@ void rhi_gl_flush_params(void) {
 void rhi_shader_destroy(RhiShader shader) {
     int i = shader_slot(shader);
     if (i < 0) return;
+    GLint current = 0;
+    gls_get_integerv(GL_CURRENT_PROGRAM, &current);
+    if ((GLuint)current == g_shaders.program[i]) glUseProgram(0);
     glDeleteProgram(g_shaders.program[i]);
     param_blocks_free(i);
     g_shaders.program[i] = 0;
@@ -1551,6 +1556,7 @@ void rhi_cmd_restore_state(const RhiStateSnapshot *state) {
     if (now.renderbuffer != g.renderbuffer) glBindRenderbuffer(GL_RENDERBUFFER, (GLuint)g.renderbuffer);
     if (memcmp(now.viewport, g.viewport, sizeof g.viewport))
         glViewport(g.viewport[0], g.viewport[1], g.viewport[2], g.viewport[3]);
+    if (g.program && !glIsProgram((GLuint)g.program)) g.program = 0;
     if (now.program != g.program) glUseProgram((GLuint)g.program);
     if (memcmp(now.clear_color, g.clear_color, sizeof g.clear_color))
         glClearColor(g.clear_color[0], g.clear_color[1], g.clear_color[2], g.clear_color[3]);
