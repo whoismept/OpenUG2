@@ -51,6 +51,10 @@ static void open_pad(CxInput *c, int device_index, int slot) {
     p->present = 1;
 }
 
+/* The retail default is MPH with the English language (SPEC 5.3); this engine has always shown KM/H, and profiles
+ * written before the option existed hold the retail value unchosen. Until the first save with it, KM/H stands. */
+#define UNITS_CHOSEN "OpenUG2_Units"
+
 void cx_init(CxInput *c) {
     memset(c, 0, sizeof *c);
     cb_bindings_defaults(&c->b);
@@ -61,7 +65,9 @@ void cx_init(CxInput *c) {
     }
     char path[1024];
     StRegStore s;
+    int units_chosen = 0;
     if (st_default_config_path(path, sizeof path) == ST_OK && st_reg_open_ini(&s, path) == ST_OK) {
+        units_chosen = st_reg_exists(&s, UNITS_CHOSEN);
         cs_kb_load(&s, &c->b.kb);
         st_reg_close(&s);
     }
@@ -80,6 +86,7 @@ void cx_init(CxInput *c) {
             snprintf(c->profile->name, sizeof c->profile->name, "%s", CS_PROFILE_NAME);
         }
         cs_pads_load(c->profile, &c->b);
+        if (!units_chosen) c->profile->gameplay.speedo_units = 1;
     }
     c->ready = 1;
 }
@@ -98,7 +105,7 @@ int cx_save(CxInput *c) {
     char path[1024];
     StRegStore s;
     if (st_default_config_path(path, sizeof path) == ST_OK && st_reg_open_ini(&s, path) == ST_OK) {
-        if (cs_kb_save(&s, &c->b.kb) != ST_OK) rc = -1;
+        if (cs_kb_save(&s, &c->b.kb) != ST_OK || st_reg_set_dword(&s, UNITS_CHOSEN, 1) != ST_OK) rc = -1;
         st_reg_close(&s);
     } else rc = -1;
     if (c->profile && c->have_root && c->profile_writable) {

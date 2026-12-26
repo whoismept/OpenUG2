@@ -161,6 +161,15 @@ The PC language files have a 16-byte string-table header; the reader accepted on
 the 32-byte form, so every authored screen showed its English fallback texts. Both
 forms are read now.
 
+The minimum payload is checked against the selected form: 532 bytes for the PC
+16-byte header, or 548 for the named 32-byte header, including the code-map
+length and all 256 map entries. Small valid PC tables must not be rejected by
+the named form's larger minimum. `test_compact_pc_string_table` covers a
+one-entry table and an empty table using synthetic bytes. Local read-only
+inspection of `/opt/nfsu2/LANGUAGES/English.bin` confirmed header `0x10` and
+3,925 entries; the current loader resolves all 3,925. This is local validation,
+separate from the sandbox collector's gameplay checks.
+
 ## Title, main menu and career start
 
 The game opens on the front end (`src/main_menu.c`), built from the authored
@@ -170,12 +179,13 @@ and `UI_StartCareer.fng`. Both menus are the standard icon carousel
 (`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
 `gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
 Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
-language labels; only Career, Quick Race and Options work, so the others stay at the
+language labels; Career, Quick Race, Customize and Options work, the others stay at the
 carousel's disabled alpha and focus skips them. Options opens the pause menu's
 option screens through the front-end packages (`UI_OptionsMain.fng`, then
 `UI_Options.fng`, `UI_PC_Customize_Options.fng`, `UI_Options_PC_Controller.fng`)
-over the same backdrop, with Quit Game and Back on the PC bar; Audio and Player
-stay inert, as in the pause menu. With no saved graphics settings the screens
+over the same backdrop, with Quit Game and Back on the PC bar. Audio, Gameplay
+and Player edit the player's profile (PROVENANCE FE-04). Resolution lists the window
+sizes that fit the desktop and resizes the window at once (FE-05). With no saved graphics settings the screens
 start from the first run's detected preset instead of zeros. The Career screen lists Resume
 Career (when a career is saved), Start New Career and Load Career (disabled: the
 engine keeps no profiles). Escape goes back; on the Main Menu it asks
@@ -185,14 +195,24 @@ button bar sits under both menus (Continue and Quit Game; Back on the Career
 screen). Behind the menus the car stands on its turntable in the retail
 `FRONTEND/PLATFORMS/Showroom.BIN` room, framed by the whole-car shop preset.
 
-Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRTrackSelect.fng` and
-`UI_QRCarSelect.fng` (PROVENANCE FE-02). The tracks are the named race events of
+Quick Race goes through `UI_QRModeSelect.fng`, `UI_QRModeOptions.fng` (opponents,
+difficulty, catch up), `UI_QRTrackSelect.fng`, `UI_QRTrackOptions.fng` (laps on a
+circuit, track direction, traffic level where the mode has traffic; passed over when neither applies)
+and `UI_QRCarSelect.fng` (PROVENANCE FE-02). The settings last until the game is
+closed and touch no career race. The list's Best Lap comes from `laps.sav`, kept
+beside `career.sav` for every finished lap or run except drifting. The tracks are the named race events of
 GLOBALB whose routes are installed, across all regions; each shows its own
 `TRACKS/TRACKMAP<id>.BIN` picture, type and length. The car under the cursor
 stands on the turntable, with its stored setup when it has one. A race in another
 region loads that region's scene first. Nothing is recorded or paid; after the
 result has shown for 5 s, or on Quit to Main Menu, the career's car and place come
 back.
+
+Customize (PROVENANCE FE-03) picks a car, then a shop, and opens that shop's own
+screens with every part open and free. What is fitted is kept in `custom.sav` and
+worn in the front end and in Quick Race only (their filter My Cars; Stock Cars and
+Career Cars stand bare and as the career has them). Delete removes a setup; the career's car, cash and
+`garage.sav` are not touched.
 
 Resume Career goes to the city where the car stands. Start New Career empties
 `career.sav` and `garage.sav` and starts the opening at the start of the city:
@@ -206,17 +226,22 @@ starts in free roam as before; captures skip the front end unless `--menu N`
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
-garage and the first races as authored events), Quick Race's options (laps,
-opponents, traffic; `UI_QRModeOptions`, `UI_QRTrackOptions`) and lap records, the
-Customize mode behind its Main Menu entry, profiles, and the
+garage and the first races as authored events), profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
 are not decoded unlock counters, and its opening-car/district information is not
 an implementation contract for these screen transitions.
 
-Runtime inspection requires an explicit, reviewed original-UI entry in the
-sandbox collector. The current collector's gameplay entries are not UI entries;
-keep their executable, scene names and result meanings intact. Synthetic parser
-and state tests can proceed locally without game data while that runtime
-contract remains unavailable.
+Local inspection can use the game's existing capture mode with a read-only
+installation, for example on ug2-ctl:
+
+```sh
+xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ./nfsu2 /opt/nfsu2 --no-career \
+  --menu 1 --resolution 640x480 --frames 60 --shot /tmp/frontend-main.png
+```
+
+`--menu 0` selects the title and `--menu 2` the career menu. Full sandbox
+comparisons still use the collector's reviewed entries. A frontend collector
+entry must be added explicitly; retain the game executable, gameplay scene
+names and result meanings of the current entries.
