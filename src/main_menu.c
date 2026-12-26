@@ -261,6 +261,7 @@ static int qr_rows(MainMenu *m, MmScreen s) {
         if (m->tracks[m->track].circuit) m->row[n++] = (OmHostRow){ 0x0018B36Fu, "Laps", t_count, MM_MAX_LAPS, &r->laps };
         if (m->tracks[m->track].reverse) m->row[n++] = (OmHostRow){ 0xA88FFEB4u, "Track Direction", t_way, 2, &r->reverse };
         if (m->tracks[m->track].traffic) m->row[n++] = (OmHostRow){ 0xEB9DFC09u, "Traffic Level", t_level, 4, &r->traffic };
+        if (m->tracks[m->track].kind==N2_RACE_STREETX) m->row[n++] = (OmHostRow){ 0, "Players", t_count, 2, &r->local_players };
     }
     return n;
 }

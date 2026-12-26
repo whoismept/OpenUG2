@@ -168,20 +168,69 @@ static int pad_control_down(const CxInput *c, int i, int control) {
     return (h & mask[d]) != 0;
 }
 
-static int pad_action_down(const CxInput *c, int action) {
+static int pad_action_down(const CxInput *c, int action, uint32_t mask) {
     for (int i = 0; i < CB_MAX_PADS; i++) {
-        if (!c->b.pad[i].present) continue;
+        if (!c->b.pad[i].present || !(mask & CX_SRC_PAD(i))) continue;
         for (int k = 0; k < 32; k++)
             if (c->b.pad[i].dev.binding[k] == action && pad_control_down(c, i, k)) return 1;
     }
     return 0;
 }
 
+/* Fixed split keys are a session policy, not a second persisted binding table. */
+int cx_split_key(int key, int right) {
+    if (right) {
+        switch (key) {
+        case SDL_SCANCODE_UP: return CB_ACT_THROTTLE;
+        case SDL_SCANCODE_DOWN: return CB_ACT_BRAKE;
+        case SDL_SCANCODE_LEFT: return CB_ACT_STEER_LEFT;
+        case SDL_SCANCODE_RIGHT: return CB_ACT_STEER_RIGHT;
+        case SDL_SCANCODE_RSHIFT: return CB_ACT_HANDBRAKE;
+        case SDL_SCANCODE_INSERT: return CB_ACT_CAMERA;
+        case SDL_SCANCODE_DELETE: return CB_ACT_LOOK_BACK;
+        default: return 0;
+        }
+    }
+    switch (key) {
+    case SDL_SCANCODE_W: return CB_ACT_THROTTLE;
+    case SDL_SCANCODE_S: return CB_ACT_BRAKE;
+    case SDL_SCANCODE_A: return CB_ACT_STEER_LEFT;
+    case SDL_SCANCODE_D: return CB_ACT_STEER_RIGHT;
+    case SDL_SCANCODE_SPACE: return CB_ACT_HANDBRAKE;
+    case SDL_SCANCODE_C: return CB_ACT_CAMERA;
+    case SDL_SCANCODE_B: return CB_ACT_LOOK_BACK;
+    case SDL_SCANCODE_ESCAPE: return CB_ACT_PAUSE;
+    default: return 0;
+    }
+}
+
+uint32_t cx_event_source(const CxInput *c, const SDL_Event *e) {
+    SDL_JoystickID id;
+    switch (e->type) {
+    case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: id=e->jbutton.which; break;
+    case SDL_JOYHATMOTION: id=e->jhat.which; break;
+    case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: id=e->cbutton.which; break;
+    case SDL_JOYDEVICEREMOVED: id=e->jdevice.which; break;
+    default: return e->type==SDL_KEYDOWN || e->type==SDL_KEYUP ? CX_SRC_KEYBOARD : 0;
+    }
+    for (int i=0;i<CB_MAX_PADS;i++)
+        if (c->joy[i] && SDL_JoystickInstanceID(c->joy[i])==id) return CX_SRC_PAD(i);
+    return 0;
+}
+
+int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask) {
+    if (action > 0 && keys && (mask & (CX_SRC_LEFT_KEYS|CX_SRC_RIGHT_KEYS)))
+        for (int k=1;k<SDL_NUM_SCANCODES;k++)
+            if (keys[k] && (((mask & CX_SRC_LEFT_KEYS) && cx_split_key(k,0)==action) ||
+                            ((mask & CX_SRC_RIGHT_KEYS) && cx_split_key(k,1)==action))) return 1;
+    if (mask & CX_SRC_KEYBOARD) {
+        int k[2], n=cb_kb_keys(&c->b.kb, action, k);
+        for (int i=0;i<n;i++) if (keys && k[i] > 0 && k[i] < SDL_NUM_SCANCODES && keys[k[i]]) return 1;
+    }
+    return pad_action_down(c, action, mask);
+}
 int cx_action_down(const CxInput *c, const Uint8 *keys, int action) {
-    int k[2];
-    int n = cb_kb_keys(&c->b.kb, action, k);
-    for (int i = 0; i < n; i++) if (keys && keys[k[i]]) return 1;
-    return pad_action_down(c, action);
+    return cx_action_down_src(c,keys,action,c->drive_sources?c->drive_sources:CX_SRC_ALL);
 }
 
 uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
@@ -211,6 +260,7 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
 }
 
 int cx_key_is(const CxInput *c, int scancode, int action) {
+    if (c->drive_sources & CX_SRC_LEFT_KEYS) return action > 0 && cx_split_key(scancode,0)==action;
     int k[2];
     int n = cb_kb_keys(&c->b.kb, action, k);
     for (int i = 0; i < n; i++) if (k[i] == scancode) return 1;
@@ -247,11 +297,11 @@ static float dead(float v) {
 /* Pad axes. Steering: positive steering-axis output times its direction is right. Combined pedals: output
  * times the combined direction is brake when positive, throttle when negative (the capture stores the
  * direction that way, CONTROLS_SPEC 6.5). A separate pedal axis counts only past its rest side. */
-static float pad_throttle(const CxInput *c) {
+static float pad_throttle(const CxInput *c, uint32_t mask) {
     float best = 0.0f;
     for (int i = 0; i < CB_MAX_PADS; i++) {
         const StInputDevice *d = &c->b.pad[i].dev;
-        if (!c->b.pad[i].present) continue;
+        if (!c->b.pad[i].present || !(mask & CX_SRC_PAD(i))) continue;
         float t = 0.0f;
         if (d->combined_mode && d->assigned[CB_ROLE_COMBINED]) t = -dead(axis_unit(c, i, d->axis[CB_ROLE_COMBINED]) * (float)d->dir[CB_ROLE_COMBINED]);
         else {
@@ -263,20 +313,27 @@ static float pad_throttle(const CxInput *c) {
     return best;
 }
 
-float cx_throttle(const CxInput *c, const Uint8 *keys) {
-    if (cx_action_down(c, keys, CB_ACT_THROTTLE)) return 1.0f;      /* throttle wins over brake */
-    if (cx_action_down(c, keys, CB_ACT_BRAKE)) return -1.0f;
-    return pad_throttle(c);
+float cx_throttle_src(const CxInput *c, const Uint8 *keys, uint32_t mask) {
+    if (cx_action_down_src(c, keys, CB_ACT_THROTTLE, mask)) return 1.0f;      /* throttle wins over brake */
+    if (cx_action_down_src(c, keys, CB_ACT_BRAKE, mask)) return -1.0f;
+    return pad_throttle(c, mask);
 }
 
-float cx_steer(const CxInput *c, const Uint8 *keys) {
-    float s = (cx_action_down(c, keys, CB_ACT_STEER_LEFT) ? 1.0f : 0.0f) - (cx_action_down(c, keys, CB_ACT_STEER_RIGHT) ? 1.0f : 0.0f);
+float cx_steer_src(const CxInput *c, const Uint8 *keys, uint32_t mask) {
+    float s = (cx_action_down_src(c, keys, CB_ACT_STEER_LEFT, mask) ? 1.0f : 0.0f) - (cx_action_down_src(c, keys, CB_ACT_STEER_RIGHT, mask) ? 1.0f : 0.0f);
     if (s != 0.0f) return s;
     for (int i = 0; i < CB_MAX_PADS; i++) {
         const StInputDevice *d = &c->b.pad[i].dev;
-        if (!c->b.pad[i].present || !d->assigned[CB_ROLE_STEER]) continue;
+        if (!c->b.pad[i].present || !(mask & CX_SRC_PAD(i)) || !d->assigned[CB_ROLE_STEER]) continue;
         float r = dead(axis_unit(c, i, d->axis[CB_ROLE_STEER]) * (float)d->dir[CB_ROLE_STEER]);
         if (r != 0.0f) return -r;                                    /* right is negative in the driving code */
     }
     return 0.0f;
+}
+
+float cx_throttle(const CxInput *c, const Uint8 *keys) {
+    return cx_throttle_src(c,keys,c->drive_sources?c->drive_sources:CX_SRC_ALL);
+}
+float cx_steer(const CxInput *c, const Uint8 *keys) {
+    return cx_steer_src(c,keys,c->drive_sources?c->drive_sources:CX_SRC_ALL);
 }

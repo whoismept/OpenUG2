@@ -24,6 +24,7 @@ typedef struct CxInput {
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
+    uint32_t drive_sources;            /* session-only routing; zero keeps all existing sources */
     int ready;
 } CxInput;
 
@@ -37,6 +38,19 @@ int cx_save(CxInput *c);
 void cx_platform(CxInput *c, CmPlatform *out);
 /* One frame of pad `i` for the capture. */
 void cx_sample(const CxInput *c, int i, CbPadSample *out);
+
+/* Session input sources. Split keyboards use fixed, disjoint driving keys; the
+ * stored bindings remain untouched. Pad indices are the opened joystick slots. */
+#define CX_SRC_KEYBOARD (1u << 0)
+#define CX_SRC_PAD(i) (1u << (1 + (i)))
+#define CX_SRC_ALL (CX_SRC_KEYBOARD | ((1u << (1 + CB_MAX_PADS)) - 2u))
+#define CX_SRC_LEFT_KEYS (1u << 30)
+#define CX_SRC_RIGHT_KEYS (1u << 31)
+int cx_split_key(int scancode, int right);
+uint32_t cx_event_source(const CxInput *c, const SDL_Event *event);
+int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask);
+float cx_throttle_src(const CxInput *c, const Uint8 *keys, uint32_t mask);
+float cx_steer_src(const CxInput *c, const Uint8 *keys, uint32_t mask);
 
 /* ---- driving queries ---- */
 /* The action is held on the keyboard (`keys` = SDL_GetKeyboardState) or any pad (a bound button or POV). */

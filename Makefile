@@ -59,6 +59,9 @@ SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
+SRC += src/split_view.c
+HDRS += src/split_view.h src/local_player.h
+
 career-test: tools/career_test.c src/career.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
@@ -201,6 +204,12 @@ tire-marks-test: tools/tire_marks_test.c tools/test_json.h src/tire_marks.c src/
 
 .PHONY: tire-marks-test
 
+split-render-test: tools/split_render_test.c src/split_view.c src/split_view.h src/rhi_gl.c src/rhi_gl_state.c src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_render_test.c src/split_view.c src/rhi_gl.c src/rhi_gl_state.c -o build/split_render_test $(SDL_LIBS) $(GL_LIBS) -lm
+	SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,$(if $(WINDOWS),windows,offscreen)) ./build/split_render_test
+.PHONY: split-render-test
+
 # GL regression of the mark pass (SPEC TM-15): hidden SDL/GL window, no game data.
 tire-marks-render-test: tools/tire_marks_render_test.c tools/test_json.h src/tire_marks.c src/tire_marks.h src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/render.h src/nfsu2.h src/generated_shaders.h
 	@mkdir -p build
@@ -328,6 +337,13 @@ race-log-test: tools/race_log_test.c src/race_log.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/race_log_test.c -o build/race_log_test
 	./build/race_log_test
+
+split-view-test: tools/split_view_test.c src/split_view.c src/split_view.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/split_view_test.c src/split_view.c -o build/split_view_test -lm
+	./build/split_view_test
+
+.PHONY: split-view-test
 
 race-ai-test: tools/race_ai_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
@@ -595,6 +611,12 @@ controls-test: build/controls_test build/controls_sdl_test
 	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/controls_sdl_test
 .PHONY: controls-test
 
+
+split-controls-test: tools/split_controls_test.c src/controls_sdl.c src/controls_sdl.h src/controls_store.c src/controls_bind.c src/controls_menu.c src/settings.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_controls_test.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/split_controls_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
+	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/split_controls_test
+.PHONY: split-controls-test
 
 # Every frontend screen in a hidden 16:9 window: menu area drawn, side bars
 # and caller state untouched.
