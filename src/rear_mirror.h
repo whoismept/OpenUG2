@@ -31,10 +31,17 @@ typedef struct RearMirrorActor {
     const N2Scene *scene;
     const GpuMesh *gpu;
     float pos[3], heading, ride, color[3], bounds[6];
+    const uint32_t *tex_keys;
+    const RhiTexture *textures;
+    const char *alpha, *mode;
+    int ntextures, stock_wheel, wheels, night, braking;
+    float wheel_world[4][16], body_spec, head_gain, tail_gain;
+    const GpuMesh *fallback_wheel;
+    RhiTexture fallback_texture;
 } RearMirrorActor;
 
 static inline int rear_mirror_supported(RhiBackend backend) {
-    return backend == RHI_BACKEND_GL;
+    return backend == RHI_BACKEND_GL || backend == RHI_BACKEND_GLES2;
 }
 /* Camera options are distinct from the camera view enum. */
 static inline int rear_mirror_camera_allowed(int camera_option) {
@@ -64,7 +71,7 @@ static inline int rear_mirror_batch_allowed(const N2Batch *b, const float eye[3]
     }
     return d2<=REAR_MIRROR_DISTANCE*REAR_MIRROR_DISTANCE;
 }
-/* Desktop GL only. Begin clears its own texture pass; finish restores the
+/* GL and GLES. Begin clears its own texture pass; finish restores the
  * caller's target/state. Hidden frames call reset only and allocate nothing. */
 void rear_mirror_reset(RearMirror *m);
 int rear_mirror_begin(RearMirror *m, const float fog[3]);

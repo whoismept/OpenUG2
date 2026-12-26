@@ -10979,6 +10979,7 @@ int main(int argc, char **argv) {
                 int visual=ai_actor_visual(k,ai_race,nai,world.city.race.active);
                 const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
                 RearMirrorActor *a=&actors[na++];
+                memset(a,0,sizeof *a);
                 a->scene=tv?&tv->scene:&opponent_car; a->gpu=tv?tv->gpu:opponent_cgm;
                 memcpy(a->pos,render_ais[k].pos,sizeof a->pos);memcpy(a->color,render_ais[k].col,sizeof a->color);
                 a->heading=render_ais[k].head;
@@ -10989,6 +10990,29 @@ int main(int argc, char **argv) {
                 }
                 a->ride=tv?ai_body_ride(&tv->profile,tv->body_floor,&tv->wheel,1):
                     ai_body_ride(&opponent_profile,opponent_floor,&opponent_wheel,1);
+                a->tex_keys=tv?tv->tex_keys:opponent_mapkey;
+                a->textures=tv?tv->textures:opponent_maptex;
+                a->alpha=tv?tv->alpha:opponent_mapalpha;
+                a->mode=tv?tv->mode:opponent_mapmode;
+                a->ntextures=tv?tv->ntextures:opponent_nmap;
+                a->stock_wheel=tv?tv->stock_wheel:opponent_stock_wheel;
+                a->wheels=g_dbg.show_tires;a->night=g_dbg.night_mode;a->braking=render_ais[k].braking;
+                a->body_spec=g_dbg.body_spec;
+                const N2CarConfig *config=tv?&tv->config:&opponent_config;
+                a->head_gain=light_variant_gain(config->parts[N2_PART_HEADLIGHT]);
+                a->tail_gain=light_variant_gain(config->parts[N2_PART_TAILLIGHT]);
+                const VehicleWheelConfig *wheel=tv?&tv->wheel:&opponent_wheel;
+                const N2CarProfile *profile=tv?&tv->profile:&opponent_profile;
+                float scale=g_dbg.wheel_scale>.05f?g_dbg.wheel_scale:1.f;
+                float wt[4][16],bt[4][16],wm[16],up[3]={0,0,1};
+                ai_wheel_matrices(wheel,scale,render_ais[k].wheel_angle,render_ais[k].steer*.5f,
+                    render_ais[k].ride_ready?&render_ais[k].ride:NULL,wt,bt);
+                if(render_ais[k].ride_ready)phys_ride_up(&render_ais[k].ride,render_ais[k].head,up);
+                mat_car(render_ais[k].pos,render_ais[k].head,up,profile->ride*scale,wm);
+                for(int w=0;w<4;w++)mat_mul(wm,wt[w],a->wheel_world[w]);
+                GpuMesh *fallback=tv?&traffic_wheelmesh[visual]:&opponent_wheelmesh;
+                a->fallback_wheel=have_wheel?(fallback->vbo.id?fallback:&wheelmesh):NULL;
+                a->fallback_texture=texWheel;
             }
             rear_mirror_render(&rear_mirror,&rp,&wpipe,&cpipe,wbatch,g_dbg.show_track?nbatch:0,
                 skybatch,nsky,actors,na,render_player.pos,render_player.head,car_body_ride+carbb[5],

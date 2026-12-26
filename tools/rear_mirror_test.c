@@ -4,7 +4,7 @@
 
 static void policy_checks(void) {
     assert(rear_mirror_supported(RHI_BACKEND_GL));
-    assert(!rear_mirror_supported(RHI_BACKEND_GLES2));
+    assert(rear_mirror_supported(RHI_BACKEND_GLES2));
     assert(!rear_mirror_supported(RHI_BACKEND_VULKAN));
     assert(!rear_mirror_supported(RHI_BACKEND_DEFAULT));
     StGameplay g={0};float r[4],eye[3],dir[3];
@@ -39,7 +39,7 @@ static void policy_checks(void) {
     assert(rear_mirror_batch_allowed(&b,(float[]){0,0,0}));
     b.bbox_min[0]=b.bbox_max[0]=221;
     assert(!rear_mirror_batch_allowed(&b,(float[]){0,0,0}));
-    puts("rear mirror: geometry, bumper/hood selection, setting and visibility combinations PASS");
+    puts("rear mirror: geometry, GL/GLES support, bumper/hood selection and visibility combinations PASS");
 }
 #ifdef REAR_MIRROR_GL_TEST
 #include "rhi_gl.h"
@@ -156,29 +156,31 @@ static void gpu_checks(void) {
     assert(center[0]>240 && center[1]>240 && center[2]>240);
     assert(backend_draws==draws_before+m.scene_draws+m.panel_draws);
     rhi_texture_destroy(white);
-    /* Actor bodies have their own rear-frustum test. Wheels/glass are omitted,
-     * as are actors in front of the player or outside the 120 m actor range. */
+    /* Actor bodies and glass have their own rear-frustum test; actors in
+     * front of the player or outside the 120 m actor range are omitted. */
     const float actor_vertices[]={0,-2,-1,0,0, 0,2,-1,1,0, 0,0,2,0,1};
     const float actor_normals[]={1,0,0, 1,0,0, 1,0,0};
     GpuMesh actor_gpu[3];memset(actor_gpu,0,sizeof actor_gpu);
     actor_gpu[0].vbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof actor_vertices,actor_vertices});
     actor_gpu[0].nbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof actor_normals,actor_normals});
     actor_gpu[0].ibo=ib;actor_gpu[0].nidx=3;
+    actor_gpu[0].cat=N2_CAR_BODY;
     actor_gpu[1]=actor_gpu[0];actor_gpu[2]=actor_gpu[0];
     actor_gpu[2].cat=N2_CAR_GLASS;
     N2Mesh meshes[3];memset(meshes,0,sizeof meshes);meshes[1].car_mount=N2_MOUNT_WHEEL;
+    meshes[2].cat=N2_CAR_GLASS;
     N2Scene scene={0};scene.meshes=meshes;scene.count=3;
     RearMirrorActor actors[3];memset(actors,0,sizeof actors);
     for(int k=0;k<3;k++) {
-        actors[k].scene=&scene;actors[k].gpu=actor_gpu;actors[k].color[0]=1;
+        actors[k].scene=&scene;actors[k].gpu=actor_gpu;actors[k].color[0]=1;actors[k].body_spec=.2f;
         memcpy(actors[k].bounds,(float[]){-2,-2,-1,2,2,2},sizeof actors[k].bounds);
         actors[k].pos[0]=k==0?-8:k==1?8:-130;
     }
     rhi_cmd_save_state(&before);
     draws_before=backend_draws;
-    assert(rear_mirror_render(&m,&rp,&wp,&cp,batches,5,NULL,0,actors,3,(float[]){0,0,0},0,0,1,0)==2);
+    assert(rear_mirror_render(&m,&rp,&wp,&cp,batches,5,NULL,0,actors,3,(float[]){0,0,0},0,0,1,0)==3);
     assert(!memcmp(&params,rp.p,sizeof params));check_state(&before);
-    assert(rear_mirror_draw(&m,1170,643)==1 && m.scene_draws==2 && m.panel_draws==1);
+    assert(rear_mirror_draw(&m,1170,643)==1 && m.scene_draws==3 && m.panel_draws==1);
     assert(backend_draws==draws_before+m.scene_draws+m.panel_draws);
     assert(rhi_read_pixels(0,0,1170,643,RHI_READ_RGBA8,pixels,0)==RHI_OK);
     center=pixels+(100*1170+585)*4;
@@ -212,7 +214,7 @@ static void gpu_checks(void) {
     assert(glGetError()==GL_NO_ERROR);
     rhi_shader_destroy(rp.shader);rhi_device_destroy();SDL_DestroyWindow(win);SDL_Quit();
     puts("rear mirror GPU: orientation, taper, placement, sample changes, target/command/uniform restoration PASS");
-    puts("counted synthetic cost: scenery 1 + HUD 1; with actor body 2 + 1; off 0 + 0");
+    puts("counted synthetic cost: scenery 1 + HUD 1; with actor body and glass 3 + 1; off 0 + 0");
 }
 #endif
 int main(void) {
