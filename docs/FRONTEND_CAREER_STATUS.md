@@ -179,12 +179,13 @@ and `UI_StartCareer.fng`. Both menus are the standard icon carousel
 (`OPTION_1..10`, `OPTION_MASTER`, `ICON_TITLE`, scroll bar), bound by
 `gv_carousel_bind`. The Main Menu lists Career, Quick Race, Online, Online LAN,
 Customize, Profile Manager and Options with their `MAIN_ICON_*` icons and
-language labels; only Career, Quick Race and Options work, so the others stay at the
+language labels; Career, Quick Race, Customize and Options work, the others stay at the
 carousel's disabled alpha and focus skips them. Options opens the pause menu's
 option screens through the front-end packages (`UI_OptionsMain.fng`, then
 `UI_Options.fng`, `UI_PC_Customize_Options.fng`, `UI_Options_PC_Controller.fng`)
-over the same backdrop, with Quit Game and Back on the PC bar; Audio and Player
-stay inert, as in the pause menu. With no saved graphics settings the screens
+over the same backdrop, with Quit Game and Back on the PC bar. Audio, Gameplay
+and Player edit the player's profile (PROVENANCE FE-04). Resolution lists the window
+sizes that fit the desktop and resizes the window at once (FE-05). With no saved graphics settings the screens
 start from the first run's detected preset instead of zeros. The Career screen lists Resume
 Career (when a career is saved), Start New Career and Load Career (disabled: the
 engine keeps no profiles). Escape goes back; on the Main Menu it asks
@@ -207,6 +208,11 @@ region loads that region's scene first. Nothing is recorded or paid; after the
 result has shown for 5 s, or on Quit to Main Menu, the career's car and place come
 back.
 
+Customize (PROVENANCE FE-03) picks a car, then a shop, and opens that shop's own
+screens with every part open and free. What is fitted is kept in `custom.sav` and
+worn in the front end and in Quick Race only; the career's car, cash and
+`garage.sav` are not touched.
+
 Resume Career goes to the city where the car stands. Start New Career empties
 `career.sav` and `garage.sav` and starts the opening at the start of the city:
 Rachel's 350Z is borrowed, the GPS leads to the nearest car lot, and that lot
@@ -220,8 +226,7 @@ presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
 garage and the first races as authored events), the reverse track direction
-of Quick Race, the
-Customize mode behind its Main Menu entry, profiles, and the
+of Quick Race, the car filters of the car screens, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
