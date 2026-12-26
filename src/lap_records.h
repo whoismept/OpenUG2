@@ -6,8 +6,12 @@
 #ifndef OPENUG2_LAP_RECORDS_H
 #define OPENUG2_LAP_RECORDS_H
 #include <math.h>
+#include <errno.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
+#include "save_replace.h"
+#include "save_text.h"
 
 #define LAP_BACKWARD 10000       /* added to the track id for its reverse direction */
 #define LAP_RECORDS_MAX 512
@@ -47,26 +51,27 @@ static int lap_records_save(const LapRecords *l, const char *path) {
     if (!f) return 0;
     fprintf(f, "%s\n", LAP_RECORDS_MAGIC);
     for (int i = 0; i < l->n; i++) fprintf(f, "track %d %.4f\n", l->r[i].id, l->r[i].seconds);
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 /* 1 loaded, 0 no file, -1 not this kind of file (leave it alone). */
 static int lap_records_load(LapRecords *l, const char *path) {
     memset(l, 0, sizeof *l);
+    if (!path) return -1;
     FILE *f = fopen(path, "r");
-    if (!f) return 0;
+    if (!f) return errno == ENOENT ? 0 : -1;
     char line[128]; int id; double s;
-    if (!fgets(line, sizeof line, f) || strncmp(line, LAP_RECORDS_MAGIC, sizeof LAP_RECORDS_MAGIC - 1)) { fclose(f); return -1; }
-    while (fgets(line, sizeof line, f)) if (sscanf(line, "track %d %lf", &id, &s) == 2) lap_record_offer(l, id, s);
-    fclose(f);
-    return 1;
+    int ok = save_line(f, line, sizeof line) == 1, rc = 0;
+    const char *p = line;
+    ok = ok && save_word(&p, LAP_RECORDS_MAGIC) && save_end(p);
+    while (ok && (rc = save_line(f, line, sizeof line)) > 0) {
+        p = line; save_space(&p);
+        if (!*p || *p == '#') continue;
+        ok = save_word(&p, "track") && save_int(&p, &id) && save_real(&p, &s) && save_end(p) &&
+             !lap_record(l, id) && lap_record_offer(l, id, s);
+    }
+    if (rc < 0) ok = 0;
+    if (fclose(f)) ok = 0;
+    if (!ok) memset(l, 0, sizeof *l);
+    return ok ? 1 : -1;
 }
 #endif

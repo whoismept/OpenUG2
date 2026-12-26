@@ -44,22 +44,23 @@ UGUI_CFLAGS := $(shell pkg-config --cflags libpng libcrypto)
 UGUI_IMAGE_LIBS := $(shell pkg-config --libs libpng libcrypto)
 override CFLAGS += $(UGUI_CFLAGS)
 # engine modules: orchestrator + Renderer/Physics/AI/Audio/Resources/World
-GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
+GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/fe_trax.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c src/fe_profile.c src/career_host.c src/gui_nav.c
 SRC  := src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
 HDRS := src/race_ai_source.h src/world_collision_rules.h src/world_collision.h src/race_log.h src/race.h src/traffic_heatmap.h src/asset_chunks.h src/car_config.h src/car_mod.h src/nfsu2.h src/render.h src/physics.h src/ai.h src/audio.h src/resource.h src/debug.h src/world.h src/world_instance.h src/world_resident.h src/world_mesh.h src/world_capture_policy.h src/world_group_reader.h src/world_scenery.h src/ground_motion.h src/hud.h src/hud_asset.h src/hud_texture.h src/hud_baseline.h src/hud_host.h src/rhi_gl_state.h src/rhi.h src/rhi_gl.h src/render_params.h src/camera.h src/tex_override.h
 HDRS += src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
 
 # Pure (GL-free, SDL-free) building blocks of the authored-art screens, shared by the game and the tests.
-GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/pause_screen.c src/controls_bind.c src/controls_menu.c
-GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
+GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/pause_screen.c src/controls_bind.c src/controls_menu.c src/gui_nav.c
+GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h src/save_replace.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c
+SRC += src/music_chyron.c src/hud_race.c src/music.c src/music_player.c src/music_trax.c
+HDRS += src/fe_trax.h src/music_chyron.h src/music.h src/music_player.h src/music_mode.h src/music_trax.h third_party/minimp3/minimp3.h
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h src/fe_profile.h src/career_host.h src/save_replace.h src/save_text.h
 
-career-test: tools/career_test.c src/career.h
+career-test: tools/career_test.c src/career.h src/save_replace.h src/save_text.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
@@ -71,13 +72,26 @@ race-caption-test: tools/race_caption_test.c src/world.h
 	./build/race_caption_test
 .PHONY: race-caption-test
 
-lap-records-test: tools/lap_records_test.c src/lap_records.h
+profile-test: tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c -o build/fe_profile_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
+	./build/fe_profile_test
+.PHONY: profile-test
+
+PROFILE_MENU_SRC := src/main_menu.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c src/fe_profile.c $(wildcard src/ugui/*.c) src/rhi_gl_state.c
+profile-menu-test: tools/fe_profile_menu_test.c $(PROFILE_MENU_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/fe_profile_menu_test.c $(PROFILE_MENU_SRC) -o build/fe_profile_menu_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+	./build/fe_profile_menu_test
+.PHONY: profile-menu-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h src/save_text.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
 .PHONY: lap-records-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h src/save_replace.h src/save_text.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
@@ -88,6 +102,38 @@ shop-bar-test: tools/shop_bar_test.c src/shop_ui.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/shop_bar_test.c -o build/shop_bar_test
 	./build/shop_bar_test
 .PHONY: shop-bar-test
+
+# Data-only bank reader and mixer; synthetic fixtures, no game installation.
+SFX_SRC := src/sfx_bank.c src/sfx_play.c src/sfx_fe.c
+SFX_HDR := src/sfx_bank.h src/sfx_play.h src/sfx_fe.h
+SRC += $(SFX_SRC)
+HDRS += $(SFX_HDR) src/gui_nav.h
+sfx-bank-test: tools/sfx_bank_test.c src/sfx_bank.c src/sfx_bank.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/sfx_bank_test.c src/sfx_bank.c -o build/sfx_bank_test
+	./build/sfx_bank_test build
+.PHONY: sfx-bank-test
+sfx-play-test: tools/sfx_play_test.c src/sfx_bank.c src/sfx_play.c $(SFX_HDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/sfx_play_test.c src/sfx_bank.c src/sfx_play.c -o build/sfx_play_test -lm
+	./build/sfx_play_test
+.PHONY: sfx-play-test
+sfx-fe-test: tools/sfx_fe_test.c tools/sfx_test_bank.h $(SFX_SRC) $(SFX_HDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/sfx_fe_test.c $(SFX_SRC) -o build/sfx_fe_test -lm
+	./build/sfx_fe_test build
+.PHONY: sfx-fe-test
+sfx-audio-test: tools/sfx_audio_test.c tools/sfx_test_bank.h src/audio.c src/audio.h src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) $(SFX_HDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/sfx_audio_test.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(SFX_SRC) -o build/sfx_audio_test $(SDL_LIBS) $(SETTINGS_LIBS) -lm
+	SDL_AUDIODRIVER=dummy ./build/sfx_audio_test build
+.PHONY: sfx-audio-test
+
+menu-sound-filter-test: tools/menu_sound_filter_test.c src/main_menu.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) $(UGUI_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/menu_sound_filter_test.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/menu_sound_filter_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm -lz
+	./build/menu_sound_filter_test
+.PHONY: menu-sound-filter-test
 
 map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
@@ -565,14 +611,47 @@ SETTINGS_SPEC ?= docs/cleanroom-settings
 ifeq ($(OS),Windows_NT)
 SETTINGS_LIBS := -ladvapi32
 endif
-settings-test: tools/settings_test.c src/settings.c src/settings.h src/graphics_policy.h
+
+build/music_chyron_test: tools/music_chyron_test.c src/music_mode.h src/music_chyron.c src/music_chyron.h $(wildcard src/ugui/*.c) $(wildcard src/ugui/*.h)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(UGUI_FLAGS) -Isrc tools/music_chyron_test.c src/music_chyron.c $(UGUI_SRC) -o $@ $(UGUI_IMAGE_LIBS) -lm
+music-chyron-test: build/music_chyron_test
+	./build/music_chyron_test "$(MUSIC_DATA)"
+.PHONY: music-chyron-test
+
+# Synthetic music fixtures; the optional player-data check needs MUSIC_DATA explicitly.
+music-test: tools/music_test.c src/music.c src/music.h third_party/minimp3/minimp3.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/music_test.c src/music.c -o build/music_test -lm
+	./build/music_test
+.PHONY: music-test
+
+music-data-test: tools/music_data_test.c src/music.c src/music.h third_party/minimp3/minimp3.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/music_data_test.c src/music.c -o build/music_data_test -lm
+	./build/music_data_test "$(MUSIC_DATA)"
+.PHONY: music-data-test
+
+music-trax-test: tools/music_trax_test.c src/music_trax.c src/music_trax.h src/settings.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/music_trax_test.c src/music_trax.c -o build/music_trax_test
+	./build/music_trax_test
+.PHONY: music-trax-test
+
+music-player-test: tools/music_player_test.c tools/music_player_fixture.h src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h src/gui_nav.c src/gui_nav.h $(SFX_SRC) $(SFX_HDR)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c src/gui_nav.c $(SFX_SRC) -o build/music_player_test $(SDL_LIBS) -lm
+	./build/music_player_test
+.PHONY: music-player-test
+
+settings-test: tools/settings_test.c src/settings.c src/settings.h src/graphics_policy.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/settings_test.c src/settings.c -o build/settings_test $(SETTINGS_LIBS) -lm
 	./build/settings_test "$(SETTINGS_SPEC)/test-vectors" build/settings_test_tmp
 .PHONY: settings-test
 
 # Malformed input, allocation failures and synthetic file/link boundaries.
-settings-boundary-test: tools/settings_boundary_test.c src/settings.c src/settings.h
+settings-boundary-test: tools/settings_boundary_test.c src/settings.c src/settings.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/settings_boundary_test.c -o build/settings_boundary_test $(SETTINGS_LIBS) -lm
 	./build/settings_boundary_test
@@ -654,9 +733,9 @@ ugui-gl-state-test: tools/ugui_gl_state_test.c $(UGUI_SRC) src/ugui/ugui_gl.c sr
 	./build/ugui_gl_state_test
 
 PAUSE_TEST_INC := $(wildcard tools/pause_menu_*_test.inc)
-build/pause_menu_test: tools/pause_menu_test.c $(PAUSE_TEST_INC) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
+build/pause_menu_test: tools/pause_menu_test.c tools/music_player_fixture.h src/music_player.c src/music_trax.c $(PAUSE_TEST_INC) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/fe_trax.c src/fe_trax.h src/music_chyron.c src/music_chyron.h src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/fe_trax.c src/music_chyron.c src/music_player.c src/music_trax.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
 pause-menu-test: build/pause_menu_test
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_vector_check.py build/pause_menu_test tools/pause_menu_vectors
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_supplement_check.py build/pause_menu_test tools/pause_menu_vectors
@@ -686,6 +765,12 @@ build/gui_art_test: tools/gui_art_test.c tools/test_json.h $(GUI_ART_SRC) $(GUI_
 gui-art-test: build/gui_art_test
 	./build/gui_art_test "$(OPTIONS_SPEC)/test-vectors-gui"
 .PHONY: gui-art-test
+
+gui-nav-test: tools/gui_nav_test.c $(GUI_ART_SRC) $(GUI_ART_HDR) src/options_menu.c src/settings.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/gui_nav_test.c $(GUI_ART_SRC) src/options_menu.c src/settings.c -o build/gui_nav_test $(SETTINGS_LIBS) -lm
+	./build/gui_nav_test
+.PHONY: gui-nav-test
 
 # Graphics option-screen state machine vs test-vectors-gui tvg01..tvg06 (synthetic vectors, no retail
 # data). GL-free and SDL-free.

@@ -9,9 +9,12 @@
 #define OPENUG2_CAREER_H
 
 #include <stdint.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "save_replace.h"
+#include "save_text.h"
 
 #define CAREER_MAX_EVENTS 512
 #define CAREER_MAX_OWNED 1024
@@ -71,11 +74,13 @@ static int career_race_result(Career *c, uint32_t id, int kind, int place, int f
         memset(e, 0, sizeof *e);
         e->id = id;
     }
+    if (e->starts == INT_MAX || (!failed && place == 1 && e->wins == INT_MAX)) return -1;
     e->starts++;
     if (failed) return 0;
     int pay = career_payout(kind, place, e->wins > 0);
     if (!e->best_place || place < e->best_place) e->best_place = place;
     if (place == 1) e->wins++;
+    if (pay > INT64_MAX - c->money) pay = (int)(INT64_MAX - c->money);
     c->money += pay;
     return pay;
 }
@@ -161,7 +166,7 @@ static int career_path(char *out, size_t cap) {
     return 0;
 }
 
-/* Written to a sibling file first, so a crash mid-write keeps the old save. */
+/* Replace the previous save only after the sibling file is complete. */
 static int career_save(const Career *c, const char *path) {
     char tmp[1024];
     if (!c || !path || snprintf(tmp, sizeof tmp, "%s.tmp", path) >= (int)sizeof tmp) return 0;
@@ -172,16 +177,7 @@ static int career_save(const Career *c, const char *path) {
         fprintf(f, "event %u %d %d %d\n", (unsigned)c->events[i].id, c->events[i].best_place,
                 c->events[i].wins, c->events[i].starts);
     for (int i = 0; i < c->nowned; i++) fprintf(f, "own %s\n", c->owned[i]);
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);   /* rename does not replace on Windows */
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 
 /* 1 on a valid file, 0 when there is none, -1 when one exists but cannot be
@@ -189,27 +185,35 @@ static int career_save(const Career *c, const char *path) {
  * the file: it may hold progress a later version or a hand repair can recover. */
 static int career_load(Career *c, const char *path) {
     career_new(c);
-    FILE *f = path ? fopen(path, "r") : NULL;
-    if (!f) return 0;
+    if (!path) return -1;
+    FILE *f = fopen(path, "r");
+    if (!f) return errno == ENOENT ? 0 : -1;
     char line[128];
-    int ok = fgets(line, sizeof line, f) && !strncmp(line, CAREER_FILE_MAGIC, strlen(CAREER_FILE_MAGIC));
-    int have_money = 0;
-    while (ok && fgets(line, sizeof line, f)) {
-        long long money; unsigned id; int best, wins, starts; char key[CAREER_KEY + 1];
-        if (sscanf(line, "money %lld", &money) == 1) {
-            if (money < 0) ok = 0;
-            c->money = money; have_money = 1;
-        } else if (sscanf(line, "event %u %d %d %d", &id, &best, &wins, &starts) == 4) {
-            if (!id || best < 0 || wins < 0 || starts < wins || career_event(c, id) ||
-                c->nevents >= CAREER_MAX_EVENTS) ok = 0;
-            else c->events[c->nevents++] = (CareerEvent){ id, best, wins, starts };
-        } else if (!strncmp(line, "own ", 4)) {
-            int end = 0;
-            if (sscanf(line, "own %48s%n", key, &end) != 1 || (line[end] != '\n' && line[end] != 0) ||
-                !career_key_valid(key) || career_owns(c, key) || !career_grant(c, key)) ok = 0;
-        } else if (line[0] != '\n' && line[0] != '#') ok = 0;
+    int ok = save_line(f, line, sizeof line) == 1;
+    const char *p = line;
+    ok = ok && save_word(&p, CAREER_FILE_MAGIC) && save_end(p);
+    int have_money = 0, rc = 0;
+    while (ok && (rc = save_line(f, line, sizeof line)) > 0) {
+        p = line; save_space(&p);
+        if (!*p || *p == '#') continue;
+        if (save_word(&p, "money")) {
+            long long money;
+            if (have_money || !save_number(&p, 0, INT64_MAX, &money) || !save_end(p)) ok = 0;
+            else { c->money = money; have_money = 1; }
+        } else if (save_word(&p, "event")) {
+            long long id; int best, wins, starts;
+            if (!save_number(&p, 1, UINT32_MAX, &id) || !save_int(&p, &best) || !save_int(&p, &wins) ||
+                !save_int(&p, &starts) || !save_end(p) || best < 0 || wins < 0 || starts < wins ||
+                career_event(c, (uint32_t)id) || c->nevents >= CAREER_MAX_EVENTS) ok = 0;
+            else c->events[c->nevents++] = (CareerEvent){ (uint32_t)id, best, wins, starts };
+        } else if (save_word(&p, "own")) {
+            char key[CAREER_KEY + 1];
+            if (!save_name(&p, key, sizeof key) || !save_end(p) || !career_key_valid(key) ||
+                career_owns(c, key) || !career_grant(c, key)) ok = 0;
+        } else ok = 0;
     }
-    fclose(f);
+    if (rc < 0) ok = 0;
+    if (fclose(f)) ok = 0;
     if (ok && have_money) return 1;
     career_new(c);
     return -1;

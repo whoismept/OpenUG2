@@ -21,8 +21,10 @@ typedef struct CxInput {
     SDL_GameController *gc[CB_MAX_PADS];   /* only to ask SDL for axis names */
     StProfile *profile;                /* carries the joystick device records (heap) */
     char profile_root[512];
+    char config_path[512];             /* empty: legacy machine keyboard store */
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
+    int keyboard_writable;
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
     int ready;
 } CxInput;
@@ -33,6 +35,8 @@ void cx_init(CxInput *c);
 void cx_shutdown(CxInput *c);
 /* Writes the keyboard table (INI store) and the device records (profile OPENUG2). 0 on success. */
 int cx_save(CxInput *c);
+/* directory NULL uses legacy paths. Validate first; apply=0 only checks files. */
+int cx_profile(CxInput *c, const char *directory, int apply);
 /* Platform names for the screen (decision D2). */
 void cx_platform(CxInput *c, CmPlatform *out);
 /* One frame of pad `i` for the capture. */

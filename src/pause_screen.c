@@ -1,6 +1,7 @@
 /* pause_screen.c -- see pause_screen.h. Rules: SPEC_GUI_ART 2.4 (actions, timing, dialogs, creation
  * guard), 3.2 (navigation), 3.3 (edge fade). */
 #include "pause_screen.h"
+#include "gui_nav.h"
 
 #include <string.h>
 
@@ -63,7 +64,8 @@ static PsEvent confirm_event(PeAction a) {
 static void activate(PauseScreen *p) {
     if (p->n <= 0 || p->car.cur < 0 || p->car.cur >= p->n) return;
     const PauseEntry *e = &p->entries[p->car.cur];
-    if (e->disabled) return;                                 /* cannot be activated (2.3) */
+    if (e->disabled) { gui_nav_notify(GUI_NAV_REFUSED); return; }
+    gui_nav_notify(GUI_NAV_ACCEPT);
     switch (e->action) {
     case PE_ACT_RESUME_EXPLORE: begin_exit(p, PS_EV_RESUME); break;
     case PE_ACT_OPEN_OPTIONS: begin_exit(p, PS_EV_OPTIONS); break;
@@ -101,7 +103,7 @@ void ps_input(PauseScreen *p, PsInput in) {
     case PS_IN_RIGHT: step(p, 1); break;
     case PS_IN_ACCEPT: if (!p->fresh) activate(p); break;
     case PS_IN_BACK: case PS_IN_START:                        /* exit, then resume at exit-complete (2.4) */
-        if (!p->fresh) begin_exit(p, PS_EV_RESUME);
+        if (!p->fresh) { gui_nav_notify(GUI_NAV_BACK); begin_exit(p, PS_EV_RESUME); }
         break;
     default: break;
     }

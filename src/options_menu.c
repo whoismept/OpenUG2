@@ -3,6 +3,7 @@
  * docs/cleanroom-settings/IMPL_DESIGN_GUI.md. No GL, SDL or drawing: the screens are the authored
  * packages, evaluated by gui_view. */
 #include "options_menu.h"
+#include "gui_nav.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -86,11 +87,14 @@ static const OmHubEntry k_hub[OM_HUB_ENTRIES] = {
  * comes from the language file only: no English fallback is carried. */
 static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HUB_PAGE_CONTROLS };
 #define HUB_PAGE_DISPLAY 1
+#define HUB_PAGE_TRAX 5
+static const OmHubEntry k_hub_trax = { 0xC52CCBF6u, 0xDCFB6B36u, "EA GAMES\xE2\x84\xA2 TRAX", HUB_PAGE_TRAX };
 
 /* ---- packages (SPEC_GUI 1.2) ------------------------------------------------------------------- */
 
 static int profile_page(OmScreen s) { return s == OM_SCREEN_GAMEPLAY || s == OM_SCREEN_AUDIO || s == OM_SCREEN_PLAYER; }
 const char *om_package_name(OmContext ctx, OmScreen screen) {
+    if (screen == OM_SCREEN_TRAX) return "EA_Trax_Jukebox.fng";
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
     if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
@@ -100,6 +104,7 @@ const char *om_package_name(OmContext ctx, OmScreen screen) {
     return NULL;
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
+    if (screen == OM_SCREEN_TRAX) return 0xD8F5EDF7u;
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
     if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
@@ -113,6 +118,7 @@ const char *om_hub_package_name(OmContext ctx) {
 }
 const char *om_dialog_package_name(void) { return "GenericDialog_SMALL.fng"; }
 int om_exit_ms(OmContext ctx, OmScreen screen) {
+    if (screen == OM_SCREEN_TRAX) return 320;
     const char *n = om_package_name(ctx, screen);
     return n ? gt_exit_complete_ms(n) : 0;
 }
@@ -158,6 +164,7 @@ int om_list_move(OmList *l, int dir) {
     while (k != last && !l->selectable[k]) k += step;      /* stop at a selectable row or at the end */
     l->focus = k;
     list_fit_window(l);
+    gui_nav_notify(GUI_NAV_MOVE);
     return 1;
 }
 
@@ -235,7 +242,7 @@ static void build_customize(OptionsMenu *m) {
 }
 
 static void build_hub(OptionsMenu *m) {
-    m->hub_count = OM_HUB_ENTRIES + (m->controls_ok && m->bindings ? 1 : 0);
+    m->hub_count = OM_HUB_ENTRIES + (m->controls_ok && m->bindings ? 1 : 0) + (m->cfg.profile != NULL);
     int first = m->hub_remembered >= 1 && m->hub_remembered <= m->hub_count ? m->hub_remembered - 1 : 0;
     gc_init(&m->hub, GC_RAIL_HUB);
     gc_set_entries(&m->hub, m->hub_count, NULL);
@@ -466,7 +473,8 @@ uint32_t om_dialog_button_key(int i) { return i == 0 ? OM_KEY_YES : OM_KEY_NO; }
 const OmHubEntry *om_hub_entry(int i) { return i >= 0 && i < OM_HUB_ENTRIES ? &k_hub[i] : NULL; }
 int om_hub_count(const OptionsMenu *m) { return m->hub_count ? m->hub_count : OM_HUB_ENTRIES; }
 const OmHubEntry *om_hub_entry_of(const OptionsMenu *m, int i) {
-    if (i == OM_HUB_ENTRIES && om_hub_count(m) > OM_HUB_ENTRIES) return &k_hub_controls;
+    if (i == OM_HUB_ENTRIES && m->controls_ok && m->bindings) return &k_hub_controls;
+    if (i == OM_HUB_ENTRIES + !!(m->controls_ok && m->bindings) && m->cfg.profile) return &k_hub_trax;
     return om_hub_entry(i);
 }
 int om_hub_focus(const OptionsMenu *m) { return m->hub.cur; }
@@ -511,6 +519,7 @@ static void finish_exit(OptionsMenu *m) {
     case OM_EXIT_TO_DISPLAY: enter_screen(m, OM_SCREEN_DISPLAY); break;     /* fresh build, focus on row 1 */
     case OM_EXIT_TO_CUSTOMIZE: enter_screen(m, OM_SCREEN_CUSTOMIZE); break;
     case OM_EXIT_TO_CONTROLS: enter_screen(m, OM_SCREEN_CONTROLS); break;
+    case OM_EXIT_TO_TRAX: enter_screen(m, OM_SCREEN_TRAX); break;
     case OM_EXIT_TO_GAMEPLAY: enter_screen(m, OM_SCREEN_GAMEPLAY); break;
     case OM_EXIT_TO_AUDIO: enter_screen(m, OM_SCREEN_AUDIO); break;
     case OM_EXIT_TO_PLAYER: enter_screen(m, OM_SCREEN_PLAYER); break;
@@ -536,8 +545,9 @@ static void finish_exit(OptionsMenu *m) {
     }
 }
 
-static void row_adjust(OptionsMenu *m, int dir) {
+static void row_adjust(OptionsMenu *m, int dir, int event) {
     const OmRow *r = &m->rows[m->list.focus];
+    int before = om_row_value(m, m->list.focus);
     StGraphics *g = m->gfx;
     if (r->kind == OM_ROW_CHOICE || r->kind == OM_ROW_SLIDER) blink(m, dir);   /* the arrow blinks on any press */
     if(r->id==OM_ID_MOUSE_LOOK){
@@ -565,6 +575,7 @@ static void row_adjust(OptionsMenu *m, int dir) {
         else g->v[r->gfx] = v;
         changed(m, r);
     }
+    if (om_row_value(m, m->list.focus) != before) gui_nav_notify(event);
 }
 
 static void open_defaults_dialog(OptionsMenu *m) {
@@ -576,13 +587,16 @@ static void open_defaults_dialog(OptionsMenu *m) {
 
 static void row_accept(OptionsMenu *m) {
     const OmRow *r = &m->rows[m->list.focus];
-    if(r->id==OM_ID_MOUSE_LOOK || (profile_page(m->screen) && r->kind==OM_ROW_CHOICE))row_adjust(m,1);
+    if(r->id==OM_ID_MOUSE_LOOK || (profile_page(m->screen) && r->kind==OM_ROW_CHOICE))row_adjust(m,1,GUI_NAV_ACCEPT);
     else if (r->kind == OM_ROW_CHOICE && r->id == OM_ID_OPTION) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         m->gfx->v[r->gfx] = m->gfx->v[r->gfx] ? 0 : 1;
         changed(m, r);
     } else if (r->id == OM_ID_CUSTOMIZE) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         begin_exit(m, OM_EXIT_TO_CUSTOMIZE);
     } else if (r->id == OM_ID_DEFAULTS) {
+        gui_nav_notify(GUI_NAV_ACCEPT);
         open_defaults_dialog(m);
     }
 }
@@ -617,6 +631,9 @@ static void hub_activate(OptionsMenu *m) {
     else if (page == 3 && (m->cfg.profile || m->cfg.camera)) begin_exit(m, OM_EXIT_TO_PLAYER);
     else if(page==2 && (m->cfg.mouse_look || m->cfg.profile))begin_exit(m,OM_EXIT_TO_GAMEPLAY);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
+    else if (page == HUB_PAGE_TRAX && m->cfg.profile) begin_exit(m, OM_EXIT_TO_TRAX);
+    else { gui_nav_notify(GUI_NAV_REFUSED); return; }
+    gui_nav_notify(GUI_NAV_ACCEPT);
 }
 
 static void hub_input(OptionsMenu *m, OmInput in) {
@@ -628,7 +645,7 @@ static void hub_input(OptionsMenu *m, OmInput in) {
         }
         break;
     case OM_IN_ACCEPT: hub_activate(m); break;
-    case OM_IN_BACK: begin_exit(m, OM_EXIT_TO_PAUSE); break;
+    case OM_IN_BACK: gui_nav_notify(GUI_NAV_BACK); begin_exit(m, OM_EXIT_TO_PAUSE); break;
     case OM_IN_START: if (m->cfg.ctx == OM_CTX_INGAME) begin_exit(m, OM_EXIT_RESUME); break;   /* front end: no game to resume */
     default: break;                                          /* Up/Down are ignored */
     }
@@ -687,15 +704,21 @@ void om_input(OptionsMenu *m, OmInput in) {
     if (m->dialog.open) { gd_input(&m->dialog, dialog_input_of(in)); return; }
     if (m->screen == OM_SCREEN_CONTROLS) { cm_input(&m->cm, cm_input_of(in)); controls_pump(m); return; }
     if (m->screen == OM_SCREEN_HUB) { hub_input(m, in); return; }
+    if (m->screen == OM_SCREEN_TRAX) {
+        if (in == OM_IN_BACK) begin_exit(m, OM_EXIT_LEAVE_GAMEPLAY);
+        else if (in == OM_IN_START && m->cfg.ctx == OM_CTX_INGAME) begin_exit(m, OM_EXIT_RESUME);
+        return;
+    }
     if (m->nrows == 0) return;
     if ((m->screen == OM_SCREEN_QR_MODE || m->screen == OM_SCREEN_QR_TRACK) && in != OM_IN_UP && in != OM_IN_DOWN && in != OM_IN_LEFT && in != OM_IN_RIGHT) return;
     switch (in) {
     case OM_IN_UP:    om_list_move(&m->list, -1); break;
     case OM_IN_DOWN:  om_list_move(&m->list, 1); break;
-    case OM_IN_LEFT:  row_adjust(m, -1); break;
-    case OM_IN_RIGHT: row_adjust(m, 1); break;
+    case OM_IN_LEFT:  row_adjust(m, -1, GUI_NAV_MOVE); break;
+    case OM_IN_RIGHT: row_adjust(m, 1, GUI_NAV_MOVE); break;
     case OM_IN_ACCEPT: row_accept(m); break;
     case OM_IN_BACK:
+        gui_nav_notify(GUI_NAV_BACK);
         begin_exit(m,profile_page(m->screen)?OM_EXIT_LEAVE_GAMEPLAY:
                      m->screen == OM_SCREEN_DISPLAY ? OM_EXIT_LEAVE_DISPLAY : OM_EXIT_TO_DISPLAY);
         break;
@@ -732,9 +755,9 @@ void om_pointer_click(OptionsMenu *m, float x, float y) {
             if (in_rect(x, y, a.tx, ry, a.tw, a.th)) { m->list.focus = i; row_accept(m); return; }
         } else if (i == m->list.focus) {                     /* arrows of the focused row; left tested first */
             GlPt l = gl_left_arrow_tl(&a, k, OM_ARROW_SIZE), rt = gl_right_arrow_tl(&a, k);
-            if (in_rect(x, y, l.x, l.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, -1); return; }
-            if (in_rect(x, y, rt.x, rt.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, 1); return; }
-            if (r->kind == OM_ROW_CHOICE && in_rect(x, y, a.dx, gl_data_top(&a, k), a.dw, a.dh)) { row_adjust(m, 1); return; }
+            if (in_rect(x, y, l.x, l.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, -1, GUI_NAV_MOVE); return; }
+            if (in_rect(x, y, rt.x, rt.y, OM_ARROW_SIZE, OM_ARROW_SIZE)) { row_adjust(m, 1, GUI_NAV_MOVE); return; }
+            if (r->kind == OM_ROW_CHOICE && in_rect(x, y, a.dx, gl_data_top(&a, k), a.dw, a.dh)) { row_adjust(m, 1, GUI_NAV_MOVE); return; }
         }
     }
 }
