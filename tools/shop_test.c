@@ -276,6 +276,8 @@ int main(int argc, char **argv) {
         Garage h; CHECK(garage_load(&h, "build/garage_spec.sav") == 1, "and loads");
         const GarageFit *r = garage_find(&h, "RX8");
         CHECK(r && r->spec[SPEC_TINT] == 9 && r->spec[SPEC_HEADLIGHT] == 4 && r->spec[SPEC_DOORS] == -1, "specialties kept");
+        garage_fit(&h, "MIATA"); garage_fit(&h, "A3");
+        CHECK(garage_remove(&h, "RX8") && !garage_find(&h, "RX8") && h.n == 2 && garage_find(&h, "MIATA") && garage_find(&h, "A3") && !garage_remove(&h, "RX8"), "a removed car leaves the others");
         FILE *o = fopen("build/garage_old.sav", "w");
         if (o) { fprintf(o, "openug2-garage 1\ncar MIATA kit -1 parts -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 wheel -1 -1 paint -1 0 0 0 neon -1 0 0 0 rim -1 0 0 0 vinyl -1 perf -1 -1\n"); fclose(o); }
         CHECK(garage_load(&h, "build/garage_old.sav") == 1 && garage_find(&h, "MIATA")->spec[0] == -1, "older garage files still load");
