@@ -637,6 +637,12 @@ build/ugui_demo: tools/ugui_demo.c $(UGUI_APP) $(UGUI_SRC) src/ugui/ugui_gl.c sr
 ugui-demo: build/ugui_demo
 .PHONY: ugui-test ugui-demo
 
+ground-bucket-test: tools/ground_bucket_test.c src/world.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/ground_bucket_test.c -Wl,--gc-sections -o build/ground_bucket_test -lm
+	./build/ground_bucket_test
+.PHONY: ground-bucket-test
+
 .PHONY: ugui-boundary-test ugui-gl-state-test
 ugui-boundary-test: tools/ugui_boundary_test.c src/ugui/ugui_anim.c src/ugui/ugui_util.c src/ugui/ugui_core.h
 	@mkdir -p build
