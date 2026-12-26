@@ -106,12 +106,19 @@ static const struct { const char *icon; uint32_t key; const char *en; int kind; 
 #define N_QC_BADGE    0x3E01AD1Du
 #define N_QC_NAME     0xEE61D7D3u    /* "DEFAULT STRING" line */
 #define N_QC_MODE     0xA9205BD8u    /* Race Mode value */
-#define N_QC_CUSTOM   0xA936C3A2u    /* "Customize" and its button: no such screen yet */
+#define N_QC_CUSTOM   0xA936C3A2u    /* "Customize" and its console button: it is on the main menu here */
 #define N_QC_CUSTOM_B 0x89782734u
 #define N_QC_ACCEPT   0xAB9F2841u
+#define N_QC_FILTER   0x3E81DE59u    /* "Filter type goes here" between its two arrows */
+#define N_QC_FILTER_L 0xCF6F0439u
+#define N_QC_FILTER_R 0xABA93D3Fu
+#define K_DELETE      0x4100ADA8u    /* "Delete" */
+#define K_ASK_DELETE  0x367161F5u    /* "Would you like to delete this customized car?" */
+static const struct { uint32_t key; const char *en; } car_filter[MM_CAR_FILTERS] = {
+    { 0xE798A2F7u, "Stock Cars" }, { 0xE7AB43D3u, "My Cars" }, { 0x8D0DAFECu, "Career Cars" } };
 #define S_SHOW        0x001CA7C0u
 
-enum { DLG_NONE, DLG_QUIT, DLG_OVERWRITE };
+enum { DLG_NONE, DLG_QUIT, DLG_OVERWRITE, DLG_DELETE };
 
 struct MainMenu {
     UgAssets assets;
@@ -143,6 +150,8 @@ struct MainMenu {
     int mode;                     /* index into qr_mode */
     int track, shown_track;       /* index into tracks; the one whose map is up */
     int qcar;
+    int pick[256], npick, at;     /* the cars of the filter in use, and qcar's place among them */
+    int filter[2], cust;          /* Quick Race's and Customize's filter (-1 not chosen yet); the one in use */
     int shop;                     /* Customize: the shop last chosen */
     int list[256], nlist, off;    /* the mode's tracks, and the carousel's window over them */
     MmRace *race;                 /* lent by the host */
@@ -153,15 +162,16 @@ struct MainMenu {
     char status[256];
 };
 
+static int can_delete(const MainMenu *m) { return m->shown == MM_CUST_CAR && m->filter[1] == MM_CARS_MINE; }
 static void drop_bar(MainMenu *m) { if (m->bar.loaded) gv_screen_free(&m->bar); }
 static void load_bar(MainMenu *m) {
     if (m->bar.loaded || !m->assets_open || !m->compatible || m->shown == MM_SPLASH) return;
     if (!gv_screen_load(&m->bar, &m->assets, HB_PACKAGE)) { drop_bar(m); return; }
-    static const uint32_t keys[3] = { K_QUIT_GAME, K_CONTINUE, K_BACK };
-    static const char *const fallback[3] = { "Quit Game", "Continue", "Back" };
+    static const uint32_t keys[5] = { K_QUIT_GAME, K_CONTINUE, K_BACK, 0, K_DELETE };   /* the fourth lies over the car's name */
+    static const char *const fallback[5] = { "Quit Game", "Continue", "Back", "", "Delete" };
     for (int i = 0; i < 6; i++) {
         /* the main menu has nothing to go back to; the option screens show Quit Game and Back (SPEC_GUI 7) */
-        int on = i == 0 || (i == 1 && m->shown != MM_OPTIONS) || (i == 2 && m->shown != MM_MAIN);
+        int on = i == 0 || (i == 1 && m->shown != MM_OPTIONS) || (i == 2 && m->shown != MM_MAIN) || (i == 4 && can_delete(m));
         if (on) gv_set_text(&m->bar, hb_text[i], gv_text(&m->assets, keys[i], fallback[i]));
         gv_set_hidden(&m->bar, hb_icon[i], !on); gv_set_hidden(&m->bar, hb_text[i], !on);
         gv_set_hidden(&m->bar, hb_glow[i], 1);
@@ -173,7 +183,7 @@ static void load_bar(MainMenu *m) {
 }
 static int bar_button_at(const MainMenu *m, float x, float y) {
     if (!m->bar.loaded) return -1;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         int n = ug_scene_find_name(&m->bar.scene, hb_icon[i]);
         if (n < 0 || !m->bar.scene.nodes[n].visible || m->bar.scene.nodes[n].app_hidden) continue;
         float cx = m->bar.scene.nodes[n].we + 320.0f, cy = m->bar.scene.nodes[n].wf + 240.0f;
@@ -184,19 +194,24 @@ static int bar_button_at(const MainMenu *m, float x, float y) {
 static void bar_glow(MainMenu *m, int hover) {
     if (hover == m->bar_hover) return;
     m->bar_hover = hover;
-    for (int i = 0; i < 3 && m->bar.loaded; i++) gv_set_hidden(&m->bar, hb_glow[i], i != hover);
+    for (int i = 0; i < 5 && m->bar.loaded; i++) gv_set_hidden(&m->bar, hb_glow[i], i != hover);
 }
 
 static void drop_dialog(MainMenu *m) {
     if (m->dlg_loaded) gv_dialog_close(&m->dlg_v);
     m->dlg_loaded = 0;
-    if (m->dlg_dimmed) { if (m->scr.loaded) gv_screen_dim(&m->scr, 0); m->dlg_dimmed = 0; }
+    if (m->dlg_dimmed && m->scr.loaded) {
+        gv_screen_dim(&m->scr, 0);
+        int r = ug_scene_find_name(&m->scr.scene, 0xABA93D3Fu);   /* the car screens' DIM hides this filter arrow for good */
+        if (r >= 0) ug_scene_start_script(&m->scr.scene, r, 0x03D8EABCu);   /* its own UNDIM */
+    }
+    m->dlg_dimmed = 0;
 }
 /* A Yes / No question in GenericDialog_SMALL, focus on No. */
 static void open_dialog(MainMenu *m, int kind) {
     GdSpec spec; gd_spec(&spec, GD_DEFAULTS, NULL);
-    spec.message_key = kind == DLG_QUIT ? K_ASK_QUIT : K_ASK_OVER;
-    spec.message = kind == DLG_QUIT ? "Are you sure you want to quit?" : "Overwrite Existing Save Game?";
+    spec.message_key = kind == DLG_QUIT ? K_ASK_QUIT : kind == DLG_DELETE ? K_ASK_DELETE : K_ASK_OVER;
+    spec.message = kind == DLG_QUIT ? "Are you sure you want to quit?" : kind == DLG_DELETE ? "Would you like to delete this customized car?" : "Overwrite Existing Save Game?";
     gd_open(&m->dlg, &spec);
     m->dlg_kind = kind;
     m->dlg_failed = 0;
@@ -292,6 +307,29 @@ static void show_text(MainMenu *m, uint32_t name, const char *text) {   /* lines
     if (n >= 0) { float white[4] = { 255, 255, 255, 255 }; ug_scene_app_write(&m->scr.scene, n, UG_P_COLOR, 4, white); }
 }
 
+/* ---- the car screens' filters ---- */
+static int car_in(const MainMenu *m, int car, int filter) {
+    const MmCar *c = &m->cars[car];
+    return filter == MM_CARS_MINE ? c->custom : filter == MM_CARS_CAREER ? c->career && !m->cust : !m->cust || !c->custom;
+}
+static int cars_filter(MainMenu *m, int filter) {   /* 0 and nothing changed when it has no cars */
+    int n = 0, at = 0;
+    for (int i = 0; i < m->ncars && n < (int)(sizeof m->pick / sizeof m->pick[0]); i++)
+        if (car_in(m, i, filter)) { if (i == m->qcar) at = n; m->pick[n++] = i; }
+    if (!n) return 0;
+    m->npick = n; m->at = at; m->qcar = m->pick[at];
+    m->filter[m->cust] = filter;
+    return 1;
+}
+/* Enters a car screen on the current car, in the filter used before while that still has it. */
+static void cars_open(MainMenu *m, int customize) {
+    static const int order[3] = { MM_CARS_MINE, MM_CARS_CAREER, MM_CARS_STOCK };
+    m->cust = customize;
+    int f = m->filter[customize];
+    if (f >= 0 && car_in(m, m->qcar, f) && cars_filter(m, f)) return;
+    for (int k = 0; k < 3; k++) if (car_in(m, m->qcar, order[k]) && cars_filter(m, order[k])) return;
+}
+
 static void load_screen(MainMenu *m, MmScreen s, int focus) {
     drop_screen(m);
     drop_bar(m);
@@ -330,10 +368,8 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         gv_set_hidden(&m->scr, N_QC_CUSTOM, 1);
         gv_set_hidden(&m->scr, N_QC_CUSTOM_B, 1);
         gv_set_hidden(&m->scr, N_QC_ACCEPT, 1);
-        gv_set_hidden(&m->scr, 0x3E81DE59u, 1);          /* "Filter type goes here", twice */
-        gv_set_hidden(&m->scr, 0xD999B6E7u, 1);
-        gv_set_hidden(&m->scr, 0xABA93D3Fu, 1);          /* the filter's two arrows */
-        gv_set_hidden(&m->scr, 0xCF6F0439u, 1);
+        gv_set_hidden(&m->scr, 0xD999B6E7u, 1);          /* a second filter text, above the screen */
+        cars_open(m, s == MM_CUST_CAR);
         int mode = ug_scene_find_guid(&m->scr.scene, 925526);   /* the Race Mode box */
         if (mode >= 0 && s == MM_CUST_CAR) m->scr.scene.nodes[mode].app_hidden = 1;
         else if (mode >= 0) ug_scene_start_script(&m->scr.scene, mode, S_FADE_IN);
@@ -375,6 +411,7 @@ MainMenu *main_menu_create(const char *dataroot) {
     ug_cv_init(&m->canvas);
     ug_ctx_init(&m->ui);
     m->assets.main_face = -1;
+    m->filter[0] = m->filter[1] = -1;
     m->assets_open = ug_assets_open_ingame(&m->assets, dataroot, NULL, m->status, sizeof m->status);
     if (m->assets_open) {
         ug_skin_resolve(&m->skin, &m->assets);
@@ -453,6 +490,12 @@ int main_menu_track(const MainMenu *m) { return m && m->track >= 0 && m->track <
 
 static int focused(const MainMenu *m) { return m->car.cur >= 0 && m->car.cur < m->n ? m->car.cur : -1; }
 
+int main_menu_car_filter(const MainMenu *m) { return m && m->filter[m->cust] >= 0 ? m->filter[m->cust] : MM_CARS_CAREER; }
+void main_menu_cars_changed(MainMenu *m) {
+    if (!main_menu_is_open(m) || !car_screen(m)) return;
+    if (!cars_filter(m, m->filter[m->cust])) { m->filter[m->cust] = -1; cars_open(m, m->cust); }   /* it was the last one */
+    drop_bar(m);
+}
 int main_menu_shop(const MainMenu *m) { return !m ? -1 : !m->open ? m->shop : m->shown == MM_CUST_SHOP ? focused(m) : -1; }
 
 static void to_track(MainMenu *m) {   /* the track list, on the chosen track */
@@ -486,13 +529,20 @@ void main_menu_key(MainMenu *m, int key) {
     if (key == MM_LEFT || key == MM_RIGHT) {
         int dir = key == MM_RIGHT ? 1 : -1;
         if (car_screen(m)) {
-            if (m->qcar + dir >= 0 && m->qcar + dir < m->ncars) m->qcar += dir;
+            if (m->at + dir >= 0 && m->at + dir < m->npick) m->qcar = m->pick[m->at += dir];
             return;
         }
         if (m->shown == MM_QR_TRACK) qr_window(m, qr_pos(m));   /* keep the focus amid the ten slots */
         if (gc_step(&m->car, dir)) { m->move_serial++; m->move_dir = dir; }
         return;
     }
+    if (car_screen(m) && (key == MM_UP || key == MM_DOWN)) {   /* the next filter that has cars */
+        for (int k = 1; k < MM_CAR_FILTERS; k++)
+            if (cars_filter(m, (m->filter[m->cust] + (key == MM_DOWN ? k : MM_CAR_FILTERS - k)) % MM_CAR_FILTERS)) break;
+        drop_bar(m);
+        return;
+    }
+    if (key == MM_DELETE) { if (can_delete(m)) open_dialog(m, DLG_DELETE); return; }
     if (key == MM_BACK) {
         if (m->shown == MM_CAREER) load_screen(m, MM_MAIN, 0);
         else if (m->shown == MM_CUST_SHOP) load_screen(m, MM_CUST_CAR, 0);
@@ -546,11 +596,19 @@ int main_menu_pointer(MainMenu *m, float x, float y, int click) {
     if (m->shown == MM_SPLASH) { if (click) main_menu_key(m, MM_ACCEPT); return click; }
     int b = bar_button_at(m, x, y);
     if (m->bar.loaded) bar_glow(m, b);
+    if (click && b < 0 && car_screen(m)) {               /* the filter's arrows */
+        static const uint32_t arrow[2] = { N_QC_FILTER_L, N_QC_FILTER_R };
+        for (int k = 0; k < 2; k++) {
+            int n = ug_scene_find_name(&m->scr.scene, arrow[k]);
+            if (n < 0 || m->scr.scene.nodes[n].app_hidden) continue;
+            if (fabsf(x - 320.0f - m->scr.scene.nodes[n].we) <= 14.0f && fabsf(y - 240.0f - m->scr.scene.nodes[n].wf) <= 14.0f) { main_menu_key(m, k ? MM_DOWN : MM_UP); return 1; }
+        }
+    }
     if (click && b < 0 && qr_options(m)) { om_pointer_click(&m->opt, x - 320.0f, y - 240.0f); return 1; }
     if (!click || b < 0) return 0;
     if (b == 0) open_dialog(m, DLG_QUIT);
     else if (m->shown == MM_OPTIONS) m->pending = MM_OPTIONS_BACK;
-    else main_menu_key(m, b == 1 ? MM_ACCEPT : MM_BACK);
+    else main_menu_key(m, b == 1 ? MM_ACCEPT : b == 4 ? MM_DELETE : MM_BACK);
     return 1;
 }
 
@@ -575,6 +633,7 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         int kind = m->dlg_kind; m->dlg_kind = DLG_NONE;
         if (kind == DLG_QUIT) { finish(m, MM_QUIT); return done; }
         if (kind == DLG_OVERWRITE) { finish(m, MM_NEW_CAREER); return done; }
+        if (kind == DLG_DELETE && can_delete(m)) m->pending = MM_DELETE_CAR;
     }
     if (!m->visual || (!m->scr.loaded && m->shown != MM_OPTIONS)) return done;
     if (m->scr.loaded) gv_screen_update(&m->scr, ms);
@@ -593,7 +652,11 @@ MmAction main_menu_update(MainMenu *m, float seconds) {
         gv_set_text(&m->scr, 0x42ADB44Cu, m->shown == MM_CUST_CAR ? gv_text(&m->assets, K_CUST_CAR, "Customize Car Select") : gv_text(&m->assets, K_QR_CAR, "Quick Race Car Select"));
         gv_set_text(&m->scr, N_QC_MODE, gv_text(&m->assets, qr_mode[m->mode].key, qr_mode[m->mode].en));
         show_text(m, N_QC_NAME, c->name);
-        GuiCarousel all; gc_init(&all, GC_RAIL_HUB); all.n = m->ncars; all.cur = m->qcar;   /* the rail over all the cars */
+        int f = m->filter[m->cust], others = 0;
+        for (int k = 0; k < MM_CAR_FILTERS; k++) for (int i = 0; k != f && i < m->ncars && !others; i++) others = car_in(m, i, k);
+        gv_set_text(&m->scr, N_QC_FILTER, gv_text(&m->assets, car_filter[f].key, car_filter[f].en));
+        gv_set_hidden(&m->scr, N_QC_FILTER_L, !others); gv_set_hidden(&m->scr, N_QC_FILTER_R, !others);
+        GuiCarousel all; gc_init(&all, GC_RAIL_HUB); all.n = m->npick; all.cur = m->at;   /* the rail over the filter's cars */
         gv_carousel_rail(&m->scr, &all);
         ug_scene_relayout(&m->scr.scene);
         return done;
