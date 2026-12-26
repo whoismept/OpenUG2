@@ -210,7 +210,8 @@ back.
 
 Customize (PROVENANCE FE-03) picks a car, then a shop, and opens that shop's own
 screens with every part open and free. What is fitted is kept in `custom.sav` and
-worn in the front end and in Quick Race only; the career's car, cash and
+worn in the front end and in Quick Race only (their filter My Cars; Stock Cars and
+Career Cars stand bare and as the career has them). Delete removes a setup; the career's car, cash and
 `garage.sav` are not touched.
 
 Resume Career goes to the city where the car stands. Start New Career empties
@@ -226,7 +227,7 @@ presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
 Still open: the rest of the opening (the airport start, Rachel's messages, the
 garage and the first races as authored events), the reverse track direction
-of Quick Race, the car filters of the car screens, profiles, and the
+of Quick Race, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
