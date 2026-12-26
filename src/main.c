@@ -54,6 +54,7 @@
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
+#include "save_import.h"
 #include "garage.h"
 #include "camera.h"
 
@@ -3093,6 +3094,21 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
     return pm;
 }
 
+/* --import-save: writes career.sav and garage.sav, which the start-up below then loads as usual. */
+static int import_original_save(const char *save, const char *dataroot) {
+    char career[512], garage[512], cars[64][64]; int sel = 0, missing = 0; SaveImport in;
+    const char *why = "there is no config folder";
+    if (career_path(career, sizeof career)) {
+        char *slash = strrchr(career, '/');
+        snprintf(garage, sizeof garage, "%.*sgarage.sav", (int)(slash + 1 - career), career);
+        cam_mkdir_parents(career);
+        why = save_import_run(save, career, garage, cars, res_list_cars(dataroot, cars, 64, "", &sel), &in, &missing);
+    }
+    if (why) { fprintf(stderr, "Import: %s: %s\n", save, why); return 0; }
+    printf("Import: $%lld and %d car(s) from %s (%d not installed)\n", (long long)in.money, in.ncars - missing, save, missing);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     collide_walls_selftest();
     phys_selftest();
@@ -3155,6 +3171,8 @@ int main(int argc, char **argv) {
                           along it); --shop-pick M then buys
                           or fits item M of that category; --shop-click X,Y[:X,Y]
                           then clicks at those 640x480 points (the button bar)
+         --import-save F  start the career from a save of the original PC game: its
+                          money and bought cars; an existing career is kept
          --unlock-all     every shop item for sale regardless of career progress
          --hud-mph        enable the player HUD with imperial speed units
          --hud-fitted L   which parts the HUD treats as fitted: nos,turbo | none
@@ -3187,6 +3205,7 @@ int main(int argc, char **argv) {
                           (docs/TEXTURE_OVERRIDES.md); off by default
          --no-tex-overrides  ignore --tex-overrides
          --tex-override-budget MiB  GPU memory cap for overrides (default 1536) */
+    const char *import_save = NULL;   /* a save of the original game to start a career from */
     const char *dataroot = ".", *shot = NULL, *objdump = NULL, *carinfo = NULL;
     int render_width = 1920, render_height = 1080, resolution_set = 0;
     const char *xaudit = NULL;   /* --transform-audit REGION: GL-free placement forensics */
@@ -3541,6 +3560,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-drivetrain")) drivetrain_off = 1;
         else if (!strcmp(argv[i], "--no-hud")) hud_opt = -1;
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
+        else if (!strcmp(argv[i], "--import-save") && i+1 < argc) import_save = argv[++i];
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-menu")) menu_opt = 0;
         else if (!strcmp(argv[i], "--msaa") && i+1 < argc) msaa_opt = atoi(argv[++i]);
@@ -4813,6 +4833,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (import_save && !import_original_save(import_save, dataroot)) return 2;
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
 
     /* engine sound, most to least authentic: the car's own Gnsu20 sweep
