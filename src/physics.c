@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "physics.h"
+#include "race_rules.h"
 #include "ai.h"
 
 /* handbrake: rear grip lets go, the lateral velocity survives → drift */
@@ -335,9 +336,20 @@ float phys_manual_step(PhysManual *s,const N2PhysicsAttr *a,int power,int transm
     if(box->gear_count<1 || box->gear_count>6 || a->limiter_rpm<=a->idle_rpm ||
        box->final_drive<=0 || box->forward[0]<=0)return 0;
     if(s->gear<1)s->gear=1;if(s->gear>box->gear_count)s->gear=box->gear_count;
+    s->feedback_seconds=fmaxf(0,s->feedback_seconds-dt);
+    if(s->feedback_seconds<=0)s->shift_quality=RR_SHIFT_NONE;
     if(shift && s->shift<=0 && !s->failed) {
         int gear=s->gear+(shift>0?1:-1);
-        if(gear>=1 && gear<=box->gear_count){s->gear=gear;s->shift=.15f;}
+        if(gear>=1 && gear<=box->gear_count){
+            /* Sample the outgoing gear at this tick's speed, before the ratio
+             * changes. Rejected shifts never create or renew feedback. */
+            float rpm=fmaxf(a->idle_rpm,fabsf(speed)*PHYS_TICKRATE*60/
+                (6.283185307f*radius)*box->forward[s->gear-1]*box->final_drive);
+            s->shift_quality=rr_drag_grade_value(rpm,a->redline_rpm,
+                RR_SHIFT_WINDOW_RPM,s->gear,gear);
+            s->feedback_seconds=s->shift_quality?RR_SHIFT_FEEDBACK_SECONDS:0;
+            s->gear=gear;s->shift=.15f;
+        }
     }
     s->shift=fmaxf(0,s->shift-dt);
     float ratio=box->forward[s->gear-1];if(!isfinite(ratio) || ratio<=0)return 0;

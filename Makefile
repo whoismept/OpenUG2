@@ -57,6 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
+HDRS += src/race_rules.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
 
 career-test: tools/career_test.c src/career.h
@@ -69,6 +70,9 @@ lap-records-test: tools/lap_records_test.c src/lap_records.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
+	python3 tools/lap_records_host_check.py src/main.c build/lap_records_host_test.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc build/lap_records_host_test.c -o build/lap_records_host_test -lm
+	./build/lap_records_host_test
 .PHONY: lap-records-test
 
 shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
@@ -88,7 +92,7 @@ map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
 
-hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
+hud-race-test: tools/hud_race_test.c src/race_rules.h src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
 	./build/hud_race_test
@@ -261,6 +265,18 @@ physics-clock-test: tools/physics_clock_test.c src/physics.c src/physics.h src/n
 	./build/physics_clock_test
 
 .PHONY: physics-clock-test
+
+drag-shift-test: tools/drag_shift_test.c src/physics.c src/physics.h src/race_rules.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/drag_shift_test.c src/physics.c -o build/drag_shift_test -lm
+	./build/drag_shift_test
+.PHONY: drag-shift-test
+
+drag-shift-data-check: tools/drag_shift_data_check.c src/race_rules.h src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c src/ugui/ugui_strtab.c src/ugui/ugui_util.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/drag_shift_data_check.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c src/ugui/ugui_strtab.c src/ugui/ugui_util.c -o build/drag_shift_data_check -lm
+	./build/drag_shift_data_check
+.PHONY: drag-shift-data-check
 
 district-collision-test: tools/district_collision_test.c src/physics.c src/physics.h src/nfsu2.h
 	@mkdir -p build

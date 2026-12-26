@@ -1,5 +1,6 @@
 #include "hud_race.h"
 #include "race.h"
+#include "race_rules.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -55,6 +56,12 @@ static void fields(void) {
     s.elapsed_seconds=1;assert(!hud_race_text(&s,HR_BANNER,out));
     s.notice="OUTRUN WON";assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"OUTRUN WON")); /* outrun banner */
     s.notice="";assert(!hud_race_text(&s,HR_BANNER,out));s.notice=NULL;
+    s.race_kind=N2_RACE_DRAG;
+    for(int grade=RR_SHIFT_EARLY;grade<=RR_SHIFT_LATE;grade++) {
+        s.notice=rr_drag_grade_text(grade);
+        assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,s.notice));
+    }
+    s.notice=NULL;s.race_kind=N2_RACE_CIRCUIT;
     s.race_phase=HUD_RACE_FINISHED;s.position=1;s.cars=4;
     assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"WINNER"));
     s.race_phase=HUD_RACE_FAILED;s.engine_failed=1;
