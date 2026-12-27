@@ -9305,6 +9305,10 @@ int main(int argc, char **argv) {
                 if (quick_home_car >= 0 && quick_home_car != selcar) pending_car = quick_home_car;
                 else quick_previewing = 0;
             }
+            /* One visibility owner across shop, Customize and front-end transitions. */
+            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing || shop_ui_inside(shop_ui);
+            if (want_cursor && !menu_cursor_shown) SDL_SetRelativeMouseMode(SDL_FALSE);
+            shop_cursor_update(want_cursor, &menu_cursor_shown, &menu_cursor_before);
             if (main_menu_shop(main_menu) == SHOP_GRAPHICS && main_menu_is_open(main_menu) && shown_car == selcar && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;   /* the Graphics Shop lists this car's vinyls */
             if (act == MM_DELETE_CAR && main_menu_car(main_menu) >= 0) {
@@ -9318,10 +9322,6 @@ int main(int argc, char **argv) {
                 quick_car_flags(quick_car, nquick_car, &career, career_on);
                 main_menu_cars_changed(main_menu);
             }
-            /* One visibility owner across shop, Customize and front-end transitions. */
-            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing || shop_ui_inside(shop_ui);
-            if (want_cursor && !menu_cursor_shown) SDL_SetRelativeMouseMode(SDL_FALSE);
-            shop_cursor_update(want_cursor, &menu_cursor_shown, &menu_cursor_before);
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
@@ -9403,6 +9403,8 @@ int main(int argc, char **argv) {
                 printf("SHOP: Quit Game confirmed\n");
                 if (menu_opt && !menu_failed) { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
                 else running = 0;
+            }
+            {   /* Visibility is handled by the shared owner above. */
             }
             if (g_shop_txn && g_shop_txn_result) {        /* the kit or part request came back */
                 const ShopItem *it = &g_shop_txn_item;
