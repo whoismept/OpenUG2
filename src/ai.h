@@ -11,12 +11,13 @@
 #define N_RACE_AI 5
 #define N_TRAFFIC_MAX 16
 #define N_ROAM_VISUALS (N_AI + 2) /* reuse four traffic models and two racer models */
+#define N_CAR_VISUALS (N_ROAM_VISUALS + 5) /* and one model per event opponent */
 #define N_OPENWORLD_AI (N_TRAFFIC_MAX + 2)
 #define N_WORLD_AI (N_OPENWORLD_AI + N_RACE_AI)
 /* Keep the original racer slots stable as traffic density changes. */
 static inline int ai_traffic_is_racer(int k) { return k>=N_AI && k<N_ROAM_VISUALS; }
 static inline int ai_traffic_visual(int k) { return k<N_ROAM_VISUALS?k:k%N_AI; }
-static inline int ai_event_visual(int k) { return N_AI+k%(N_ROAM_VISUALS-N_AI); }
+static inline int ai_event_visual(int k) { return N_ROAM_VISUALS+k%(N_CAR_VISUALS-N_ROAM_VISUALS); }
 /* an AI racer following the racing line */
 struct AiCar {
     float pos[3], head, spd, wheel_angle, turn_rate, col[3];
@@ -98,6 +99,7 @@ typedef struct {
     int ambient_only; /* road races retain traffic, without free-roam rivals */
     const RaceAiSource *race_source;
     int race_source_choice,race_difficulty; /* source-order variant; 0 easy, 1 medium, 2 hard */
+    int race_field; /* opponents the event itself names, 0 the usual number of its mode */
     const WRace *race_player; /* active player checkpoint state for catch-up */
     float race_pace; /* km/h; <0 each car's own flat-out speed, 0 conservative diagnostic pace */
     const AiCar *ambient;
@@ -189,6 +191,7 @@ typedef struct {
     int segment, direction, stalled, finished, failed, loop, turns;
     float start, progress, length, checkpoint, error, target[2], target_heading, target_kmh, error_limit;
 } AiDrive;
+extern float g_ai_visual_colour[N_ROAM_VISUALS][3];
 typedef struct { float throttle, steer; int handbrake; } AiDriveInput;
 int ai_drive_route_valid(const N2Path *path);
 int ai_drive_init(AiDrive *drive, const N2Path *path, const float pos[3], float heading);
@@ -208,6 +211,9 @@ typedef struct {
     float offset,finish_at,pass_side; int blocked,finishing;
     float turn_speed; /* m/s, zero when no lane-speed limit is active */
     int drop_phase,drop_ticks; /* 0: normal, 1: validated launch, 2: airborne; bounded by the forecast */
+    int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */
+    float back_from[2],back_progress;
+    int lost_ticks;            /* since the driver gave up: off the road, or no way on */
     const RaceAiSource *source;
     float source_scale;
     int source_skill,source_catch_up;

@@ -16,7 +16,7 @@ static int drive(const char *root,const WEvent *e,int *spawned,int *finished,
     if(!world_race_start_way(&w,root,ev,laps,backward)){world_city_free(&w.city);return 0;}
     e=&w.city.ev[ev];   /* with its direction */
     WorldNeighborhood nb={0};
-    WLoadOptions opt={1,w.city.race.grid[0][0],w.city.race.grid[0][1],6000,e->id};
+    WLoadOptions opt={1,w.city.race.grid[0][0],w.city.race.grid[0][1],6000,e->id|(e->backward?0x10000:0)};
     if(!world_neighborhood_load(&nb,root,region,&opt)) {
         world_neighborhood_free(&nb);world_city_free(&w.city);return 0;
     }
@@ -61,24 +61,26 @@ static int drive(const char *root,const WEvent *e,int *spawned,int *finished,
                 e->id,source->event[selected].name,difficulty,reference>=0);
         }
         if(driven==wanted) {
-            int invalid=0;
+            int invalid=0,returned=0;
             for(int frame=0;frame<90000;frame++) {
                 AiCar *contacts[N_RACE_AI+1];int done=0,failed=0;
                 for(int k=0;k<driven;k++) {
-                    int was_finished=drivers[k].progress.finished;
+                    int was_finished=drivers[k].progress.finished,was_lost=drivers[k].drive.failed;
                     ai_race_step(cars,drivers,k,driven,e->circuit,&world,reference>=0?cars+reference:NULL);
                     if(drivers[k].source){float intent=ai_race_pace(cars+k,drivers+k,k,&world,reference>=0?cars+reference:NULL);
                         low[k]=fminf(low[k],intent);high[k]=fmaxf(high[k],intent);}
                     contacts[k]=cars+k;done+=drivers[k].progress.finished;
-                    failed+=!was_finished && drivers[k].drive.failed;
+                    failed+=!was_finished && drivers[k].drive.failed && drivers[k].lost_ticks>30*PHYS_TICKRATE;
+                    returned+=was_lost && !drivers[k].drive.failed;
                 }
                 if(reference>=0){
-                    int was_finished=drivers[reference].progress.finished;
+                    int was_finished=drivers[reference].progress.finished,was_lost=drivers[reference].drive.failed;
                     AiTrafficWorld control=world;control.race_source=NULL;
                     control.race_pace=pace>0?fmaxf(40,pace-12):pace;
                     ai_race_step(cars,drivers,reference,driven+1,e->circuit,&control,NULL);
                     contacts[reference]=cars+reference;
-                    failed+=!was_finished && drivers[reference].drive.failed;
+                    failed+=!was_finished && drivers[reference].drive.failed && drivers[reference].lost_ticks>30*PHYS_TICKRATE;
+                    returned+=was_lost && !drivers[reference].drive.failed;
                 }
                 ai_car_contacts(contacts,driven+(reference>=0),&world,NULL);
                 world_props_step(1/PHYS_TICKRATE);
@@ -87,6 +89,7 @@ static int drive(const char *root,const WEvent *e,int *spawned,int *finished,
                 if(done==driven || failed)break;
             }
             ok=!invalid && *finished==driven && (reference<0 || drivers[reference].progress.finished || !drivers[reference].drive.failed);
+            if(returned)printf("EVENT-RETURNED %d drivers put back on the course: %d\n",e->id,returned);
             int applied=0;
             for(int k=0;k<driven;k++)applied+=drivers[k].source!=NULL;
             printf("EVENT-MODE %d kind=%s laps=%d source-drivers=%d/%d\n",
