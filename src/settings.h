@@ -164,7 +164,7 @@ int st_profile_name_valid(const char *name);             /* 1..15 bytes, valid f
 int st_profile_path(const char *root, const char *name, char *out, size_t cap);
 /* Profile directory/file entries must be real directories/regular files, not
  * links or special files. Writes reject files with multiple hard links. */
-int st_profile_save(const char *root, const StProfile *p);     /* uses p->name; not atomic (3.3) */
+int st_profile_save(const char *root, const StProfile *p);     /* uses p->name; replaces a complete sibling file */
 int st_profile_load(const char *root, const char *name, StProfile *out);
 /* ST_OK: occupied; ST_E_NOTFOUND: absent/empty; other errors: cannot establish absence. */
 int st_profile_status(const char *root, const char *name);

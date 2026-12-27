@@ -11,9 +11,9 @@ typedef struct {
     int crossed[TOUR_CARS], ncrossed;  /* this race: the order the cars crossed the line in, 0 not yet */
 } Tournament;
 
-/* Points of a finishing place: the URL page of the NFS wiki, which gives fourth and fifth alike. */
+/* Points of a finishing place, as in the original game's own table. */
 static int tour_points(int place) {
-    static const int points[TOUR_CARS] = { 8, 6, 4, 2, 2, 1 };
+    static const int points[TOUR_CARS] = { 8, 6, 4, 3, 2, 1 };
     return place >= 1 && place <= TOUR_CARS ? points[place - 1] : 0;
 }
 static void tour_begin(Tournament *t, int races, int cars) {
@@ -42,11 +42,12 @@ static void tour_score(Tournament *t, const float progress[TOUR_CARS]) {
     memset(t->crossed, 0, sizeof t->crossed); t->ncrossed = 0;
     t->done++;
 }
-/* A car's place in the standings; equal points go to the better place in the latest race. */
+/* A car's place in the standings; on equal points the player is ahead, otherwise the better place in the latest race counts. */
 static int tour_place(const Tournament *t, int car) {
     int place = 1;
     for (int j = 0; j < t->cars; j++)
-        place += j != car && (t->points[j] > t->points[car] || (t->points[j] == t->points[car] && t->last[j] < t->last[car]));
+        place += j != car && (t->points[j] > t->points[car] ||
+                              (t->points[j] == t->points[car] && car && (!j || t->last[j] < t->last[car])));
     return place;
 }
 static const char *tour_ordinal(int n) { return n == 1 ? "st" : n == 2 ? "nd" : n == 3 ? "rd" : "th"; }

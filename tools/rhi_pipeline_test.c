@@ -83,6 +83,15 @@ int main(void) {
     glClear(GL_COLOR_BUFFER_BIT);rhi_cmd_draw_indexed(3,0);unsigned char out[4];pixel(out);
     assert(glGetError()==GL_NO_ERROR && out[0]==255 && out[1]==255 && out[2]==255);
     assert(!gls_attrib_enabled(1));
+    /* A nested renderer may change pending bindings without drawing. Restoring
+     * must let the caller resume with the same streams, offsets and indices. */
+    RhiStateSnapshot pending;rhi_cmd_save_state(&pending);
+    rhi_cmd_bind_vertex_buffer(0,i,8);
+    rhi_cmd_bind_vertex_buffer(1,v,8);
+    rhi_cmd_bind_index_buffer((RhiBuffer){0});
+    rhi_cmd_restore_state(&pending);
+    glClear(GL_COLOR_BUFFER_BIT);rhi_cmd_draw_indexed(3,0);pixel(out);
+    assert(glGetError()==GL_NO_ERROR && out[0]==255 && out[1]==255 && out[2]==255);
     /* Non-indexed draws need no index buffer, and include first/count in every stream extent. */
     rhi_cmd_bind_index_buffer((RhiBuffer){0});glClear(GL_COLOR_BUFFER_BIT);rhi_cmd_draw(3,0);pixel(out);
     assert(glGetError()==GL_NO_ERROR && out[0]==255);

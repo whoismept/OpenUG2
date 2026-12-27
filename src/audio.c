@@ -771,3 +771,8 @@ SDL_AudioDeviceID audio_init(void) {
     if (adev) SDL_PauseAudioDevice(adev, 0);
     return adev;
 }
+
+void audio_profile_volumes(float master, float engine, float tire, float sfx) {
+    g_vol_master = fminf(1, fmaxf(0, master)); g_vol_engine = fminf(1, fmaxf(0, engine));
+    g_vol_tire = fminf(1, fmaxf(0, tire)); g_vol_sfx = fminf(1, fmaxf(0, sfx));
+}
