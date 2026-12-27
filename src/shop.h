@@ -301,6 +301,7 @@ typedef struct {
     float stat[3];    /* cars: acceleration, top speed, handling, 0..1 across the lot */
     int has_stat;
     int locked;                        /* the career has not unlocked it yet (SHOP-03) */
+    int unique;                        /* never sold: the price group of the reward it is (CAR-08), 0 for the rest */
     char why[48];                      /* what unlocks it */
     int nparts;                        /* performance packages: the retail parts it installs */
     uint32_t part_name[4];             /* their language keys */
@@ -596,6 +597,7 @@ typedef struct {
     int hidden, suv;     /* +127 not on the map; +13 an SUV race */
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
     uint32_t place;             /* +40: name of its trigger in the city's PathsFreeRoam.bin */
+    int prize;                  /* +48: what the first win pays */
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 /* Optional 0x34A1F: car hash followed by two event-reference columns. */
@@ -640,7 +642,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
-                x->hash = shop_rd_u32(b + 8); x->place = shop_rd_u32(b + 40); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
+                x->hash = shop_rd_u32(b + 8); x->place = shop_rd_u32(b + 40); x->prize = shop_rd_i32(b + 48); if (x->prize < 0 || x->prize > 100000) x->prize = 0; x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
                 int nst = b[126] >= 1 && b[126] <= 4 ? b[126] : 4;
                 for (int t = 0; t < nst; t++) {
@@ -803,7 +805,7 @@ static int shop_career_offers(const ShopCareer *c, const ShopProgress *g, int (*
    0x80034147, chunk 0x3414A, 0x11 filler; records of +66 u16 bytes: type +0, centre +4/+8/+20, name +48, a
    whole-metre point on the road beside it +52..+60, corner count +64, corners from +68). Type 13 is a race's,
    14 a shop's: the shops' own markers stand on the centres of theirs. Returns 1, the centre and the road point. */
-static int shop_event_place(const unsigned char *d, long len, uint32_t name, float xyz[3], float road[2]) {
+static int shop_trigger_place(const unsigned char *d, long len, uint32_t type, uint32_t name, float xyz[3], float road[2]) {
     for (long p = 0; d && name && p + 8 <= len;) {
         uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
         long s = p + 8, e = s + (long)size;
@@ -815,7 +817,7 @@ static int shop_event_place(const unsigned char *d, long len, uint32_t name, flo
             for (long step; r + 68 <= e; r += step) {
                 step = d[r + 66] | d[r + 67] << 8;
                 if (step < 68 || r + step > e) break;
-                if (shop_rd_u32(d + r) != 13 || shop_rd_u32(d + r + 48) != name) continue;
+                if (shop_rd_u32(d + r) != type || shop_rd_u32(d + r + 48) != name) continue;
                 xyz[0] = shop_rd_f32(d + r + 4); xyz[1] = shop_rd_f32(d + r + 8); xyz[2] = shop_rd_f32(d + r + 20);
                 road[0] = (float)(int32_t)shop_rd_u32(d + r + 52); road[1] = (float)(int32_t)shop_rd_u32(d + r + 56);
                 return isfinite(xyz[0]) && isfinite(xyz[1]) && isfinite(xyz[2]);
@@ -824,6 +826,9 @@ static int shop_event_place(const unsigned char *d, long len, uint32_t name, flo
         p = e;
     }
     return 0;
+}
+static int shop_event_place(const unsigned char *d, long len, uint32_t name, float xyz[3], float road[2]) {
+    return shop_trigger_place(d, len, 13, name, xyz, road);
 }
 /* Start line of a track from a TRACKS/ROUTES<region>/TrackPosMarkersAll.bin buffer: chunk 0x34146,
    0x11 filler, 48-byte markers (name hash +8, xyz +16/+20/+24, track +36); ForwardStartLine or
