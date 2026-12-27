@@ -53,6 +53,10 @@ void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const 
 void shop_ui_open_call(ShopUi *u, const char *from, const char *subject, const char *text);
 /* The same with only one button, to close it. */
 void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const char *text);
+/* A magazine cover over the car as it stands in the street (UI_ShowCase_Magazine): `texture` is the key of the printed
+ * layer, from FRONTEND/MAGAZINES_STREAMING_LOW or _HIGH. Enter or Escape closes it. 0 when it cannot be shown. */
+int  shop_ui_open_cover(ShopUi *u, uint32_t texture);
+int  shop_ui_cover_open(const ShopUi *u);
 /* The text messages: UI_SMS_Mailbox (Up/Down, Enter reads, Escape leaves) and UI_EngageMessageDialog (Enter or
  * Escape goes back to the list, or leaves when it was opened on a message). `mail` is borrowed until it closes;
  * `read` is the message to open on, -1 the list. */

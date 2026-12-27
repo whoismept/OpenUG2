@@ -660,6 +660,16 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
   text(h,i,buf,w,height);h->tint_on=0;n->justification=justification;h->text_offset[0]=h->text_offset[1]=0;
  }
 }
+/* The free-roam notice in the game's own lettering: the bank label's text object, moved to the top centre. */
+static void notice_text(Hud*h,const HudState*s,int w,int height){
+ int i=h->bank_label;if(i<0||!s->notice||!s->notice[0])return;
+ HaNode*n=h->package.nodes+i;unsigned justification=n->justification;float zero[3]={0},p[3],size[2]={n->size[0],n->size[1]};
+ ha_point(&h->package,(size_t)i,zero,p,0);
+ h->text_offset[0]=-p[0]-(float)fit_shift(h,i,w,height);h->text_offset[1]=-148.0f-p[1];
+ n->justification=1;h->tint_rgba[0]=255;h->tint_rgba[1]=205;h->tint_rgba[2]=110;h->tint_rgba[3]=255;h->tint_on=1;
+ text(h,i,s->notice,w,height);
+ h->tint_on=0;n->justification=justification;n->size[0]=size[0];n->size[1]=size[1];h->text_offset[0]=h->text_offset[1]=0;
+}
 static int map_vertex(Hud*h,double x,double y,float*v){
  HaMapFrame*f=&h->pick_frame;double p[2];if(!hud_race_map_point(f,x,y,p))return 0;
  float z[3]={0},xx[3]={1,0,0},yy[3]={0,1,0},o[3],bx[3],by[3];
@@ -730,7 +740,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
   /* Set 4 D4: while the authored widget is drawn, inherited message visuals are suppressed. */
   if(rp&&unused&&(!s->racing||s->nav_active)){HudState base=*s;
    base.racing=0;
-   if(s->racing)base.notice=NULL; /* The authored race banner owns this notice. */
+   if(s->racing||h->bank_label>=0)base.notice=NULL; /* The authored race banner, or notice_text in free roam, owns this notice. */
    if(s->racing||!ha_inherited_message_visuals(0,shown.visible,s->message_waiting!=0))base.message_waiting=0;
    hud_baseline_set_preview(h->auxiliary,h->preview&&!s->racing);
    hud_baseline_draw(h->auxiliary,rp,unused,&base,w,height);}}
@@ -850,6 +860,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  h->tint_on=0;h->clip[3]=0;
  if(!s->hide_gauge){char buf[32];if(ha_speed(s->speed_kmh/3.6,!s->imperial_units,buf))text(h,h->speed,buf,w,height);else diagnostic(h,"speed suppressed: invalid or outside 0..INT_MAX");if(!ha_gear(s->gear,buf))diagnostic(h,"unsupported gear state");role_text(h,h->gear,HA_TEXT_GEAR,s->gear,s->gear_change_in_progress!=0,s->speed_kmh/3.6,buf,w,height);text(h,h->unit,s->imperial_units?"MPH":"KM/H",w,height);}
  if(s->racing)race_text(h,s,w,height,compact_angle);
+ else notice_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
  if(own_lines)rhi_texture_destroy(turbo_lines.id);
  if(bank>0){role_text(h,h->bank_label,HA_TEXT_BANK_LABEL,0,0,0,ha_bank_label,w,height);role_text(h,h->bank_value,HA_TEXT_BANK_VALUE,0,0,0,bankbuf,w,height);}

@@ -45,6 +45,7 @@
 static const uint32_t msg_more[9] = { 0xDE075B62u, 0xDE075B63u, 0xDE075B64u, 0xDE075B65u, 0xDE075B66u, 0xDE075B67u, 0xDE075B68u, 0xDE075B69u, 0x9EF2C7B1u };
 /* UI_SMS_Mailbox: ten rows, their backings, and the count under the header */
 #define MAIL_ROWS 10
+#define MAIL_TEXT 48         /* the longest shipped message breaks into fewer */
 #define N_MAIL_COUNT  0x980822B3u
 static const uint32_t mail_row[MAIL_ROWS] = { 0x0C6E4198u, 0x0C6E4199u, 0x0C6E419Au, 0x0C6E419Bu, 0x0C6E419Cu, 0x0C6E419Du, 0x0C6E419Eu, 0x0C6E419Fu, 0x0C6E41A0u, 0x9A3674C8u };
 static const uint32_t mail_back[MAIL_ROWS] = { 0x949F4946u, 0x949F4947u, 0x949F4948u, 0x949F4949u, 0x949F494Au, 0x949F494Bu, 0x949F494Cu, 0x949F494Du, 0x949F494Eu, 0x28887236u };
@@ -90,9 +91,11 @@ struct ShopUi {
     GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
     int bar_hover;                /* button under the pointer (0..2) or -1 */
     int race;                     /* the engage dialog offers a race, not a shop */
+    int cover, cover_packs;       /* library texture + 1 of a magazine cover on show; its packs have been read */
     int race_accepted, race_note;   /* race_note: nothing to decline */
     char race_from[64], race_subject[96], race_msg[900];
     const ShopMail *mail; int mail_n, mail_at, mail_read, mail_direct, mail_opened, mail_lit;   /* the text messages */
+    char mail_text[MAIL_TEXT][80]; int mail_lines, mail_top, mail_shown;
     char mail_line[MAIL_ROWS][112], mail_count[48];
     int lock_shown;               /* the lock over the chosen slot: 1 shown, 0 hidden, -1 unknown */
     GuiDialog quit;               /* Quit Game: the in-game quit confirmation (GD_QUIT) */
@@ -172,6 +175,7 @@ static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
 }
 
 static const char *package_for(const ShopUi *u, SuScreen s) {
+    if (s == SU_ENGAGE && u->cover) return "UI_ShowCase_Magazine.fng";
     if (s == SU_ENGAGE && u->mail) return u->mail_read ? "UI_EngageMessageDialog.fng" : "UI_SMS_Mailbox.fng";
     if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && sponsors(u)) return "UI_RewardsSponsor.fng";
@@ -300,6 +304,29 @@ static void mail_lines(ShopUi *u) {   /* the ten rows around the chosen message 
     mail_unread(u, -1);
     u->mail_lit = u->mail_at;
 }
+/* Break a language text ('^' ends a line) into lines of at most `width` characters. Returns how many. */
+static int break_lines(const char *t, int width, char *out, size_t row, int rows) {
+    int n = 0;
+    while (*t && n < rows) {
+        int len = 0, cut = 0;
+        while (t[len] && t[len] != '^' && len < width) { if (t[len] == ' ') cut = len; len++; }
+        if (t[len] && t[len] != '^' && t[len] != ' ' && cut) len = cut;
+        snprintf(out + row * (size_t)n++, row, "%.*s", len, t);
+        t += len; if (*t == '^' || *t == ' ') t++;
+    }
+    return n;
+}
+/* The part of a message in view: ten lines, moved by Up and Down. */
+static void mail_page(ShopUi *u) {
+    int last = u->mail_lines > 10 ? u->mail_lines - 10 : 0;
+    if (u->mail_top > last) u->mail_top = last;
+    for (int k = 0; k < 10; k++) {
+        uint32_t line = k ? msg_more[k - 1] : N_MSG_BODY; int l = u->mail_top + k;
+        gv_set_hidden(&u->scr, line, l >= u->mail_lines || !u->mail_text[l][0]);
+        if (l < u->mail_lines) gv_set_text(&u->scr, line, u->mail_text[l]);
+    }
+    u->mail_shown = u->mail_top;
+}
 static void load_mail(ShopUi *u) {
     if (!u->mail_read) {
         gv_set_text(&u->scr, N_EV_HEADER, gv_text(&u->assets, text_key("SMS_HEADER_RECEIVED"), "Received Mobile Messages"));
@@ -309,12 +336,11 @@ static void load_mail(ShopUi *u) {
     const ShopMail *m = &u->mail[u->mail_at];
     snprintf(u->race_from, sizeof u->race_from, "%s", m->from);
     snprintf(u->race_subject, sizeof u->race_subject, "%s", m->subject);
-    snprintf(u->race_msg, sizeof u->race_msg, "%s", m->body);
     gv_set_text(&u->scr, N_EV_HEADER, gv_text(&u->assets, text_key("SMS_HEADER"), "Incoming Mobile Message"));
     gv_set_text(&u->scr, N_EV_FROM, u->race_from);
     gv_set_text(&u->scr, N_EV_SUBJECT, u->race_subject);
-    gv_set_text(&u->scr, N_MSG_BODY, u->race_msg);
-    for (int k = 0; k < 9; k++) gv_set_hidden(&u->scr, msg_more[k], 1);
+    u->mail_lines = break_lines(m->body, 64, u->mail_text[0], sizeof u->mail_text[0], MAIL_TEXT); u->mail_top = 0;
+    mail_page(u);
     mail_unread(u, u->mail_at);
     u->mail_opened = u->mail_at;
 }
@@ -416,7 +442,14 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         int panel = ug_scene_find_name(&u->scr.scene, N_PART_PANEL);
         if (panel >= 0) ug_scene_start_script(&u->scr.scene, panel, S_FADE_IN);
     }
-    if (ok && s == SU_ENGAGE && u->mail) load_mail(u);
+    if (ok && s == SU_ENGAGE && u->cover) {
+        int page = ug_scene_find_name(&u->scr.scene, 0xB6638240u);
+        if (page >= 0) { u->scr.scene.nodes[page].tex_override = u->cover; u->scr.scene.nodes[page].app_hidden = 0; ug_scene_start_script(&u->scr.scene, page, S_FADE_IN); }
+        gv_set_hidden(&u->scr, 0x824FA72Fu, 1);                              /* the wide masthead of another layout */
+        gv_set_hidden(&u->scr, 0x5B9D88B9u, 1); gv_set_hidden(&u->scr, 0x53E7F1A2u, 1);   /* console Accept / Cancel */
+        u->scr.scene.hide_hint_text = 0;                                     /* the PC button's label is no console hint */
+        gv_set_text(&u->scr, 0xB8A7C6CCu, gv_text(&u->assets, K_CONTINUE, "Continue"));
+    } else if (ok && s == SU_ENGAGE && u->mail) load_mail(u);
     else if (ok && s == SU_ENGAGE && u->race) {
         if (u->race_from[0]) gv_set_text(&u->scr, N_EV_FROM, u->race_from); else gv_set_hidden(&u->scr, N_EV_FROM, 1);
         gv_set_text(&u->scr, N_EV_SUBJECT, u->race_subject);
@@ -480,7 +513,7 @@ void shop_ui_destroy(ShopUi *u) {
 
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix) {
     if (!u) return;
-    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL;
+    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL; u->cover = 0;
     snprintf(u->race_subject, sizeof u->race_subject, "%s", subject ? subject : "");
     snprintf(u->race_msg, sizeof u->race_msg, "%s%s", name_key ? gv_text(&u->assets, name_key, name ? name : "") : name ? name : "",
              suffix ? suffix : "");
@@ -501,18 +534,34 @@ void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const c
 }
 void shop_ui_open_mail(ShopUi *u, const ShopMail *mail, int n, int read) {
     if (!u || !mail || n < 1) return;
-    u->menu = NULL; u->race = 0; u->race_accepted = 0;
+    u->menu = NULL; u->race = 0; u->race_accepted = 0; u->cover = 0;
     u->mail = mail; u->mail_n = n; u->mail_opened = -1; u->mail_lit = -1;
     u->mail_direct = u->mail_read = read >= 0 && read < n; u->mail_at = u->mail_read ? read : 0;
     u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
     load_screen(u, SU_ENGAGE, 0);
 }
+int shop_ui_open_cover(ShopUi *u, uint32_t texture) {
+    if (!u || !texture || !u->assets_open || !u->compatible) return 0;
+    if (!u->cover_packs) {
+        u->cover_packs = 1;
+        ug_assets_add_textures(&u->assets, "FRONTEND/MAGAZINES_STREAMING_LOW.bin");
+        ug_assets_add_textures(&u->assets, "FRONTEND/MAGAZINES_STREAMING_HIGH.bin");
+    }
+    int t = ug_texlib_find(&u->assets.tex, texture);
+    if (t < 0 || !ug_texlib_pixels(&u->assets.tex, t)) return 0;
+    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 1; u->race_from[0] = 0; u->mail = NULL; u->cover = t + 1;
+    u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
+    load_screen(u, SU_ENGAGE, 0);
+    if (!u->visual) { shop_ui_close(u); return 0; }
+    return 1;
+}
+int shop_ui_cover_open(const ShopUi *u) { return u && u->want == SU_ENGAGE && u->cover; }
 int shop_ui_take_read(ShopUi *u) { int i = u ? u->mail_opened : -1; if (u) u->mail_opened = -1; return i; }
 const char *shop_ui_text(const ShopUi *u, uint32_t key, const char *fallback) { return u && u->assets_open ? gv_text(&u->assets, key, fallback) : fallback; }
 int shop_ui_take_race(ShopUi *u) { int a = u && u->race_accepted; if (u) u->race_accepted = 0; return a; }
 void shop_ui_open(ShopUi *u, ShopMenu *menu) {
     if (!u || !menu) return;
-    u->race = 0; u->mail = NULL;
+    u->race = 0; u->mail = NULL; u->cover = 0;
     u->menu = menu;
     u->want = SU_ENGAGE;
     u->cat = 0;
@@ -540,7 +589,7 @@ void shop_ui_close(ShopUi *u) {
     drop_bar(u);
     u->want = SU_CLOSED;
     if (u->menu) u->menu->open = 0;
-    u->menu = NULL; u->mail = NULL;
+    u->menu = NULL; u->mail = NULL; u->cover = 0;
 }
 /* Pointer, in top-left virtual units (640 x 480): a click on the bar's buttons, or on the quit
    confirmation's buttons while it is up. */
@@ -575,6 +624,8 @@ void shop_ui_key(ShopUi *u, int key) {
     }
     if (u->want == SU_ENGAGE && u->mail) {
         if (u->mail_read) {
+            if (key == SHOP_UI_DOWN) u->mail_top++;   /* held to the end by mail_page */
+            else if (key == SHOP_UI_UP && u->mail_top > 0) u->mail_top--;
             if (key != SHOP_UI_ACCEPT && key != SHOP_UI_BACK) return;
             if (u->mail_direct) { shop_ui_close(u); return; }
             u->mail_read = 0; load_screen(u, SU_ENGAGE, 0);
@@ -688,9 +739,11 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     if (qr == GD_RES_FIRST && u->quit.spec.kind == GD_QUIT) u->quit_chosen = 1;
     if (u->shown == SU_ENGAGE && u->mail) {
         if (!u->mail_read && u->mail_lit != u->mail_at) mail_lines(u);
+        if (u->mail_read && u->mail_shown != u->mail_top) mail_page(u);
         ug_scene_relayout(&u->scr.scene);
         return pick;
     }
+    if (u->shown == SU_ENGAGE && u->cover) { ug_scene_relayout(&u->scr.scene); return pick; }
     if (u->shown == SU_ENGAGE) {
         int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
         int want = u->engage_focus ? r : l;
@@ -750,14 +803,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         static const uint32_t line[10] = { 0xFCC58DDAu, 0xFCC58DDBu, 0xFCC58DDCu, 0xFCC58DDDu, 0xFCC58DDEu, 0xFCC58DDFu, 0xFCC58DE0u, 0xFCC58DE1u, 0xFCC58DE2u, 0x9577494Au };
         static const uint32_t sum[3] = { 0xF25B6BBAu, 0x7D8E1791u, 0x195D8D22u };   /* signing bonus, each URL win, race purse */
         /* the terms, broken into the package's own ten lines; Up and Down move through them */
-        const char *t = gv_text(&u->assets, it->part_name[0], ""); int nl = 0;
-        while (*t && nl < 40) {
-            int n = 0, cut = 0;
-            while (t[n] && t[n] != '^' && n < 33) { if (t[n] == ' ') cut = n; n++; }
-            if (t[n] && t[n] != '^' && cut) n = cut;
-            snprintf(u->sponsor_line[nl++], sizeof u->sponsor_line[0], "%.*s", n, t);
-            t += n; if (*t == '^' || *t == ' ') t++;
-        }
+        int nl = break_lines(gv_text(&u->assets, it->part_name[0], ""), 33, u->sponsor_line[0], sizeof u->sponsor_line[0], 40);
         if (u->sponsor_top > nl - 10) u->sponsor_top = nl > 10 ? nl - 10 : 0;
         for (int k = 0; k < 10; k++) {
             int l = u->sponsor_top + k;
