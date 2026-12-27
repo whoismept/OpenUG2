@@ -95,6 +95,20 @@ static int lp_event(const CxInput *input,const SDL_Event *event,uint32_t edges,i
     if (camera && !paused) cam_set_requested(&g_p2.camera.cam,g_p2.camera.cam.requested==CAM_FAR?CAM_CLOSE:CAM_FAR);
     return 1;
 }
+/* Player two's input must not release player one's held touch controls. */
+static int lp_touch_event(const CxInput *input,const SDL_Event *event) {
+    if (!g_p2.active) return 1;
+    if (event->type==SDL_KEYDOWN || event->type==SDL_KEYUP)
+        return !(g_p2.source==CX_SRC_RIGHT_KEYS && cx_split_key(event->key.keysym.scancode,1));
+    if (event->type==SDL_JOYAXISMOTION || event->type==SDL_CONTROLLERAXISMOTION) {
+        SDL_JoystickID id=event->type==SDL_JOYAXISMOTION?event->jaxis.which:event->caxis.which;
+        for (int i=0;i<CB_MAX_PADS;i++)
+            if (input->joy[i] && SDL_JoystickInstanceID(input->joy[i])==id)
+                return g_p2.source!=CX_SRC_PAD(i);
+        return 1;
+    }
+    return cx_event_source(input,event)!=g_p2.source;
+}
 static int lp_lost(const CxInput *input,const SDL_Event *event) {
     return g_p2.active && event->type==SDL_JOYDEVICEREMOVED && cx_event_source(input,event)==g_p2.source;
 }
@@ -231,4 +245,17 @@ static void lp_hud(Hud *first,const RProg *program,GpuMesh *quad,HudState *state
     rhi_cmd_set_viewport(0,0,width,rect[1].h);hud_draw(g_p2.hud,program,quad,&second,width,rect[1].h);
     rhi_cmd_set_viewport(0,0,width,height);
 }
+typedef struct {
+    const WRace *race;
+    const AiCar *player, *cars;
+    const AiRace *drivers;
+    int count, tick;
+} LocalHudContext;
+static void lp_hud_frame_draw(void *user, Hud *hud, const RProg *program, GpuMesh *quad,
+                              const HudState *state, int width, int height) {
+    LocalHudContext *c = user;
+    lp_hud(hud, program, quad, (HudState *)state, c->race, c->player, c->cars,
+           c->drivers, c->count, c->tick, width, height);
+}
+
 #endif

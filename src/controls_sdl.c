@@ -177,58 +177,6 @@ static int pad_action_down(const CxInput *c, int action, uint32_t mask) {
     return 0;
 }
 
-/* Fixed split keys are a session policy, not a second persisted binding table. */
-int cx_split_key(int key, int right) {
-    if (right) {
-        switch (key) {
-        case SDL_SCANCODE_UP: return CB_ACT_THROTTLE;
-        case SDL_SCANCODE_DOWN: return CB_ACT_BRAKE;
-        case SDL_SCANCODE_LEFT: return CB_ACT_STEER_LEFT;
-        case SDL_SCANCODE_RIGHT: return CB_ACT_STEER_RIGHT;
-        case SDL_SCANCODE_RSHIFT: return CB_ACT_HANDBRAKE;
-        case SDL_SCANCODE_INSERT: return CB_ACT_CAMERA;
-        case SDL_SCANCODE_DELETE: return CB_ACT_LOOK_BACK;
-        default: return 0;
-        }
-    }
-    switch (key) {
-    case SDL_SCANCODE_W: return CB_ACT_THROTTLE;
-    case SDL_SCANCODE_S: return CB_ACT_BRAKE;
-    case SDL_SCANCODE_A: return CB_ACT_STEER_LEFT;
-    case SDL_SCANCODE_D: return CB_ACT_STEER_RIGHT;
-    case SDL_SCANCODE_SPACE: return CB_ACT_HANDBRAKE;
-    case SDL_SCANCODE_C: return CB_ACT_CAMERA;
-    case SDL_SCANCODE_B: return CB_ACT_LOOK_BACK;
-    case SDL_SCANCODE_ESCAPE: return CB_ACT_PAUSE;
-    default: return 0;
-    }
-}
-
-uint32_t cx_event_source(const CxInput *c, const SDL_Event *e) {
-    SDL_JoystickID id;
-    switch (e->type) {
-    case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: id=e->jbutton.which; break;
-    case SDL_JOYHATMOTION: id=e->jhat.which; break;
-    case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: id=e->cbutton.which; break;
-    case SDL_JOYDEVICEREMOVED: id=e->jdevice.which; break;
-    default: return e->type==SDL_KEYDOWN || e->type==SDL_KEYUP ? CX_SRC_KEYBOARD : 0;
-    }
-    for (int i=0;i<CB_MAX_PADS;i++)
-        if (c->joy[i] && SDL_JoystickInstanceID(c->joy[i])==id) return CX_SRC_PAD(i);
-    return 0;
-}
-
-int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask) {
-    if (action > 0 && keys && (mask & (CX_SRC_LEFT_KEYS|CX_SRC_RIGHT_KEYS)))
-        for (int k=1;k<SDL_NUM_SCANCODES;k++)
-            if (keys[k] && (((mask & CX_SRC_LEFT_KEYS) && cx_split_key(k,0)==action) ||
-                            ((mask & CX_SRC_RIGHT_KEYS) && cx_split_key(k,1)==action))) return 1;
-    if (mask & CX_SRC_KEYBOARD) {
-        int k[2], n=cb_kb_keys(&c->b.kb, action, k);
-        for (int i=0;i<n;i++) if (keys && k[i] > 0 && k[i] < SDL_NUM_SCANCODES && keys[k[i]]) return 1;
-    }
-    return pad_action_down(c, action, mask);
-}
 int cx_action_down(const CxInput *c, const Uint8 *keys, int action) {
     return cx_action_down_src(c,keys,action,c->drive_sources?c->drive_sources:CX_SRC_ALL);
 }
@@ -336,4 +284,57 @@ float cx_throttle(const CxInput *c, const Uint8 *keys) {
 }
 float cx_steer(const CxInput *c, const Uint8 *keys) {
     return cx_steer_src(c,keys,c->drive_sources?c->drive_sources:CX_SRC_ALL);
+}
+
+/* Fixed split keys are a session policy, not a second persisted binding table. */
+int cx_split_key(int key, int right) {
+    if (right) {
+        switch (key) {
+        case SDL_SCANCODE_UP: return CB_ACT_THROTTLE;
+        case SDL_SCANCODE_DOWN: return CB_ACT_BRAKE;
+        case SDL_SCANCODE_LEFT: return CB_ACT_STEER_LEFT;
+        case SDL_SCANCODE_RIGHT: return CB_ACT_STEER_RIGHT;
+        case SDL_SCANCODE_RSHIFT: return CB_ACT_HANDBRAKE;
+        case SDL_SCANCODE_INSERT: return CB_ACT_CAMERA;
+        case SDL_SCANCODE_DELETE: return CB_ACT_LOOK_BACK;
+        default: return 0;
+        }
+    }
+    switch (key) {
+    case SDL_SCANCODE_W: return CB_ACT_THROTTLE;
+    case SDL_SCANCODE_S: return CB_ACT_BRAKE;
+    case SDL_SCANCODE_A: return CB_ACT_STEER_LEFT;
+    case SDL_SCANCODE_D: return CB_ACT_STEER_RIGHT;
+    case SDL_SCANCODE_SPACE: return CB_ACT_HANDBRAKE;
+    case SDL_SCANCODE_C: return CB_ACT_CAMERA;
+    case SDL_SCANCODE_B: return CB_ACT_LOOK_BACK;
+    case SDL_SCANCODE_ESCAPE: return CB_ACT_PAUSE;
+    default: return 0;
+    }
+}
+
+uint32_t cx_event_source(const CxInput *c, const SDL_Event *e) {
+    SDL_JoystickID id;
+    switch (e->type) {
+    case SDL_JOYBUTTONDOWN: case SDL_JOYBUTTONUP: id=e->jbutton.which; break;
+    case SDL_JOYHATMOTION: id=e->jhat.which; break;
+    case SDL_CONTROLLERBUTTONDOWN: case SDL_CONTROLLERBUTTONUP: id=e->cbutton.which; break;
+    case SDL_JOYDEVICEREMOVED: id=e->jdevice.which; break;
+    default: return e->type==SDL_KEYDOWN || e->type==SDL_KEYUP ? CX_SRC_KEYBOARD : 0;
+    }
+    for (int i=0;i<CB_MAX_PADS;i++)
+        if (c->joy[i] && SDL_JoystickInstanceID(c->joy[i])==id) return CX_SRC_PAD(i);
+    return 0;
+}
+
+int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask) {
+    if (action > 0 && keys && (mask & (CX_SRC_LEFT_KEYS|CX_SRC_RIGHT_KEYS)))
+        for (int k=1;k<SDL_NUM_SCANCODES;k++)
+            if (keys[k] && (((mask & CX_SRC_LEFT_KEYS) && cx_split_key(k,0)==action) ||
+                            ((mask & CX_SRC_RIGHT_KEYS) && cx_split_key(k,1)==action))) return 1;
+    if (mask & CX_SRC_KEYBOARD) {
+        int k[2], n=cb_kb_keys(&c->b.kb, action, k);
+        for (int i=0;i<n;i++) if (keys && k[i] > 0 && k[i] < SDL_NUM_SCANCODES && keys[k[i]]) return 1;
+    }
+    return pad_action_down(c, action, mask);
 }

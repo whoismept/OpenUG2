@@ -61,10 +61,10 @@ typedef struct {
     int opponents[2];       /* count - 1, of up to 3; [1] of up to 5 in the Underground Racing League */
     int difficulty;         /* easy, medium, hard */
     int catch_up;           /* off, on */
+    int local_players;      /* Street X: 0 one player, 1 two players; session only */
     int laps;               /* count - 1, of up to MM_MAX_LAPS */
     int traffic;            /* none, low, medium, high */
     int reverse;            /* forward, reverse; only where the track has it */
-    int local_players;      /* Street X: 0 one player, 1 two players; session only */
 } MmRace;
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */

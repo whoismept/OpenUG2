@@ -19,3 +19,7 @@ split-controls-test: tools/split_controls_test.c src/controls_sdl.c src/controls
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_controls_test.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/split_controls_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
 	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/split_controls_test
 .PHONY: split-controls-test
+
+HDRS += src/host_hud_frame.h
+
+HDRS += src/host_finish_policy.h src/host_return_policy.h src/split_result_policy.h
