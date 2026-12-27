@@ -57,6 +57,14 @@ void eng_band_weights(float rpm, float w[3]) {
     } else                         w[2] = 1.0f;
 }
 
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    audio_source.fill = sink ? sink->fill : NULL;
+    audio_source.user = sink ? sink->user : NULL;
+    SDL_UnlockAudioDevice(device);
+}
+
 /* 6-speed gearbox: rpm-per-speed ratios (index 1..6; [0] unused). Scaled so
  * 6th at full speed_frac sits just under redline (1000 + 25*272 = 7800). */
 static const float ENG_GEAR_RATIO[7] = { 0, 130, 82, 56, 41, 32, 25 };

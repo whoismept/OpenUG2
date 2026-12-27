@@ -98,6 +98,7 @@ static int g_fit_pending; static GarageFit g_fit_restore;
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
 static int g_customizing;        /* a shop is open from Customize */
 enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
+#include "boot_sequence.h"
 static int g_fit_setup;          /* what the loaded car wears */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
@@ -8329,6 +8330,8 @@ int main(int argc, char **argv) {
     int start_settle=0;
     float menuspin = 0.0f;   /* orbit-camera angle on the menu screen */
     int running = 1, shotframe = 0, final_status = 0;
+    if (menu_wanted && menu_screen_opt < 0 && !menu_keys_opt)
+        running = boot_sequence_play(dataroot, adev);
     int pending_car = -1, pending_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     static ExhaustFlame exhaust_flame;
