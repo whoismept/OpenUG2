@@ -53,6 +53,7 @@ typedef struct {
     int   race_event_id;      /* positive for an authored event, 0 otherwise */
     float drift_score,drift_chain,engine_heat;
     int shift_ready,engine_failed;
+    int lap_knockout,knocked_out; /* Circuit variant; eliminated result persists independently of notices */
     int   racing;             /* 0 = free roam, 1 = in an event */
     int   circuit;            /* race only: 1 = laps, 0 = sprint (progress) */
     int   lap, laps;          /* circuit only */
