@@ -26,6 +26,7 @@ void pause_menu_pointer(PauseMenu *p, float x, float y, int width, int height);
  * enabled=0 leaves the original pause catalogue unchanged. Call before opening. */
 void pause_menu_set_worldmap(PauseMenu *,int enabled,const FeMapIcon *,int n,
                              float x,float y,float heading,int guide_available);
+void pause_menu_set_map_legend(PauseMenu *,int enabled);
 int pause_menu_take_destination(PauseMenu *,FeMapDestination *);
 /* Drop the snapshot before the host replaces its car or track. */
 void pause_menu_clear_worldmap(PauseMenu *);

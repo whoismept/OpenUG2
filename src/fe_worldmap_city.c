@@ -7,13 +7,17 @@ int fwm_city_icons(FeMapIcon *out,int cap,const ShopSite *sites,int nsites,
                    const int *offers,const float (*pos)[3],int noffers) {
     if(!out||cap<=0||!progress||!career)return 0;
     int n=0;
+    static const char *const shop_labels[SHOP_KINDS]={"MINIMAP_BODY",NULL,"MINIMAP_GRAPHICS",
+        "MINIMAP_PERFORMANCE","MINIMAP_CARLOT","MINIMAP_GARAGE"};
+    static const char *const event_labels[6]={"QR_CIRCUIT","QR_SPRINT","QR_STREET_CROSS",NULL,"QR_DRAG","QR_DRIFT"};
     /* Same type numbering and FOUND/type/stage granularity as the host's shops.
      * Upstream has no persistent per-placement discovery bit. */
     for(int i=0;sites && i<nsites && n<cap;i++) {
         int k=sites[i].kind;
         if(k<0||k>=SHOP_KINDS||!sites[i].icon||progress->found[shop_retail_type(k)]<0)continue;
         FeMapIcon q={.x=sites[i].pos[0],.y=sites[i].pos[1],.kind=FWM_ICON_SHOP,
-            .id=(uint32_t)i,.texture_key=shop_hash(shop_kinds[k].icon)};
+            .id=(uint32_t)i,.label_key=shop_labels[k]?shop_hash(shop_labels[k]):0xa4e5ee6cu,
+            .texture_key=shop_hash(shop_kinds[k].icon)};
         for(int a=0;a<3;a++)q.rgb[a]=(unsigned char)(255*shop_kinds[k].rgb[a]);
         if(isfinite(q.x)&&isfinite(q.y))out[n++]=q;
     }
@@ -24,7 +28,8 @@ int fwm_city_icons(FeMapIcon *out,int cap,const ShopSite *sites,int nsites,
         const char *name=career_mode_icon(ev);
         if(ev->hidden || !name)continue;
         FeMapIcon q={.x=pos[i][0],.y=pos[i][1],.kind=FWM_ICON_EVENT,
-            .id=ev->hash,.texture_key=shop_hash(name),.rgb={255,204,64}};
+            .id=ev->hash,.label_key=shop_hash(ev->mode==0 && ev->kind==SHOP_RACE_URL?"QR_URL":event_labels[ev->mode]),
+            .texture_key=shop_hash(name),.rgb={255,204,64}};
         if(isfinite(q.x)&&isfinite(q.y))out[n++]=q;
     }
     return n;

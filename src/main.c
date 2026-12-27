@@ -54,7 +54,6 @@
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
-#include "fe_worldmap_city.h"
 #include "garage.h"
 #include "camera.h"
 
@@ -113,6 +112,7 @@ static int shop_retail(int price, int fallback) { return price >= 0 ? price : fa
 /* A group's level-1 price: the body pieces' own styles are not tied to retail levels yet (SHOP-02). */
 static int shop_group_l1(int group, int fallback) { return shop_retail(shop_group_price(&g_prices, group, 1), fallback); }
 /* The stored Cost of a car (its 0x34600 record, +0x87C), or -1. */
+#include "fe_worldmap_city.h"
 static int shop_car_cost(const char *car) {
     long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
     if (at < 0 || at + 0x880 > g_glen) return -1;
@@ -7721,8 +7721,9 @@ int main(int argc, char **argv) {
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
                     ShopProgress g = shop_progress_of(&career); char fk[24];
-                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type(shop_sites[shop_near].kind), g.stage);
+                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
                     if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
@@ -7758,7 +7759,6 @@ int main(int argc, char **argv) {
                 pause_frame = 1;
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
-                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
                     FeMapIcon icons[FWM_MAX_ICONS];
                     ShopProgress progress=shop_progress_of(&career);
                     int map_ok=career_on && g_career_data_ok && !ai_race && !world.city.race.active &&
@@ -7767,6 +7767,9 @@ int main(int argc, char **argv) {
                     int count=map_ok?fwm_city_snapshot(dataroot,career_region,8,icons,FWM_MAX_ICONS,shop_sites,shop_nsites,&progress,
                         &g_career_data,g_offer_ev,g_offer_pos,g_offer_n):0;
                     pause_menu_set_worldmap(pause_menu,map_ok,icons,count,carpos[0],carpos[1],heading,world.city.nav && world.city.nnav>1);
+                }
+                if (pause_menu) {
+                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
@@ -8055,10 +8058,6 @@ int main(int argc, char **argv) {
         }
 
         FeAction pause_action = pause_menu_update(pause_menu, (float)fmin(frame_seconds, .1));
-        FeMapDestination map_destination;
-        if(pause_menu_take_destination(pause_menu,&map_destination) && pending_track<0 && pending_car<0) {
-            g_dbg.gps_want_x=map_destination.x;g_dbg.gps_want_y=map_destination.y;g_dbg.gps_request=1;
-        }
         if (pause_menu_is_open(pause_menu) && gc.settings.opt[0] != saved_camera) { gamecam_apply_option(&gc); gamecam_save(&gc); }   /* Options, Player, Camera */
         saved_camera = gc.settings.opt[0];
         if (g_cx.profile) {
@@ -8068,6 +8067,10 @@ int main(int argc, char **argv) {
         }
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
+        }
+        FeMapDestination map_destination;
+        if(pause_menu_take_destination(pause_menu,&map_destination) && pending_track<0 && pending_car<0) {
+            g_dbg.gps_want_x=map_destination.x;g_dbg.gps_want_y=map_destination.y;g_dbg.gps_request=1;
         }
         if (pause_menu) {
             /* Apply / re-init hook (SPEC_GUI 5.4). Changes in opt_gfx are requested immediately and
@@ -8172,11 +8175,11 @@ int main(int argc, char **argv) {
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
         if (pending_car >= 0) {
-            pause_menu_clear_worldmap(pause_menu);
             sim_reset=1;
             int requested = pending_car;
             pending_car = -1;
             int reload = car_reload_force; car_reload_force = 0;
+            pause_menu_clear_worldmap(pause_menu);
             if (requested >= 0 && requested < ncars && (requested != selcar || reload)) {
                 const char *next_car = carlist[requested];
                 if (fabsf(PHYS_KMH(speed)) > 1.0f) {
@@ -8277,10 +8280,10 @@ int main(int argc, char **argv) {
             }
         }
         if (pending_track >= 0) {
-            pause_menu_clear_worldmap(pause_menu);
             sim_reset=1;
             int requested = pending_track;
             pending_track = -1;
+            pause_menu_clear_worldmap(pause_menu);
             if (requested >= 0 && requested < ntrack && requested != seltrack) {
                 const char *next_track = tracklist[requested];
                 WorldResident *next_resident = NULL;
@@ -9140,8 +9143,9 @@ int main(int argc, char **argv) {
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
                     ShopProgress g = shop_progress_of(&career); char fk[24];
-                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type(shop_sites[shop_near].kind), g.stage);
+                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
                     if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
