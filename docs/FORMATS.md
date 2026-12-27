@@ -735,7 +735,7 @@ library, minus a `0x0C` padding prefix that this in-place variant omits):
 +0x24 Offset (u32)          // texture data offset
 +0x28 PaletteOffset (u32)   // palette offset (P8 only)
 +0x2c Size (u32)
-+0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry RGBA
++0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry BGRA
 +0x38 Width  (u16)
 +0x3a Height (u16)
 +0x3e format (u8)           // PROVEN (M135-R): 0x08 P8, 0x22 DXT1, 0x24 DXT3
@@ -756,7 +756,7 @@ relative to the data start after the `0x11` alignment filler** that prefixes it
 (same quirk as vertex buffers). Three pixel formats occur, distinguished by the
 record, not the (always-0) compression byte:
 
-- **P8** (`format == 0x08`, palette present) — a 256-entry RGBA palette at
+- **P8** (`format == 0x08`, palette present) — a 256-entry BGRA palette at
   `PaletteOffset` then 8-bit indices at `Offset`. This is what the
   road-surface textures use (`RDP_AIRPORT_ROADPATCH_A` is 512×512 P8), which
   is why they looked like high-entropy noise until decoded through the
@@ -1171,7 +1171,10 @@ whose two grids are at different ends, the Forward grid is the one at gate 0.
 On divided freeway circuits (L4RA 4001–4006, 4083) the two grids sit on opposite
 carriageways; the Backward one starts the field across the median. The loader
 therefore keeps only Forward slots when an event ships them, sorted by slot
-index. The fallback accepts unnamed positions; StartLine markers are always
+index. A backward race (Quick Race's Track Direction, `--event N --reverse`)
+keeps only the Backward ones, turned 180 degrees on circuits and at the far end
+on sprints, reads its lanes from `Routes<id>B.bin` instead of `...F.bin`, and
+walks the outline from its end. The fallback accepts unnamed positions; StartLine markers are always
 excluded. Four-car fields prefer four abreast, then two rows of two; six-car
 URL fields use three rows of two. The player occupies the last selected slot.
 The entire formation must pass ground, wheel support, body clearance,

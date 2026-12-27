@@ -744,7 +744,8 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  map_jobs_pump(h,h->map_sync);
  int authored_map=h->race_map.id.id!=0;
  const double *origin=authored_map?h->race_map_origin:h->origin;
- double heading=s->map_heading_explicit?s->map_heading_clockwise:M_PI*.5-s->car_heading;
+ double heading=s->map_heading_explicit?s->map_heading_clockwise:M_PI*.5-s->car_heading,car_turn=0;
+ if(s->map_static){car_turn=heading;heading=0;}
  double map_window=s->map_window_world>0?s->map_window_world:500,mapuv[3];
  int mapon=!s->hide_map&&(authored_map||h->track_ok)&&
     ha_map(origin[0],origin[1],origin[2],s->car_x,s->car_y,heading,map_window,mapuv);
@@ -819,6 +820,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  if(i==h->needle)
   angle=h->layout_mode==2?hud_race_drag_angle(n,s->rpm):(float)(ha_rpm_angle(s->rpm,s->rpm_maximum,0)*M_PI/180);
  if(i==h->north)angle=(float)-heading;
+ if(i==h->player)angle=(float)car_turn;
  if(roads){
   Texture mask=node_texture(h,h->masknode);
   if(!mask.id.id){
