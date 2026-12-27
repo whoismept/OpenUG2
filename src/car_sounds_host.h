@@ -50,6 +50,17 @@ static void car_audio_render(int16_t *out,int frames,float volume)
      * below full level: the nitrous follows it, so their balance is kept.
      * 11000 is the output scale the engine gets in driving_audio_cb. */
     float engine=fminf(1.f,fmaxf(0.f,g_engine.master_volume))*(11000.f/32767.f);
-    car_sounds_render(car_audio,car_audio_active,0,volume*engine,out,frames);
+    /* Scaled after mixing: the original's gain steps must not be made coarser. */
+    int16_t part[512];
+    for (int at=0;at<frames;) {
+        int n=frames-at<512?frames-at:512;
+        memset(part,0,(size_t)n*sizeof *part);
+        car_sounds_render(car_audio,car_audio_active,0,volume,part,n);
+        for (int i=0;i<n;i++) {
+            float v=(float)out[at+i]+(float)part[i]*engine;
+            out[at+i]=(int16_t)(v>32767.f?32767.f:v<-32768.f?-32768.f:v);
+        }
+        at+=n;
+    }
 }
 #endif
