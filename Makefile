@@ -54,25 +54,37 @@ GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_d
 GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
-HDRS += src/sky_morph.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
-career-test: tools/career_test.c src/career.h
+career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
 
-lap-records-test: tools/lap_records_test.c src/lap_records.h
+shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
+	./build/shop_car_choice_test
+.PHONY: shop-car-choice-test
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
 .PHONY: lap-records-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/save_replace.h src/shop_cam.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
@@ -88,6 +100,12 @@ map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
+
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
 
 hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
@@ -111,17 +129,19 @@ check-gl:
 # names src_world_debug_120_vert / _frag (+ *_len). Regenerated when either
 # shader changes; a build-time artifact (gitignored, not committed).
 GEN := src/generated_world_debug_shaders.h src/generated_shaders.h
+# Written beside the target and renamed at the end, so a failing xxd stops the build
+# instead of leaving a partial header that looks up to date.
 src/generated_world_debug_shaders.h: src/world_debug_120.vert src/world_debug_120.frag
-	@echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" > $@
-	@xxd -i src/world_debug_120.vert >> $@
-	@xxd -i src/world_debug_120.frag >> $@
+	@( echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" && \
+	   xxd -i src/world_debug_120.vert && xxd -i src/world_debug_120.frag ) > $@.tmp && mv $@.tmp $@ || { rm -f $@.tmp; exit 1; }
 # Renderer shader sources (src/shaders/), embedded the same way: arrays named
 # src_shaders_<file>_<ext> (+ *_len), not NUL-terminated. Made static const so
 # more than one file can include the header.
 SHADERS := $(sort $(wildcard src/shaders/*.vert src/shaders/*.frag))
 src/generated_shaders.h: $(SHADERS)
-	@echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" > $@
-	@for f in $(SHADERS); do xxd -i $$f | sed 's/^unsigned/static const unsigned/' >> $@; done
+	@( echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" && \
+	   for f in $(SHADERS); do xxd -i $$f || exit 1; done ) > $@.raw && \
+	 sed 's/^unsigned/static const unsigned/' $@.raw > $@.tmp && mv $@.tmp $@ && rm -f $@.raw || { rm -f $@.raw $@.tmp; exit 1; }
 
 ifneq ($(WINDOWS),)
 # Preserve explicit `make nfsu2` calls while tracking the actual .exe output.
@@ -217,12 +237,6 @@ texkey-probe: tools/texkey_probe.c src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/texkey_probe.c -o build/texkey_probe -lz -lm
 
-sky-morph-test: tools/sky_morph_test.c src/sky_morph.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/sky_morph_test.c -o build/sky_morph_test
-	./build/sky_morph_test
-.PHONY: sky-morph-test
-
 car-material-test: tools/car_material_test.c src/nfsu2.h src/car_config.h src/car_mod.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/car_material_test.c -o build/car_material_test -lm
@@ -256,6 +270,12 @@ world-render-test: tools/world_render_test.c src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/world_render_test.c -o build/world_render_test -lm
 	./build/world_render_test
+
+resource-list-test: tools/resource_list_test.c src/resource.c src/resource.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/resource_list_test.c src/resource.c -o build/resource_list_test -lz -lm
+	./build/resource_list_test
+.PHONY: resource-list-test
 
 world-resident-test: tools/world_resident_test.c src/world_resident.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
@@ -376,6 +396,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
+
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
 
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
@@ -644,6 +671,12 @@ build/ugui_demo: tools/ugui_demo.c $(UGUI_APP) $(UGUI_SRC) src/ugui/ugui_gl.c sr
 ugui-demo: build/ugui_demo
 .PHONY: ugui-test ugui-demo
 
+ground-bucket-test: tools/ground_bucket_test.c src/world.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/ground_bucket_test.c -Wl,--gc-sections -o build/ground_bucket_test -lm
+	./build/ground_bucket_test
+.PHONY: ground-bucket-test
+
 .PHONY: ugui-boundary-test ugui-gl-state-test
 ugui-boundary-test: tools/ugui_boundary_test.c src/ugui/ugui_anim.c src/ugui/ugui_util.c src/ugui/ugui_core.h
 	@mkdir -p build
@@ -697,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
@@ -914,3 +957,9 @@ dir-scan-test: tools/dir_scan_test.c src/dir_scan.h
 data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
+
+data-path-test: tools/data_path_test.c src/resource.c src/data_path.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -Isrc tools/data_path_test.c src/resource.c -o build/scratch/data_path_test -lz -lm
+	./build/scratch/data_path_test
+.PHONY: data-path-test
