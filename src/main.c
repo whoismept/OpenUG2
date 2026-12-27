@@ -38,7 +38,6 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
-#include "music_player.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -59,6 +58,8 @@
 #include "camera.h"
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
+#include "music_mode.h"
+#include "music_player.h"
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
@@ -7586,6 +7587,10 @@ int main(int argc, char **argv) {
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
+    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
+        ? music_player_create(dataroot, 44100) : NULL;
+    audio_set_music(adev, music);
+    int music_trax = 0;
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
@@ -7599,9 +7604,6 @@ int main(int argc, char **argv) {
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
-    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
-        ? music_player_create(dataroot, 44100) : NULL;
-    audio_set_music(adev, music);
     while (running) {
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
@@ -8139,6 +8141,7 @@ int main(int argc, char **argv) {
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
         }
+        music_player_pause(music, music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         if (pause_frame) frame_scale = 0;
 
 #ifdef OPENUG2_MENU
@@ -8169,7 +8172,6 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
-        music_player_pause(music, pause_frame || pending_car >= 0 || pending_track >= 0);
         if (pending_car >= 0) {
             sim_reset=1;
             int requested = pending_car;
@@ -9497,16 +9499,16 @@ int main(int argc, char **argv) {
             }
             g_offer_dirty = 1;
         }
-        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
-#ifdef OPENUG2_MENU
-            || frontend_open
-#endif
-        , pause_frame || pending_car >= 0 || pending_track >= 0);
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
 #endif
+        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
+#ifdef OPENUG2_MENU
+            || frontend_open
+#endif
+        , music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         int beam_high=g_dbg.headlight_mode==1 || (beam_keys && ks[SDL_SCANCODE_L] && !cx_key_bound(&g_cx,SDL_SCANCODE_L));
         int beam_flash=beam_keys && ks[SDL_SCANCODE_J] && !cx_key_bound(&g_cx,SDL_SCANCODE_J);
         int headlights_on=(g_dbg.night_mode && (g_dbg.headlight_mode!=2 || beam_high)) || beam_flash;
