@@ -11431,6 +11431,7 @@ int main(int argc, char **argv) {
                         ShopProgress after = shop_progress_of(&career);
                         printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
                         if (pay < 0) pay = 0;
+                        career.money += g_career_data.ev[ev].prize - pay; pay = g_career_data.ev[ev].prize;   /* the event's own (CAR-02) */
                         g_offer_dirty = 1;
                     }
                 }

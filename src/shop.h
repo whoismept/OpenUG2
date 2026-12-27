@@ -596,6 +596,7 @@ typedef struct {
     int hidden, suv;     /* +127 not on the map; +13 an SUV race */
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
     uint32_t place;             /* +40: name of its trigger in the city's PathsFreeRoam.bin */
+    int prize;                  /* +48: what the first win pays */
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
@@ -636,7 +637,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
-                x->hash = shop_rd_u32(b + 8); x->place = shop_rd_u32(b + 40); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
+                x->hash = shop_rd_u32(b + 8); x->place = shop_rd_u32(b + 40); x->prize = shop_rd_i32(b + 48); if (x->prize < 0 || x->prize > 100000) x->prize = 0; x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
                 int nst = b[126] >= 1 && b[126] <= 4 ? b[126] : 4;
                 for (int t = 0; t < nst; t++) {
