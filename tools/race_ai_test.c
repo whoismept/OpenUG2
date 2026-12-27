@@ -1072,7 +1072,7 @@ static void race_testdrive_test(void) {
     AiTraffic routes[N_OPENWORLD_AI]={0};routes[0].present=routes[17].present=1;
     assert(ai_actor_present(0,1,3,routes) && !ai_actor_present(3,1,3,routes));
     assert(ai_actor_present(N_RACE_AI,1,3,routes) && ai_actor_present(N_WORLD_AI-1,1,3,routes));
-    assert(ai_actor_visual(N_RACE_AI,1,3,1)==0 && ai_actor_visual(0,1,3,1)==N_AI);
+    assert(ai_actor_visual(N_RACE_AI,1,3,1)==0 && ai_actor_visual(0,1,3,1)==N_ROAM_VISUALS);
     assert(ai_actor_slot(N_WORLD_AI-1,1)==17 && ai_actor_present(17,0,0,routes));
     float floor[]={-20,-6,0,0,0,600,-6,0,0,0,600,6,0,0,0,-20,6,0,0,0};
     uint16_t idx[]={0,1,2,0,2,3};N2Mesh mesh={.verts=floor,.nverts=4,.idx=idx,.nidx=6,.cat=N2_ROAD};
@@ -1446,6 +1446,44 @@ static void rail_replacement_test(void) {
 
 /* Slot numbers, not record order or distance to the player, define the field.
    A start-line marker is not a parking slot. The rear player shares the grid. */
+/* An opponent with its nose against a wall backs off and goes round it; one that ends up far off the road is put
+   back on the course, out of the player's sight first, and both still clear every gate. */
+static void recovery_test(void) {
+    float floor[]={-100,-100,0,0,0,300,-100,0,0,0,300,100,0,0,0,-100,100,0,0,0};
+    float wall[]={60,-9,0,0,0,60,1,0,0,0,60,1,4,0,0,60,-9,4,0,0};
+    uint16_t idx[]={0,1,2,0,2,3};
+    N2Mesh meshes[]={{.verts=floor,.nverts=4,.idx=idx,.nidx=6,.cat=N2_ROAD},
+        {.verts=wall,.nverts=4,.idx=idx,.nidx=6,.cat=N2_OTHER,.scen=N2_SC_WALL}};
+    N2Scene scene={meshes,2,2};WGroundGrid grid={0};
+    float bounds[][4]={{-100,-100,300,100},{60,-9,60,1}};
+    assert(world_ground_grid_build(&grid,&scene,bounds));world_ground_grid_activate(&grid);
+    float walls[1][4]={{60,-9,60,1}},heights[1][2]={{0,4}};int sources[1]={1};
+    phys_wall_index_build(walls,heights,1);
+    AiTrafficWorld world={.scene=&scene,.obst=walls,.obstz=heights,.obstsrc=sources,.nobst=1};
+    float line[]={0,0,50,0,100,0,150,0,200,0};N2Path path={line,5};
+    for(int lost=0;lost<2;lost++) {
+        AiCar cars[N_RACE_AI]={{.pos={lost?20:57.7f,0,0},.half_length=2,.half_width=.85f,.height=1.5f}};
+        AiCar player={.pos={120,60,0},.half_length=2,.half_width=.85f,.height=1.5f};
+        AiRace drivers[N_RACE_AI]={{.progress={.active=1,.maxlaps=1,.ngate=3,
+            .gate={{.x=0,.dx=1,.half=25},{.x=100,.dx=1,.half=25},{.x=180,.dx=1,.half=25}}}}};
+        AiCar *car=cars;AiRace *driver=drivers;
+        assert(ai_drive_join(&driver->drive,&path,car->pos,0,14));
+        int backed=0,returned=0,at_return=0;float lowest=car->pos[0];
+        for(int tick=0;tick<4000 && !driver->progress.finished;tick++) {
+            if(lost && tick==60){car->pos[0]=40;car->pos[1]=40;car->ride_ready=0;car->spd=car->vel[0]=car->vel[1]=0;}
+            int was=driver->drive.failed;
+            ai_race_step(cars,drivers,0,1,0,&world,&player);
+            backed|=driver->back_ticks>0;
+            if(tick<600)lowest=fminf(lowest,car->pos[0]);
+            if(was && !driver->drive.failed){returned++;if(!at_return)at_return=tick;assert(fabsf(car->pos[1])<5);}
+        }
+        printf("recovery %s: finished%d backed%d (to x%.1f) returned%d at tick %d\n",lost?"off the road":"nose to a wall",
+            driver->progress.finished,backed,lowest,returned,at_return);
+        assert(driver->progress.finished && (lost?returned==1 && at_return>=60+180:backed && !returned && lowest<56));
+    }
+    phys_wall_index_build(NULL,NULL,0);world_ground_grid_activate(NULL);world_ground_grid_free(&grid);
+}
+
 static void starting_grid_test(const char *root) {
     float floor[]={-100,-100,0,0,0,300,-100,0,0,0,300,300,0,0,0,-100,300,0,0,0};
     uint16_t idx[]={0,1,2,0,2,3};
@@ -2019,9 +2057,37 @@ int main(void) {
     assert(world_race_progress_update(&misplaced,0,110,0) && misplaced.finished);
     assert(!world_race_bind_course(&misplaced,&source_course,10)); /* no mid-race reordering */
 
+#define NEAR(a,b) (fabsf((a)-(b))<.001f)
+    /* The authored lines replace the outline's ends: nothing before the start or past the finish counts. */
+    float strip_xy[]={0,0,400,0};N2Path strip={strip_xy,2};
+    WRace lined={.active=1,.maxlaps=1,.ngate=5,.has_start_line=1,.has_finish_line=1,
+        .start_line={60,3},.finish_line={300,-3},
+        .gate={{.half=10},{.x=40,.half=10},{.x=150,.half=10},{.x=350,.half=10},{.x=400,.half=10}}};
+    WRace far=lined,early=lined;
+    assert(world_race_bind_course(&lined,&strip,10) && lined.ngate==3);
+    assert(NEAR(lined.gate[0].x,60) && NEAR(lined.gate[1].x,150) && NEAR(lined.gate[2].x,300) && NEAR(lined.gate[2].y,0));
+    world_race_begin(&lined,50,0);
+    assert(world_race_progress_update(&lined,0,160,0) && !lined.finished);
+    assert(!world_race_progress_update(&lined,0,299,0) && world_race_progress_update(&lined,0,301,0) && lined.finished);
+    far.start_line[1]=far.finish_line[1]=50; /* a course that does not pass the lines keeps the outline */
+    assert(world_race_bind_course(&far,&strip,10) && far.ngate==5 && NEAR(far.gate[4].x,400));
+    early.finish_line[0]=20; /* a finish before the start is no finish */
+    assert(world_race_bind_course(&early,&strip,10) && early.ngate==4 && NEAR(early.gate[0].x,60) && NEAR(early.gate[3].x,400));
+    /* A circuit laps at its start line; the outline's first corner becomes an ordinary gate. */
+    float ring_xy[]={0,0,100,0,100,100,0,100,0,0};N2Path ring={ring_xy,5};
+    WRace lapped={.active=1,.maxlaps=1,.ngate=4,.has_start_line=1,.start_line={100,40},.grid_named=1,.grid_heading=1.5707963f,
+        .gate={{.half=10},{.x=100,.half=10},{.x=100,.y=100,.half=10},{.y=100,.half=10}}};
+    WRace facing=lapped;
+    assert(world_race_bind_course(&lapped,&ring,10) && lapped.ngate==5);
+    assert(NEAR(lapped.gate[0].y,40) && NEAR(lapped.gate[0].dy,1) && NEAR(lapped.gate[1].y,100) && NEAR(lapped.gate[3].x,0) && NEAR(lapped.gate[3].y,0) && NEAR(lapped.gate[4].x,100));
+    facing.grid_heading=-1.5707963f; /* the grid faces the other way: that stretch is not the start */
+    assert(world_race_bind_course(&facing,&ring,10) && facing.ngate==4 && NEAR(facing.gate[0].x,0));
+#undef NEAR
+
     char root[]="/tmp/openug2-race-XXXXXX";assert(mkdtemp(root));
     char dir[512];snprintf(dir,sizeof dir,"%s/ROUTESTEST",root);assert(!mkdir(dir,0700));
     starting_grid_test(root);
+    recovery_test();
     WEvent segmented={.id=1,.reg="TEST",.npoly=3,.poly={{0,0},{160,0},{320,0}}};
     for(int broken=0;broken<=7;broken++) {
         segmented_file(root,broken);N2Path ordered={0};
@@ -2067,6 +2133,8 @@ int main(void) {
     N2Mesh stacked[]={meshes[0],meshes[0]};stacked[1].verts=deck;
     N2Scene layers={stacked,2,2};
     assert(!world_race_grid_ground(&layers,&event,oldgrid,&repaired));
+    oldgrid[2]=16;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==10); /* close over the top road */
+    oldgrid[2]=5;assert(!world_race_grid_ground(&layers,&event,oldgrid,&repaired)); /* between the two */
     oldgrid[2]=10;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==10);
     oldgrid[2]=0;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==0);
     /* Authored grids can sit on terrain-labelled pavement. Match the shipped
