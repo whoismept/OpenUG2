@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "save_replace.h"
 
 #define GARAGE_MAX_CARS 64
 #define GARAGE_PARTS 11          /* N2_PART_COUNT */
@@ -71,6 +72,13 @@ static GarageFit *garage_fit(Garage *g, const char *car) {
     return f;
 }
 
+static int garage_remove(Garage *g, const char *car) {   /* 1 when the car had a record */
+    GarageFit *f = garage_find(g, car);
+    if (!f) return 0;
+    *f = g->fit[--g->n];
+    return 1;
+}
+
 /* A body kit replaces the slots it covers, as the engine does. */
 static void garage_set_kit(GarageFit *f, int kit) {
     if (!f) return;
@@ -95,16 +103,7 @@ static int garage_save(const Garage *g, const char *path) {
                 x->vinyl, x->engine, x->gearbox);
         fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
     }
-    int ok = !ferror(f);
-    if (fclose(f) != 0) ok = 0;
-    if (ok) {
-#ifdef _WIN32
-        remove(path);
-#endif
-        ok = rename(tmp, path) == 0;
-    }
-    if (!ok) remove(tmp);
-    return ok;
+    return save_replace(f, tmp, path);
 }
 
 static int garage_colour_ok(const float c[3]) {
