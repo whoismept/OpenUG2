@@ -1164,7 +1164,7 @@ int world_instance_build_for_event(N2Scene *scene, N2Scene *vista,
     if (!scene || !vista || !track_root || !bundles || bundle_count <= 0 ||
         !isfinite(focus_x) || !isfinite(focus_y) || !isfinite(view_radius) ||
         view_radius < 0.0f || shared_len < 0 ||
-        scenery_event < -1 || scenery_event > 65535) goto cleanup;
+        scenery_event < -1 || (scenery_event > 0 && !wg_scenery_event(scenery_event)) || scenery_event > 0x1ffff) goto cleanup;
 
     for (int i = 0; i < bundle_count; i++) {
         const char *bundle = bundles[i];
@@ -1221,14 +1221,14 @@ int world_instance_build_for_event(N2Scene *scene, N2Scene *vista,
 
     /* No own group means common scenery only, not every other race's barriers.
      * Shared and unclassified memberships retain their existing selection rules. */
-    int effective_event = scenery_event;
+    int effective_event = wg_scenery_event(scenery_event);
     {
         const char *stem = !strncmp(local_stats.bundle,"STREAM",6)
                          ? local_stats.bundle+6 : local_stats.bundle;
         long len=0;unsigned char *data=winst_read_named(track_root,stem,&len);
         WGTable table;
         int valid=data && wg_open_file(data,(size_t)len,&table);
-        valid=valid && wg_selection_open(&table,effective_event,&scenery);
+        valid=valid && wg_selection_open(&table,scenery_event,&scenery);
         free(data); /* selection owns copied membership, not borrowed bytes */
         if(valid) {
             valid=winst_check_scenery(bundle_data,0,bundle_len,0,&scenery);
