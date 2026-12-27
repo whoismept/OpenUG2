@@ -270,6 +270,54 @@ static uint32_t winst_model_identity(const unsigned char *data, long begin,
     return length >= 0x14 ? n2_u32(header + 0x10) : 0;
 }
 
+/* Some authored prototypes describe an empty animated object. Admit only the
+ * complete empty layout: a failed geometry decode must remain missing. */
+typedef struct { unsigned int seen; int valid; } WInstEmptyCheck;
+static int winst_empty_leaf(const unsigned char *data, uint32_t tag,
+                            long begin, long end, void *user) {
+    WInstEmptyCheck *check = (WInstEmptyCheck *)user;
+    if (tag == 0x80134100u) {
+        if (check->seen & 64u) check->valid = 0;
+        check->seen |= 64u;
+        return 1;
+    }
+    unsigned int bit;
+    switch (tag) {
+    case 0x00134011u: bit = 1u; break;
+    case 0x00134012u: bit = 2u; break;
+    case 0x00134900u: bit = 4u; break;
+    case 0x00134b01u: bit = 8u; break;
+    case 0x00134b02u: bit = 16u; break;
+    case 0x00134b03u: bit = 32u; break;
+    default: check->valid = 0; return 0;
+    }
+    if (check->seen & bit) { check->valid = 0; return 0; }
+    check->seen |= bit;
+    const unsigned char *p = data + begin;
+    long size = end - begin, pad = 0;
+    while (pad < size && p[pad] == 0x11) pad++;
+    p += pad; size -= pad;
+    if (bit == 1u) {
+        long name_length = 0;
+        if (size < 60 || !n2_u32(p + 0x10) || n2_u32(p + 44) ||
+            !n2_header_name(p, size, &name_length)) check->valid = 0;
+        else for (int i = 0; i < 3; i++)
+            if (n2_u32(p + 32 + i * 4) != 0x7f7fffffu ||
+                n2_u32(p + 48 + i * 4) != 0xff7fffffu) check->valid = 0;
+    } else if (bit == 4u) {
+        if (size != 68) check->valid = 0;
+        else for (int i = 0; i < 17; i++)
+            if (n2_u32(p + i * 4) != (i == 2 ? 16u : 0u)) check->valid = 0;
+    } else if (size != 0) check->valid = 0;
+    return 0;
+}
+
+static int winst_empty_model(const unsigned char *data, long begin, long end) {
+    WInstEmptyCheck check = {0, 1};
+    return asset_chunks_walk(data, begin, end, winst_empty_leaf, &check) &&
+           check.valid && check.seen == 127u;
+}
+
 static void winst_collect_model(WInstLibrary *library, const unsigned char *data,
                                 long begin, long end,
                                 const uint32_t *keys, int nkeys) {
@@ -387,8 +435,9 @@ static void winst_collect_model(WInstLibrary *library, const unsigned char *data
         local.meshes[i].scen = (unsigned char)scen;
         snprintf(local.meshes[i].sname, sizeof local.meshes[i].sname, "%.31s", name);
     }
-    if (local.count && winst_library_add(library, &local, name, matrix,
-                                         has_matrix, is_vista)) {
+    if ((local.count || (model_key && winst_empty_model(data, begin, end))) &&
+        winst_library_add(library, &local, name, matrix,
+                          has_matrix, is_vista)) {
         library->items[library->count - 1].model_key = model_key;
         return;
     }
