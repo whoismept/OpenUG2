@@ -33,8 +33,8 @@ static int visible(const FeMapProjection *p,double x,double y) {
 void fwm_open(FeWorldMap *m,const FeMapIcon *in,int n,float x,float y,float heading) {
  if(!m)return;
  struct FeWorldMapView *view=m->view;FeMapProjection p=m->projection;
- double ox=m->origin_x,oy=m->origin_y,extent=m->extent;
- memset(m,0,sizeof *m);m->view=view;m->projection=p;m->origin_x=ox;m->origin_y=oy;m->extent=extent;m->selected=-1;
+ double ox=m->origin_x,oy=m->origin_y,extent=m->extent; int legend=m->legend;
+ memset(m,0,sizeof *m);m->legend=legend;m->view=view;m->projection=p;m->origin_x=ox;m->origin_y=oy;m->extent=extent;m->selected=-1;
  m->player_x=x;m->player_y=y;m->heading=heading;m->zoom=1;
  if(!in||n<0)n=0;
  if(n>FWM_MAX_ICONS)n=FWM_MAX_ICONS;
@@ -234,6 +234,7 @@ int fwm_sync(FeWorldMap *m,GvScreen *s){
   if(q->obj->name_hash==WM_SELECTOR || q->obj->name_hash==WM_SELECTOR+1u ||
      (m->view->highlight>0 && (q->tex==m->view->highlight || q->tex_override==m->view->highlight)))q->app_hidden=1;
  }
+ if(m->legend){
  int nrow=rows(m,s);
  for(int i=0;i<s->scene.n;i++){UgNode *q=&s->scene.nodes[i];
   if(q->obj->type!=UG_OBJ_GROUP)continue;
@@ -244,6 +245,16 @@ int fwm_sync(FeWorldMap *m,GvScreen *s){
    if(!q->app_hidden){uint32_t target=row==1?row_highlight:ug_hash_upper("Init");
     if(!q->pl.cur||q->pl.cur->id!=target)ug_scene_start_script(&s->scene,i,target);}
   }
+ }
+ } else {
+ for(int i=0;i<s->scene.n;i++){UgNode *q=&s->scene.nodes[i];
+  if(q->obj->type==UG_OBJ_GROUP)for(int j=0;j<q->obj->nscripts;j++)
+   if(q->obj->scripts[j].id==row_highlight)q->app_hidden=1;
+ }
+ for(int r=1;r<=14;r++)for(int col=0;col<4;col++) {
+  char name[24];snprintf(name,sizeof name,"DATA_%c_%d","ABCD"[col],r);
+  gv_set_hidden(s,ug_hash_upper(name),1);
+ }
  }
  s->scene.nodes[m->view->mini_node].app_hidden=1;
  s->scene.nodes[m->view->highlight_node].app_hidden=1;
@@ -305,7 +316,7 @@ int fwm_draw(FeWorldMap *m,GvScreen *s,UgCanvas *cv){
  const UgFngObject *highlight=s->scene.nodes[v->highlight_node].obj;
  for(int i=0;i<m->n;i++){FeMapIcon *q=&m->icon[i];float x,y;if(!visible(&m->projection,q->x,q->y)||!fwm_project(&m->projection,q->x,q->y,&x,&y))continue;
   UgColor color=UG_RGBA(q->rgb[0],q->rgb[1],q->rgb[2],mini->color.a);
-  int tex=category_symbol(s,q->label_key,&color);
+  int tex=m->legend?category_symbol(s,q->label_key,&color):0;
   if(!tex)tex=q->texture_key?gv_texture(s->assets,q->texture_key):v->mini;
   if(!tex)return fail(m,s,"world map category texture unavailable");
   int first=cv->n;

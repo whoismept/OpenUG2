@@ -8,10 +8,10 @@
 #include "../src/fe_worldmap.c"
 #include <string.h>
 #include <assert.h>
-#include <limits.h>
 
 #include "synth_pkgs.h"
 #include "synth_fng.h"
+#include <limits.h>
 #include "pause_menu_binding_test.inc"
 #include "pause_menu_authored_test.inc"
 #include "pause_menu_behavior_test.inc"
@@ -241,6 +241,7 @@ static void worldmap_view_checks(void) {
             assert(cv.v[i].x>=-50 && cv.v[i].x<=50 && cv.v[i].y>=-50 && cv.v[i].y<=50);
         }
     }
+    m.legend=1;
     FeMapIcon body={.x=50,.y=50,.kind=FWM_ICON_SHOP,.label_key=hn("MINIMAP_BODY")};
     scr.scene.nodes[find_name(&scr,0x84c55e10u)].tex=4;fwm_open(&m,&body,1,50,50,0);
     assert(fwm_sync(&m,&scr));
@@ -320,7 +321,7 @@ static void worldmap_checks(void) {
     assert(pause_menu_update(p,.4f)==FE_ACTION_NONE && p->open && p->view==PM_PAUSE);
     FeMapDestination dest;assert(!pause_menu_take_destination(p,&dest));
     /* Synthetic active map exercises input routing and exactly-once handoff. */
-    p->view=PM_MAP;p->visual=1;
+    p->view=PM_MAP;p->page=&pause_map_ops;p->visual=1;
     p->map.projection=(FeMapProjection){0,100,100,0,0,100,0,0,100};
     SDL_Event e={0};e.type=SDL_MOUSEWHEEL;e.wheel.y=1;
     pause_menu_event(p,&e,NULL);assert(p->map.zoom>1);
@@ -332,14 +333,14 @@ static void worldmap_checks(void) {
     assert(p->open && p->view==PM_PAUSE);
     assert(pause_menu_take_destination(p,&dest) && dest.id==99 && dest.x==25);
     assert(!pause_menu_take_destination(p,&dest));
-    p->view=PM_MAP;pause_key(p,PMK_BACK);
+    p->view=PM_MAP;p->page=&pause_map_ops;pause_key(p,PMK_BACK);
     assert(p->open && p->view==PM_PAUSE && !pause_menu_take_destination(p,&dest));
     /* A caller opening a new session without a fresh snapshot cannot reuse the old career. */
     p->open=0;pause_menu_open(p);assert(p->ps.n==3 && !p->map_enabled);
     gc_snap_to(&p->ps.car,1);pause_menu_event(p,&e,NULL);assert(p->ps.car.cur==0);
     p->open=0;pause_menu_set_worldmap(p,1,NULL,0,0,0,0,1);pause_menu_open(p);
     assert(p->ps.n==4 && p->map.n==0 && p->map.selected==-1);
-    p->view=PM_MAP;p->map_destination_pending=1;
+    p->view=PM_MAP;p->page=&pause_map_ops;p->map_destination_pending=1;
     pause_menu_clear_worldmap(p);
     assert(p->open && p->view==PM_PAUSE && p->ps.n==3 && !p->map_enabled);
     assert(!pause_menu_take_destination(p,&dest));

@@ -15,7 +15,7 @@ typedef struct FeMapIcon { float x,y; int kind,variant; uint32_t id,label_key; u
 typedef struct FeMapDestination { float x,y; int kind; uint32_t id; } FeMapDestination;
 typedef struct FeMapProjection { double origin_x,origin_y,extent; float cx,cy,a,b,c,d; } FeMapProjection;
 struct FeWorldMapView; struct GvScreen; struct UgAssets;
-typedef struct FeWorldMap { FeMapIcon icon[FWM_MAX_ICONS]; int n,selected; float player_x,player_y,heading; FeMapProjection projection; double origin_x,origin_y,extent; float zoom,pan_u,pan_v; struct FeWorldMapView *view; char status[220]; } FeWorldMap;
+typedef struct FeWorldMap { FeMapIcon icon[FWM_MAX_ICONS]; int n,selected,legend; float player_x,player_y,heading; FeMapProjection projection; double origin_x,origin_y,extent; float zoom,pan_u,pan_v; struct FeWorldMapView *view; char status[220]; } FeWorldMap;
 void fwm_open(FeWorldMap *,const FeMapIcon *,int,float,float,float);
 int fwm_project(const FeMapProjection *,double,double,float *,float *);
 int fwm_unproject(const FeMapProjection *,float,float,double *,double *);
