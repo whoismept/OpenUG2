@@ -9033,6 +9033,7 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
@@ -12697,11 +12698,12 @@ int main(int argc, char **argv) {
             }
         }
 
+        frame_policy.legacy_smoke &= !(stage1_active && tyre_fx.texture.id);
         if(stage1_active && !showroom && g_dbg.show_track && (passmode==0 || passmode==2))
             g_dbg.drawn += tyre_fx_draw(&tyre_fx,&rp,cam,V,MVP);
 
         /* drift smoke: camera-facing billboards, light + fading, additive-ish */
-        if (!(stage1_active && tyre_fx.texture.id) && smoken > 0) {
+        if (frame_policy.legacy_smoke && smoken > 0) {
             float lz = sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
             float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz};
             float rt[3];                                   /* look x up(0,0,1) */
@@ -14350,10 +14352,10 @@ int main(int argc, char **argv) {
 #ifdef DEBUG_UI
     dbgui_shutdown();
 #endif
-    exhaust_flame_destroy(&exhaust_flame);
     hud_free(&hud);        /* releases its textures; safe when never created */
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);
+    exhaust_flame_destroy(&exhaust_flame);
     rhi_buffer_destroy(g_tm_mesh.cbo);rhi_buffer_destroy(g_tm_mesh.ibo);
     for(int t=TM_TEX_ROAD;t<TM_TEX_COUNT;t++)if(g_tm_tex[t].id)rhi_texture_destroy(g_tm_tex[t]);
     free(race_ai_source);g_dbg.race_ai_source=NULL;
