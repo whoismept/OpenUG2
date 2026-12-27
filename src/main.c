@@ -1272,6 +1272,75 @@ static void load_traffic_visuals(const char *dataroot, char names[][64], int cou
     }
 }
 
+/* Size, stance and engine of an opponent from the model it is drawn with (the player's own without one). */
+static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const VehicleWheelConfig *own,float own_tyre) {
+    car->half_length=v->gpu?0.5f*(v->bb[3]-v->bb[0]):2.2f;
+    car->half_width=v->gpu?0.5f*(v->bb[4]-v->bb[1]):1.0f;
+    car->height=v->gpu?v->bb[5]-v->bb[2]:1.6f;
+    car->mass=v->has_physics?v->physics.mass_tonnes:0;
+    const VehicleWheelConfig *wc=v->gpu?&v->wheel:own;
+    for(int w=0;w<4;w++) {
+        car->support.ax[w]=w<2?wc->front_axle:wc->rear_axle;
+        car->support.ay[w]=((w&1)?-.5f:.5f)*(w<2?wc->front_track:wc->rear_track);
+    }
+    float wb=wc->front_axle-wc->rear_axle;
+    car->has_powertrain=v->has_physics;
+    if(v->has_physics)car->powertrain=v->physics;
+    car->tyre_radius=v->profile.wheel_r;
+    car->vehicle=v->has_physics
+        ? phys_vehicle_from_source(&v->physics,0,0,car->height,wb,wc->front_track,v->profile.wheel_w)
+        : phys_vehicle_from_geometry(2*car->half_length,2*car->half_width,
+            car->height,wb,wc->front_track,v->gpu?v->profile.wheel_w:own_tyre);
+}
+
+/* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40), by the hash of their name: the
+   rivals with cars of their own are CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35, ... */
+static int preset_car(uint32_t hash,char out[64]) {
+    for(long p=0;g_gdata && p+8<=g_glen;) {
+        uint32_t tag=n2_u32(g_gdata+p),size=n2_u32(g_gdata+p+4);
+        if((uint64_t)size>(uint64_t)(g_glen-p-8))break;
+        if(tag==0x30220u)for(long r=p+8;r+824<=p+8+(long)size;r+=824) {
+            char name[33]={0};memcpy(name,g_gdata+r+40,32);
+            if(name[0] && shop_hash(name)==hash){memcpy(out,g_gdata+r+8,32);out[32]=0;return out[0]!=0;}
+        }
+        p+=8+(long)size;
+    }
+    return 0;
+}
+
+/* One model per opponent of the event about to start. Rivals the event names a car for drive it; the others take
+   different ones of the installed racing cars, SUVs only in SUV races and only there. A model already in its
+   slot stays loaded. */
+static void load_event_cars(const char *dataroot,char names[][64],int nnames,const char *player_car,
+        const RaceAiSourceEvent *event,int suv,int field,unsigned seed,
+        CarSwitchCandidate *visual,GpuMesh *wheels,char loaded[][64]) {
+    int used[256]={0};if(nnames>256)nnames=256;
+    for(int k=0;k<field;k++) {
+        char want[64]="";
+        if(!event || k>=event->count || !preset_car(event->driver[k].preset_hash,want)) {
+            want[0]=0;
+            for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
+                int start=nnames?(int)((seed+(unsigned)k*7919u)%(unsigned)nnames):0;
+                for(int j=0;j<nnames && !want[0];j++) {
+                    int at=(start+j)%nnames;
+                    if((!turn && (used[at] || !strcmp(names[at],player_car))) ||
+                       shop_cam_is_suv(names[at])!=(suv!=0) || !car_is_player(names[at]))continue;
+                    used[at]=1;snprintf(want,sizeof want,"%s",names[at]);
+                }
+            }
+        }
+        if(!strcmp(loaded[k],want))continue;
+        car_switch_release(visual+k);loaded[k][0]=0;
+        if(wheels[k].vbo.id) {
+            rhi_buffer_destroy(wheels[k].vbo);rhi_buffer_destroy(wheels[k].nbo);rhi_buffer_destroy(wheels[k].ibo);
+            memset(wheels+k,0,sizeof wheels[k]);
+        }
+        if(!want[0])continue;
+        load_traffic_visuals(dataroot,&want,1,visual+k,wheels+k,1,"opponent");
+        if(visual[k].gpu)snprintf(loaded[k],64,"%s",want);
+    }
+}
+
 static int car_body_metrics(const N2Scene *car, float bb[6], float bloom[4][4]) {
     for(int a=0;a<3;a++){bb[a]=1e30f;bb[a+3]=-1e30f;}
     for(int i=0;i<car->count;i++) {
@@ -3129,6 +3198,18 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
     pe_context_default(&pc);
     pause_menu_set_context(pm, &pc);
     return pm;
+}
+
+/* What the pause menu offers: free roam's entries, or a race's with Restart and, in the career, Return to Explore
+   Mode. Once the race is decided neither is left (the menu's special race state has no such entries). */
+static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int quick) {
+    PauseContext pc;
+    pe_context_default(&pc);
+    if (racing) {
+        pc.race = decided ? PE_RACE_SPECIAL : 1; pc.substate4 = !decided;   /* the questions that name the lost progress */
+        if (quick) pc.mode = 2u;   /* not the career: no way to explore from here */
+    }
+    pause_menu_set_context(pm, &pc);
 }
 
 int main(int argc, char **argv) {
@@ -6275,8 +6356,10 @@ int main(int argc, char **argv) {
     int ncirc = res_list_circuits(troot, trackname, circlist, MAXCIRC);
     AiRoadNet roam_roads={0};
     if(world2)ai_roads_load(&roam_roads,troot);
-    CarSwitchCandidate traffic[N_ROAM_VISUALS]={0};
-    GpuMesh traffic_wheelmesh[N_ROAM_VISUALS]={0};
+    CarSwitchCandidate traffic[N_CAR_VISUALS]={0};
+    GpuMesh traffic_wheelmesh[N_CAR_VISUALS]={0};
+    static char event_cars[N_RACE_AI][64];   /* the models in the event slots */
+    unsigned event_cars_seed=0;
     int traffic_loaded=world2 && roam_roads.n;
     if(traffic_loaded) {
         load_traffic_visuals(dataroot,traffic_names,ntraffic_names,
@@ -6337,23 +6420,7 @@ int main(int argc, char **argv) {
     traffic_world.view[1]=sinf(heading0);
     for(int k=0;k<N_OPENWORLD_AI;k++) {
         const CarSwitchCandidate *v=&traffic[ai_traffic_visual(k)];
-        ais[k].half_length=v->gpu?0.5f*(v->bb[3]-v->bb[0]):2.2f;
-        ais[k].half_width=v->gpu?0.5f*(v->bb[4]-v->bb[1]):1.0f;
-        ais[k].height=v->gpu?v->bb[5]-v->bb[2]:1.6f;
-        ais[k].mass=v->has_physics?v->physics.mass_tonnes:0;
-        const VehicleWheelConfig *wc=v->gpu?&v->wheel:&g_dbg.wheel;
-        for(int w=0;w<4;w++) {
-            ais[k].support.ax[w]=w<2?wc->front_axle:wc->rear_axle;
-            ais[k].support.ay[w]=((w&1)?-.5f:.5f)*(w<2?wc->front_track:wc->rear_track);
-        }
-        float wb=wc->front_axle-wc->rear_axle;
-        ais[k].has_powertrain=v->has_physics;
-        if(v->has_physics)ais[k].powertrain=v->physics;
-        ais[k].tyre_radius=v->profile.wheel_r;
-        ais[k].vehicle=v->has_physics
-            ? phys_vehicle_from_source(&v->physics,0,0,ais[k].height,wb,wc->front_track,v->profile.wheel_w)
-            : phys_vehicle_from_geometry(2*ais[k].half_length,2*ais[k].half_width,
-                ais[k].height,wb,wc->front_track,v->gpu?v->profile.wheel_w:carprof.wheel_w);
+        ai_car_from_visual(&ais[k],v,&g_dbg.wheel,carprof.wheel_w);
     }
     AiCar ai_templates[N_OPENWORLD_AI];memcpy(ai_templates,ais,sizeof ai_templates);
     AiRace race_drivers[N_RACE_AI]={0};
@@ -7774,6 +7841,7 @@ int main(int argc, char **argv) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
                     pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
+                    pause_menu_say_where(pause_menu, world.city.race.active && ai_race, race_state == 2, quick_ev != 0);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
@@ -8116,13 +8184,24 @@ int main(int argc, char **argv) {
         }
         else if (pause_action == FE_ACTION_QUIT && (!menu_opt || menu_failed)) running = 0;
         else if (pause_action != FE_ACTION_NONE) {
-            if (pause_action == FE_ACTION_QUIT) {   /* Quit to Main Menu: a race in progress ends unrecorded */
+            if (pause_action == FE_ACTION_RESTART && world.city.race.active) {   /* the same race from its grid; a tournament keeps its points */
+                int again = world.city.race.ev;
+                if (world_race_start_way(&world, troot, again, world.city.race.maxlaps, world.city.ev[again].backward) > 0) {
+                    race_place_on_grid(&world, &scene, carpos, &heading);
+                    race_prepare_pending = 1; ai_race = 1; nai = 0; g_dbg.gps_n = 0;
+                    race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
+                    stage1_drive_reset(&g_stage1, vel, heading);
+                    tour_race_again(&g_tour);
+                    printf("pause: Restart, event %d\n", world.city.ev[again].id);
+                }
+            }
+            else if (pause_action == FE_ACTION_QUIT || pause_action == FE_ACTION_EXPLORE) {   /* a race in progress ends unrecorded */
                 if (world.city.race.active) { world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1); }
                 if (ai_race || world.city.race.active || race_state != 1) {
                     ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
                 }
                 g_career_race_ev = -1; career_race_live = 0; g_tour.races = 0;
-                if (quick_ev) quick_end = 2;
+                if (quick_ev && pause_action == FE_ACTION_QUIT) quick_end = 2;
                 if (g_career_away) {   /* back to the city the race was offered in */
                     for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], g_career_home)) pending_track = k;
                     g_career_return_pending = 1; g_career_away = 0;
@@ -8131,14 +8210,16 @@ int main(int argc, char **argv) {
                     vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading);
                 }
                 g_career_beside = 0;
-                if (!quick_ev) menu_reopen = MM_MAIN;
-                printf("pause: Quit to Main Menu\n");
+                if (pause_action == FE_ACTION_EXPLORE) printf("pause: Return to Explore Mode\n");
+                else {
+                    if (!quick_ev) menu_reopen = MM_MAIN;
+                    printf("pause: Quit to Main Menu\n");
+                }
             }
             /* The adapter returns RESUME when the screen's exit script has finished (SPEC_GUI_ART 2.4:
              * 320 ms after Return to Explore Mode / Back / Start). The paused frames never simulated, and
-             * the next frame simulates and accepts driving input again. Race actions (restart, leave the
-             * race, world map) and Replay are not offered by this host's pause context; if one arrives
-             * anyway the game resumes. */
+             * the next frame simulates and accepts driving input again. The world map and Replay are not
+             * offered by this host's pause context; if one arrives anyway the game resumes. */
             else if (pause_action != FE_ACTION_RESUME)
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
             SDL_ShowCursor(pause_cursor);
@@ -8892,13 +8973,33 @@ int main(int argc, char **argv) {
                 traffic_world.race_source_choice=g_dbg.race_ai_choice;
                 traffic_world.race_difficulty=quick_ev?quick_race.difficulty:g_dbg.race_ai_difficulty;
                 traffic_world.race_player=&world.city.race;
-                for(int k=0;k<N_RACE_AI;k++)ais[k]=ai_templates[ai_event_visual(k)];
+                const ShopCareerEvent *career_ev=g_career_race_ev>=0 && g_career_race_ev<g_career_data.nev?&g_career_data.ev[g_career_race_ev]:NULL;
+                const RaceAiSourceEvent *named=NULL;
+                traffic_world.race_field=0;
+                for(int j=0;career_ev && race_ai_source && j<race_ai_source->count;j++)if(race_ai_source->event[j].key==career_ev->hash) {
+                    named=race_ai_source->event+j;   /* this event's own drivers, not those of the first event on its track */
+                    traffic_world.race_field=named->count;
+                    if(traffic_world.race_source_choice<0)traffic_world.race_source_choice=j;
+                }
+                {
+                    const N2EventInfo *info=&world.city.ev[world.city.race.ev].info;
+                    shop_prices_load(dataroot);   /* GLOBALB: the preset cars and the car table */
+                    Uint32 began=SDL_GetTicks();
+                    load_event_cars(dataroot,racer_names,nracer_names,carname,named,career_ev && career_ev->suv,
+                        named?named->count:info->kind==N2_RACE_URL?N_RACE_AI:3,(unsigned)world.city.ev[world.city.race.ev].id+31u*event_cars_seed++,
+                        traffic+N_ROAM_VISUALS,traffic_wheelmesh+N_ROAM_VISUALS,event_cars);
+                    printf("race opponents: cars ready in %u ms\n",(unsigned)(SDL_GetTicks()-began));
+                }
+                for(int k=0;k<N_RACE_AI;k++) {
+                    ais[k]=ai_templates[N_AI+k%(N_ROAM_VISUALS-N_AI)];
+                    ai_car_from_visual(&ais[k],&traffic[ai_event_visual(k)],&g_dbg.wheel,carprof.wheel_w);
+                }
                 nai=ai_race_prepare(troot,&world.city.ev[world.city.race.ev],&world.city.race,
                                     &traffic_world,&aipath,ais,race_drivers,&player);
                 const WEvent *event=&world.city.ev[world.city.race.ev];
                 int wanted=event->info.kind==N2_RACE_URL?5:3;
                 g_dbg.race_ai_active=nai && race_drivers[0].source
-                    ?race_ai_source_select(race_ai_source,event->id,wanted,g_dbg.race_ai_choice):-1;
+                    ?race_ai_source_select(race_ai_source,event->id,named?named->count:wanted,traffic_world.race_source_choice):-1;
                 if(quick_ev && !quick_race.catch_up)for(int k=0;k<N_RACE_AI;k++)race_drivers[k].source_catch_up=0;
                 for(int k=0;k<N_RACE_AI;k++){
                     g_dbg.race_ai_skill[k]=race_drivers[k].source?race_drivers[k].source_skill:-1;
@@ -8917,6 +9018,10 @@ int main(int argc, char **argv) {
                     memcpy(ais,ai_templates,sizeof ai_templates);
                     nai=ai_traffic_spawn(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
                 } else {
+                    if(named && named->count>0 && nai>named->count) {   /* fewer rivals than the mode's usual field */
+                        nai=named->count;
+                        printf("Career: %d opponent%s, %s\n",nai,nai==1?"":"s",named->driver[0].name);
+                    }
                     if(quick_ev) {   /* the whole field was placed; those beyond the chosen number stay away */
                         int field=quick_race.opponents[event->info.kind==N2_RACE_URL]+1;
                         if(nai>field)nai=field;
@@ -14149,6 +14254,7 @@ int main(int argc, char **argv) {
             if (pause_shot) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
+                pause_menu_say_where(pause_menu, world.city.race.active && ai_race, race_state == 2, quick_ev != 0);
                 pause_menu_open(pause_menu);
                 if (!pause_reference && !pause_menu_visual_available(pause_menu)) {
                     fprintf(stderr, "pause-shot: genuine UI resources unavailable\n");
@@ -14392,7 +14498,7 @@ int main(int argc, char **argv) {
         rhi_buffer_destroy(opponent_wheelmesh.nbo);
         rhi_buffer_destroy(opponent_wheelmesh.ibo);
     }
-    for(int k=0;k<N_ROAM_VISUALS;k++) {
+    for(int k=0;k<N_CAR_VISUALS;k++) {
         if(traffic_wheelmesh[k].vbo.id) {
             rhi_buffer_destroy(traffic_wheelmesh[k].vbo);
             rhi_buffer_destroy(traffic_wheelmesh[k].nbo);

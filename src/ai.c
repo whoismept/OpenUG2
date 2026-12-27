@@ -2821,11 +2821,12 @@ int ai_race_prepare(const char *root,const WEvent *event,WRace *race,
         }
     }
     int source_profile=world && world->race_difficulty>=0 && world->race_difficulty<3
-        ?race_ai_source_select(world->race_source,event->id,wanted,world->race_source_choice):-1;
+        ?race_ai_source_select(world->race_source,event->id,world->race_field>0?world->race_field:wanted,world->race_source_choice):-1;
     for(int k=0;k<count;k++) {
         drivers[k].progress=*race;
         if(source_profile>=0){
-            const RaceAiSourceDriver *v=world->race_source->event[source_profile].driver+k;
+            const RaceAiSourceEvent *named=world->race_source->event+source_profile;
+            const RaceAiSourceDriver *v=named->driver+(k<named->count?k:named->count-1);   /* the host leaves out the rest */
             drivers[k].source=world->race_source;
             drivers[k].source_skill=v->skill[world->race_difficulty];
             drivers[k].source_scale=world->race_source->skill_scale[drivers[k].source_skill];

@@ -1072,7 +1072,7 @@ static void race_testdrive_test(void) {
     AiTraffic routes[N_OPENWORLD_AI]={0};routes[0].present=routes[17].present=1;
     assert(ai_actor_present(0,1,3,routes) && !ai_actor_present(3,1,3,routes));
     assert(ai_actor_present(N_RACE_AI,1,3,routes) && ai_actor_present(N_WORLD_AI-1,1,3,routes));
-    assert(ai_actor_visual(N_RACE_AI,1,3,1)==0 && ai_actor_visual(0,1,3,1)==N_AI);
+    assert(ai_actor_visual(N_RACE_AI,1,3,1)==0 && ai_actor_visual(0,1,3,1)==N_ROAM_VISUALS);
     assert(ai_actor_slot(N_WORLD_AI-1,1)==17 && ai_actor_present(17,0,0,routes));
     float floor[]={-20,-6,0,0,0,600,-6,0,0,0,600,6,0,0,0,-20,6,0,0,0};
     uint16_t idx[]={0,1,2,0,2,3};N2Mesh mesh={.verts=floor,.nverts=4,.idx=idx,.nidx=6,.cat=N2_ROAD};
