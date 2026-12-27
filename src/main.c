@@ -1475,8 +1475,6 @@ static unsigned char *load_global_car_data(const char *root, long *len) {
     free(packed);return data;
 }
 
-#include "world_tip_draw.h"
-
 /* Traffic archives have an empty local pack; their authored skin keys live
  * in the shared CARS pack. Keep prelight provenance when replacing the bytes. */
 static unsigned char *load_car_texture_data(const char *path,const char *root,
@@ -1491,6 +1489,8 @@ static unsigned char *load_car_texture_data(const char *path,const char *root,
     }
     return data;
 }
+
+#include "world_tip_draw.h"
 
 /* Detached player-car load used by the in-process selector. It owns every
  * allocation until commit, so malformed or incomplete cars leave the active
