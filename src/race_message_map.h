@@ -56,13 +56,14 @@ static void race_map_number(char *out, size_t cap, const char *number, const cha
 static uint32_t race_map_button(int map, int right) {
     return 0x949f4947u + (uint32_t)right - (uint32_t)!!map;
 }
-static int race_map_button_bounds(const UgScene *s, int map, int right, UgRect *out) {
+static int race_map_button_bounds_impl(const UgScene *s, int map, int right, UgRect *out, int visible) {
     int parent = ug_scene_find_name(s, race_map_button(map, right)), found = 0;
     float left = 0, top = 0, r = 0, b = 0;
-    if (parent < 0) return 0;
+    if (parent < 0 || (visible && !s->nodes[parent].visible)) return 0;
     for (int i = 0; i < s->n; i++) {
         const UgNode *n = &s->nodes[i];
-        if (n->parent != parent || n->obj->type != UG_OBJ_IMAGE) continue;
+        if (n->parent != parent || n->obj->type != UG_OBJ_IMAGE ||
+            (visible && (!n->visible || !n->wcolor.a))) continue;
         float w = fabsf(n->props.w[UG_P_SIZE] * n->wa) + fabsf(n->props.w[UG_P_SIZE+1] * n->wc);
         float h = fabsf(n->props.w[UG_P_SIZE] * n->wb) + fabsf(n->props.w[UG_P_SIZE+1] * n->wd);
         float x0=n->we-w*.5f, x1=n->we+w*.5f, y0=n->wf-h*.5f, y1=n->wf+h*.5f;
@@ -74,6 +75,9 @@ static int race_map_button_bounds(const UgScene *s, int map, int right, UgRect *
     }
     if (found) *out=(UgRect){left, top, r-left, b-top};
     return found;
+}
+static int race_map_button_bounds(const UgScene *s, int map, int right, UgRect *out) {
+    return race_map_button_bounds_impl(s, map, right, out, 0);
 }
 typedef struct RaceMapData {
     int tex;

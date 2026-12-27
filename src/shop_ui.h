@@ -60,6 +60,11 @@ void shop_ui_notice(ShopUi *u, const char *text);
 /* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it (Back,
  * Continue, or Quit Game, which asks the in-game quit confirmation). */
 void shop_ui_pointer(ShopUi *u, float x, float y, int click);
+/* A race prompt owns its finger gestures until release. Use window points for swipe
+ * travel and fitted virtual coordinates for the actual buttons. */
+int shop_ui_offer_touch_active(const ShopUi *u);
+void shop_ui_offer_touch_cancel(ShopUi *u);
+void shop_ui_offer_touch(ShopUi *u, const SDL_TouchFingerEvent *e, float x, float y, float vx, float vy);
 /* The race offer: UI_EngageEventDialog with this subject and, as its message, the language text of
  * `name_key` (`name` where the table lacks it) followed by `suffix`; Accept / Decline. */
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix);

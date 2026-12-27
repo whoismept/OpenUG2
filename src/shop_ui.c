@@ -2,6 +2,7 @@
  * loaded package, its icon carousel is bound by the authored object names and the state machine
  * (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "shop_ui.h"
+#include "touch_controls.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -99,6 +100,9 @@ struct ShopUi {
     int race;                     /* the engage dialog offers a race, not a shop */
     int cover, cover_packs;       /* library texture + 1 of a magazine cover on show; its packs have been read */
     int race_map, race_map_tex;
+    int offer, offer_finger, offer_button, offer_spoiled, offer_count;
+    struct { int64_t device, id; } offer_contacts[TC_MAX_TOUCHES];
+    float offer_x, offer_y, offer_vx, offer_vy;
     const char *race_map_kind;
     char race_distance[128], race_purse[32];
     int race_accepted, race_note;   /* race_note: nothing to decline */
@@ -274,6 +278,7 @@ static void open_need_car(ShopUi *u) {   /* the opening's car lot is not left wi
     u->quit_failed = 0;
 }
 static void drop_screen(ShopUi *u) {
+    shop_ui_offer_touch_cancel(u);
     if (u->scr.loaded) gv_screen_free(&u->scr);
     u->visual = 0;
     u->shown = SU_CLOSED;
@@ -540,6 +545,7 @@ void shop_ui_destroy(ShopUi *u) {
 
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix) {
     if (!u) return;
+    u->offer = 0;
     u->menu = NULL; u->race_map = 0; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL; u->cover = 0;
     snprintf(u->race_subject, sizeof u->race_subject, "%s", subject ? subject : "");
     snprintf(u->race_msg, sizeof u->race_msg, "%s%s", name_key ? gv_text(&u->assets, name_key, name ? name : "") : name ? name : "",
@@ -557,6 +563,7 @@ void shop_ui_open_race_call(ShopUi *u, const char *from, const char *subject, co
                             const ShopCareerEvent *event, int purse, int imperial) {
     if (!u) return;
     shop_ui_open_call(u, from, subject, text);
+    u->offer = 1;
     if (!event || event->ntrack < 1 || purse < 0 || !u->assets_open || !u->compatible) return;
     RaceMapData data;
     if (!race_map_prepare(&u->assets, event->track[0], event->kind == SHOP_RACE_URL ? 0 : event->mode,
@@ -631,6 +638,64 @@ void shop_ui_close(ShopUi *u) {
     u->want = SU_CLOSED;
     if (u->menu) u->menu->open = 0;
     u->menu = NULL; u->mail = NULL; u->cover = 0;
+}
+int shop_ui_offer_touch_active(const ShopUi *u) {
+    return u && u->offer && u->want == SU_ENGAGE && u->shown == SU_ENGAGE &&
+           u->race && !u->cover && !u->mail && !u->quit.open;
+}
+void shop_ui_offer_touch_cancel(ShopUi *u) {
+    if (u) u->offer_finger = u->offer_count = 0;
+}
+static int offer_button_at(const ShopUi *u, float x, float y) {
+    UgRect bounds;
+    if (!u->visual || !u->scr.loaded) return -1;
+    for (int i = 0; i < 2; i++)
+        if (race_map_button_bounds_impl(&u->scr.scene, u->race_map, i, &bounds, 1) &&
+            ug_rect_hit(bounds, x - 320, y - 240)) return i;
+    return -1;
+}
+static void shop_ui_offer_touch_check(ShopUi *u) {
+    if (u && u->offer_finger && u->offer_button >= 0 &&
+        offer_button_at(u, u->offer_vx, u->offer_vy) != u->offer_button) u->offer_spoiled = 1;
+}
+void shop_ui_offer_touch(ShopUi *u, const SDL_TouchFingerEvent *e, float x, float y, float vx, float vy) {
+    if (!shop_ui_offer_touch_active(u) || !isfinite(x) || !isfinite(y)) { shop_ui_offer_touch_cancel(u); return; }
+    Uint32 type = e->type;
+    if (u->offer_count < 0) { /* drain an over-capacity gesture without interpreting it */
+        if (type == SDL_FINGERUP) u->offer_count++;
+        else if (type == SDL_FINGERDOWN) u->offer_count--;
+        return;
+    }
+    int at = -1;
+    for (int i = 0; i < u->offer_count; i++)
+        if (u->offer_contacts[i].device == e->touchId && u->offer_contacts[i].id == e->fingerId) { at = i; break; }
+    if (type == SDL_FINGERDOWN) {
+        if (at >= 0) return;
+        if (u->offer_count == TC_MAX_TOUCHES) { u->offer_count = -(TC_MAX_TOUCHES + 1); u->offer_finger = 0; return; }
+        u->offer_contacts[u->offer_count].device = e->touchId;
+        u->offer_contacts[u->offer_count++].id = e->fingerId;
+        if (u->offer_count > 1) { u->offer_finger = 0; return; }
+        u->offer_finger = 1; u->offer_x = x; u->offer_y = y;
+        u->offer_vx = vx; u->offer_vy = vy;
+        u->offer_button = offer_button_at(u, vx, vy); u->offer_spoiled = 0;
+        return;
+    }
+    if (at < 0) return;
+    if (type == SDL_FINGERUP) u->offer_contacts[at] = u->offer_contacts[--u->offer_count];
+    if (!u->offer_finger) return;
+    shop_ui_offer_touch_check(u);
+    float dx = x - u->offer_x, dy = y - u->offer_y;
+    if (fabsf(dx) >= 44 || fabsf(dy) >= 44) u->offer_spoiled = 1;
+    if (type != SDL_FINGERUP) return;
+    int button = u->offer_button, spoiled = u->offer_spoiled;
+    u->offer_finger = 0;
+    if (fabsf(dx) >= 44 || fabsf(dy) >= 44) {
+        shop_ui_key(u, fabsf(dx) >= fabsf(dy) ? (dx > 0 ? SHOP_UI_RIGHT : SHOP_UI_LEFT) :
+                    (dy > 0 ? SHOP_UI_DOWN : SHOP_UI_UP));
+    } else if (!spoiled && button >= 0 && button == offer_button_at(u, vx, vy)) {
+        u->engage_focus = button;
+        shop_ui_key(u, SHOP_UI_ACCEPT);
+    }
 }
 /* Pointer, in top-left virtual units (640 x 480): a click on the bar's buttons, or on the quit
    confirmation's buttons while it is up. */
@@ -816,6 +881,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         if (ll >= 0) ug_scene_app_set_alpha(&u->scr.scene, ll, u->engage_focus ? 110.0f : 255.0f);
         if (lr >= 0) ug_scene_app_set_alpha(&u->scr.scene, lr, u->engage_focus ? 255.0f : 110.0f);
         ug_scene_relayout(&u->scr.scene);
+        shop_ui_offer_touch_check(u);
         return pick;
     }
     if (u->shown == SU_ITEMS && swatches(u)) {

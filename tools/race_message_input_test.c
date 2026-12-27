@@ -14,11 +14,12 @@ static void open_test(ShopUi *u, int map) {
     memset(u, 0, sizeof *u);
     memset(objects, 0, sizeof objects);
     u->race = 1; u->race_map = map; u->want = u->shown = SU_ENGAGE;
-    u->scr.loaded = 1; u->scr.scene.n = 4;
+    u->visual = 1; u->scr.loaded = 1; u->scr.scene.n = 4;
     u->scr.scene.nodes = calloc(4, sizeof *u->scr.scene.nodes);
     assert(u->scr.scene.nodes);
     for (int i = 0; i < 4; i++) {
         UgNode *n = &u->scr.scene.nodes[i]; n->obj = &objects[i]; n->parent = -1;
+        n->visible = 1; n->wcolor.a = 255;
         if (i < 2) objects[i].name_hash = race_map_button(map, i);
         else {
             objects[i].type = UG_OBJ_IMAGE; n->parent = i - 2;
@@ -27,8 +28,77 @@ static void open_test(ShopUi *u, int map) {
         }
     }
 }
+static void finger(ShopUi *u, Uint32 type, int64_t id, float x, float y) {
+    SDL_TouchFingerEvent e = {0}; e.type = type; e.touchId = 1; e.fingerId = id;
+    shop_ui_offer_touch(u, &e, x, y, x, y);
+}
+static void offer_tests(int map) {
+    ShopUi u;
+    open_test(&u, map); u.offer = 1;
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    assert(shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+    finger(&u, SDL_FINGERUP, 1, 321, 340);
+    assert(!shop_ui_is_open(&u) && shop_ui_take_race(&u));
+
+    open_test(&u, map); u.offer = 1;
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERUP, 1, 420, 340);
+    assert(shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+    assert(u.engage_focus == 1);
+    finger(&u, SDL_FINGERDOWN, 1, 420, 340);
+    finger(&u, SDL_FINGERUP, 1, 420, 340);
+    assert(!shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+
+    open_test(&u, map); u.offer = 1;
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    finger(&u, SDL_FINGERDOWN, 1, 200, 200);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERUP, 1, 200, 200);
+    assert(shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERMOTION, 1, 364, 340);
+    finger(&u, SDL_FINGERMOTION, 1, 320, 340);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    assert(shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERDOWN, 2, 420, 340);
+    finger(&u, SDL_FINGERDOWN, 3, 320, 340);
+    finger(&u, SDL_FINGERUP, 3, 320, 340);
+    finger(&u, SDL_FINGERUP, 2, 420, 340);
+    assert(shop_ui_is_open(&u));
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    assert(shop_ui_is_open(&u));
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERDOWN, 2, 420, 340);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    finger(&u, SDL_FINGERUP, 2, 420, 340);
+    assert(shop_ui_is_open(&u));
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    u.scr.scene.nodes[2].visible = 0;
+    shop_ui_offer_touch_check(&u);
+    u.scr.scene.nodes[2].visible = 1;
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    u.scr.scene.nodes[2].wcolor.a = 0;
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    u.scr.scene.nodes[2].wcolor.a = 255;
+    assert(shop_ui_is_open(&u));
+    for (int i = 0; i <= TC_MAX_TOUCHES; i++) finger(&u, SDL_FINGERDOWN, i, 320, 340);
+    for (int i = 0; i <= TC_MAX_TOUCHES; i++) finger(&u, SDL_FINGERUP, i, 320, 340);
+    assert(shop_ui_is_open(&u) && !u.offer_count);
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    shop_ui_offer_touch_cancel(&u);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    assert(shop_ui_is_open(&u) && !shop_ui_take_race(&u));
+    finger(&u, SDL_FINGERDOWN, 1, 320, 340);
+    drop_screen(&u);
+    finger(&u, SDL_FINGERUP, 1, 320, 340);
+    assert(!shop_ui_take_race(&u));
+}
 int main(int argc, char **argv) {
     ShopUi u;
+    offer_tests(0); offer_tests(1);
     open_test(&u, 1);
     shop_ui_key(&u, SHOP_UI_RIGHT); assert(u.engage_focus == 1);
     shop_ui_key(&u, SHOP_UI_LEFT); shop_ui_key(&u, SHOP_UI_ACCEPT);

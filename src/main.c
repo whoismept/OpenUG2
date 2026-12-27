@@ -8860,6 +8860,8 @@ int main(int argc, char **argv) {
         if (outrun_offer >= 0 || race_near >= 0) touch_ctx |= TC_CTX_OUTRUN;
         if (shop_near >= 0) touch_ctx |= TC_CTX_SHOP;
         tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch_ctx, touch.aspect);
+        if (pause_frame || main_menu_is_open(main_menu) || pause_menu_is_open(pause_menu) ||
+            !shop_ui_offer_touch_active(shop_ui)) shop_ui_offer_touch_cancel(shop_ui);
         if (raudit) {
             if (ra_f == 0)
                 printf("RA menu showcase pos(%.3f %.3f %.3f) hdg %+.4f  race_state %d\n",
@@ -8890,8 +8892,10 @@ int main(int argc, char **argv) {
             int tw, th; SDL_GetWindowSize(win, &tw, &th);
             tc_set_window_size(&touch, tw, th);
             tc_set_frame(&touch, touch_menu || pause_frame, touch_ctx, th > 0 ? (float)tw / th : 1.0f);
+            int offer = shop_ui_offer_touch_active(shop_ui);
+            int offer_owner = offer && !pause_frame && !main_menu_is_open(main_menu) && !pause_menu_is_open(pause_menu);
             /* SDL also synthesises mouse events for fingers. Handle each touch once. */
-            if (touch.enabled && ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+            if ((touch.enabled || offer_owner) && ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
                 ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.which == SDL_TOUCH_MOUSEID))) continue;
             uint32_t touch_edge = 0;
 #ifdef OPENUG2_LOCAL_PLAYER_H
@@ -8899,11 +8903,29 @@ int main(int argc, char **argv) {
 #endif
                 touch_edge = tc_event(&touch, &e);
             g_cx.virt_edge = touch_edge;
+            /* Keep this gesture intact. The normal browser turns down into a click and a swipe into a key. */
+            int offer_finger = offer_owner && (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERUP || e.type == SDL_FINGERMOTION);
+            if (offer_owner) touch.menu_finger = 0;
+            if (!offer_owner || tw <= 0 || th <= 0 ||
+                (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) ||
+                e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_DIDENTERBACKGROUND)
+                shop_ui_offer_touch_cancel(shop_ui);
             /* Feed upstream's pointer handlers, including the pause/options press and release path. */
-            if (touch.enabled && touch_menu) tc_pointer_event(&touch, &e, tw, th,
+            if (touch.enabled && touch_menu && !offer_owner) tc_pointer_event(&touch, &e, tw, th,
                 !pause_menu_is_open(pause_menu) && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui)));
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
-            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
+            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) {
+                if (offer_finger) shop_ui_offer_touch_cancel(shop_ui);
+                continue;
+            }
+            if (offer_finger) {
+                if (tw > 0 && th > 0) {
+                    float x = e.tfinger.x * tw, y = e.tfinger.y * th, vx, vy;
+                    pause_menu_to_virtual(pause_menu_transform(tw, th), x, y, &vx, &vy);
+                    shop_ui_offer_touch(shop_ui, &e.tfinger, x, y, vx, vy);
+                }
+                continue;
+            }
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -8959,7 +8981,7 @@ int main(int argc, char **argv) {
                 intro_skipped = 1;
                 continue;
             }
-            if (shop_ui_is_open(shop_ui)) {   /* the shop screens take every key and pad press */
+            if (shop_ui_is_open(shop_ui) && (!offer || offer_owner)) {   /* let a covering menu take its own input */
                 int in = -1;
                 if (e.type == SDL_KEYDOWN) {
                     SDL_Keycode k = e.key.keysym.sym;
