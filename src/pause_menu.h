@@ -6,6 +6,7 @@
 #include "options_menu.h"
 #include "pause_entries.h"
 #include "pause_screen.h"
+#include "fe_worldmap.h"
 /* Verification captures are bounded to 6,000 ten-millisecond UI substeps. */
 #define PAUSE_MENU_CAPTURE_MAX_MS 60000.0f
 int pause_menu_capture_duration_valid(float elapsed_ms);
@@ -21,6 +22,14 @@ int pause_menu_is_open(const PauseMenu *p);
 void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win);
 /* Window-point input; dimensions are logical window units, as in SDL events. */
 void pause_menu_pointer(PauseMenu *p, float x, float y, int width, int height);
+/* The host supplies an already filtered snapshot; no career state is owned here.
+ * enabled=0 leaves the original pause catalogue unchanged. Call before opening. */
+void pause_menu_set_worldmap(PauseMenu *,int enabled,const FeMapIcon *,int n,
+                             float x,float y,float heading,int guide_available);
+void pause_menu_set_map_legend(PauseMenu *,int enabled);
+int pause_menu_take_destination(PauseMenu *,FeMapDestination *);
+/* Drop the snapshot before the host replaces its car or track. */
+void pause_menu_clear_worldmap(PauseMenu *);
 /* Describes the situation the pause is opened in (game mode, race activity, ...); applied at the next
  * pause_menu_open. Default: career free roam (Return to Explore Mode, Options, Replay, Quit to Main
  * Menu, SPEC_GUI_ART 2.2). NULL restores the default. */
@@ -53,6 +62,8 @@ int pause_menu_dialog_visual_available(const PauseMenu *p);
 const char *pause_menu_dialog_status(const PauseMenu *p);
 /* Empty unless the language table is unavailable (English fallback captions are used). */
 const char *pause_menu_caption_status(const PauseMenu *p);
+/* Returns 0 when no settings write finished, 1 for success, -1 for failure. */
+int pause_menu_take_save_result(PauseMenu *p);
 FeAction pause_menu_update(PauseMenu *p, float seconds);
 void pause_menu_draw(PauseMenu *p, int width, int height);
 /* Deterministic verification-only UI replay and populated authored reference. Replay events are

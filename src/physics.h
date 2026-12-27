@@ -69,7 +69,11 @@ typedef struct {
     float roll_load;  /* lateral load transfer      (height / track)         */
 } PhysVehicle;
 
-typedef struct { int gear,failed; float rpm,heat,shift; } PhysManual;
+typedef struct {
+    int gear,failed; float rpm,heat,shift;
+    int shift_quality;
+    float feedback_seconds;
+} PhysManual;
 /* Manual drag drivetrain, using the active car's decoded gearbox and curve.
    Returns a thrust multiplier; zero while shifting/on the limiter/failed.
    Heat timing and thrust calibration are provisional, not retail recovery. */
