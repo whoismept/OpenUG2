@@ -29,6 +29,7 @@ typedef struct {
     int neon_on; float neon[3];
     int rim_on; float rim[3];
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
+    int performance[10];         /* SHOP_PERF_*: additional categories, 0 stock */
     int engine, gearbox;         /* -1 unchanged, 0..3 */
     int spec[5];                 /* Car Specialties (SPEC_*): -1 unchanged, else the option */
     int vcol[3];                 /* the vinyl's colours, places in the 60 of the catalogue; -1 unchanged */
@@ -107,7 +108,10 @@ static int garage_save(const Garage *g, const char *path) {
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
         fprintf(f, " spec %d %d %d %d %d", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
-        fprintf(f, " vcol %d %d %d wide %d\n", x->vcol[0], x->vcol[1], x->vcol[2], x->parts[GARAGE_PARTS_LISTED]);
+        fprintf(f, " vcol %d %d %d wide %d", x->vcol[0], x->vcol[1], x->vcol[2], x->parts[GARAGE_PARTS_LISTED]);
+        fprintf(f, " performance");
+        for (int c = 0; c < 10; c++) fprintf(f, " %d", x->performance[c]);
+        fputc('\n', f);
     }
     return save_replace(f, tmp, path);
 }
@@ -116,6 +120,7 @@ static int garage_colour_ok(const float c[3]) {
     for (int a = 0; a < 3; a++) if (!isfinite(c[a]) || c[a] < 0 || c[a] > 1) return 0;
     return 1;
 }
+static int garage_next(const char *p, const char *word) { return save_word(&p, word); }
 
 /* 1 valid, 0 no file, -1 present but unreadable; all but 1 leave an empty garage. */
 static int garage_load(Garage *g, const char *path) {
@@ -158,12 +163,16 @@ static int garage_load(Garage *g, const char *path) {
             ok = save_word(&p, "spec");
             for (int k = 0; k < 5 && ok; k++) ok = save_int(&p, &x.spec[k]) && x.spec[k] >= -1 && x.spec[k] <= 63;
         }
-        if (ok && !save_end(p)) {
+        if (ok && !save_end(p) && !garage_next(p, "performance")) {
             ok = save_word(&p, "vcol");
             for (int k = 0; k < 3 && ok; k++) ok = save_int(&p, &x.vcol[k]) && x.vcol[k] >= -1 && x.vcol[k] <= 59;
         }
-        if (ok && !save_end(p))
+        if (ok && !save_end(p) && !garage_next(p, "performance"))
             ok = save_word(&p, "wide") && save_int(&p, &x.parts[GARAGE_PARTS_LISTED]) && x.parts[GARAGE_PARTS_LISTED] >= -1;
+        if (ok && !save_end(p)) {   /* the shop's further upgrades; files before them lack it */
+            ok = save_word(&p, "performance");
+            for (int k = 0; k < 10 && ok; k++) ok = save_int(&p, &x.performance[k]) && x.performance[k] >= 0 && x.performance[k] <= 3;
+        }
         ok = ok && save_end(p) && x.kit >= -1 && x.wheel_brand >= -1 && x.wheel_style >= -1 &&
              x.vinyl >= -1 && x.engine >= -1 && x.engine <= 3 && x.gearbox >= -1 && x.gearbox <= 3;
         if (ok) g->fit[g->n++] = x;
