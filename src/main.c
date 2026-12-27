@@ -34,6 +34,7 @@
 #include "drive_trace.h"
 #include "player_motion.h"
 #include "drive_presentation.h"
+#include "host_actor_presence.h"
 #include "tire_marks.h"
 #include "tire_marks_drive.h"
 #include "ai.h"
@@ -43,9 +44,12 @@
 #include "world_resident.h"
 #include "world_mesh.h"   /* F3 prelight/normal/wireframe debug pipeline */
 #include "lap_knockout_host.h"
+#include "knockout_actor_presence.h"
+#include "knockout_finish_step.h"
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
 #include "hud_race.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
+#include "host_result_caption.h"
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
@@ -54,6 +58,8 @@
 #include "main_menu.h"
 #include "lap_records.h"
 #include "shop_cam.h"
+#include "host_finish_policy.h"
+#include "host_return_policy.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
 #include "camera.h"
@@ -6351,8 +6357,10 @@ int main(int argc, char **argv) {
     AiRace race_drivers[N_RACE_AI]={0};
     LapKnockout knockout={0};
     PhysManual drag_gear={0};AiDrive drag_line={0};
+    HostActorPresence actor_presence={0};
     float drag_lane=0,drag_lanes[WORLD_MAXGRID];int drag_lanen=0,drag_shift=0,drag_change=0;
     int race_prepare_pending=world.city.race.active;
+    actor_presence.livefn = knockout_actor_present; actor_presence.live_user = &knockout;
     /* load_circuit also REWRITES spawn/heading0 to the circuit start; a static
        capture must keep the region's own showcase spawn, so skip it entirely. */
     int ai_race = !world2, nai = 0, race_traffic_count=0;
@@ -7457,12 +7465,17 @@ int main(int argc, char **argv) {
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
     uint32_t t0 = SDL_GetTicks();   /* --shot prints avg ms/frame at exit */
+    HostFinishPolicy finish_policy={0}; HostReturnPolicy return_policy={0};
+    (void)finish_policy; (void)return_policy;
     /* tyre skid marks: a ring buffer of oriented ground SEGMENTS (ax,ay,az,
        bx,by,bz, life) — life starts at 1 and decays so marks fade over time.
        bx,by,bz) forming continuous ribbons; plus drift smoke particles. */
     #define MAXSKID 700
     static float skid[MAXSKID][7]; int skidn = 0, skidhead = 0;
     float prevL[3] = {0,0,0}, prevR[3] = {0,0,0}; int skidpen = 0;  /* pen-down state */
+    KnockoutFinishStep knockout_step={&knockout,&world.city.race,carpos,ais,race_drivers,
+                                      &ai_race,&race_state,&finish_place,&racetimer};
+    finish_policy.step=knockout_finish_step; finish_policy.step_user=&knockout_step;
     /* Clean-room drivetrain mode lays spec'd tire marks instead (src/tire_marks.*);
        the arcade ribbons above remain only for the legacy physics path. */
     tm_init(&g_tm,128);memset(&g_tm_player,0,sizeof g_tm_player);g_tm_frame=0;
@@ -9538,6 +9551,7 @@ int main(int argc, char **argv) {
         int pose_nai=draw_nai;
         if(!world.city.race.active)knockout=(LapKnockout){0};
         pose_before=pose_now;dynamic_before=dynamic_now;shake_before=landing_offset;
+        int drag_failure_checked=0;
         for(int k=0;k<draw_nai;k++) {
             ai_pose_before[k]=ai_pose_now[k];
             ai_pose_present[k]=lap_knockout_actor_present(&knockout,k,ai_race,nai,traffic_routes);
@@ -10610,14 +10624,11 @@ int main(int argc, char **argv) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
         }
-        int drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        host_finish_step(&finish_policy);
+        int drag_failure=drag_failure_checked ? 0 : race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
         if(drag_active && race_state==1 && drag_failure) {
             world.city.race.failed=drag_failure;world.city.race.finished=1;
             race_state=2;finish_place=nai+1;
-        }
-        if(ai_race && race_state==1 && world.city.race.active && knockout.count) {
-            int place=lap_knockout_step(&knockout,&world.city.race,carpos,ais,race_drivers);
-            if(place) { finish_place=place; race_state=2; racetimer=0; }
         }
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished) {
             finish_place=1;
@@ -11006,7 +11017,7 @@ int main(int argc, char **argv) {
                 for(int pass=0;pass<4;pass++) {
                     int moved=0;
                     for(int k=0;k<draw_nai;k++) {
-                        if(!lap_knockout_actor_present(&knockout,k,ai_race,nai,traffic_routes))continue;
+                        if(!host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes))continue;
                         float ex=render_ais[k].pos[0]-view_cam[0],ey=render_ais[k].pos[1]-view_cam[1],
                               ez=render_ais[k].pos[2]-view_cam[2];
                         if(ex*ex+ey*ey+ez*ez>GAMECAM_CAR_RANGE*GAMECAM_CAR_RANGE)continue;
@@ -11072,8 +11083,9 @@ int main(int argc, char **argv) {
             if(vv)memcpy(vbb,vv->bb,sizeof vbb);
             else for(int a=0;a<3;a++){vbb[a]=opponent_profile.body[a*2];vbb[a+3]=opponent_profile.body[a*2+1];}
             float vc[3],vr=car_view_sphere(vbb,render_ais[k].pos,render_ais[k].head,vc);
-            ais[k].render_visible=render_ais[k].render_visible=g_dbg.traffic_cull_off || sphere_in_view(MVP,vc,vr);
-            if((lap_knockout_actor_present(&knockout,k,ai_race,nai,traffic_routes)) && sphere_in_view(MVP,vc,vr))g_dbg.traffic_visible++;
+            render_ais[k].render_visible=g_dbg.traffic_cull_off || sphere_in_view(MVP,vc,vr);
+            if(!actor_presence.freeze_live_visibility)ais[k].render_visible=render_ais[k].render_visible;
+            if((host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes)) && sphere_in_view(MVP,vc,vr))g_dbg.traffic_visible++;
         }
         rp.p->uUnlit = 0.0f; rp.p->uSpec = 0.0f;   /* world is matte */
         rp.p->uAmbient = g_dbg.ambient; rp.p->uDiffuse = g_dbg.diffuse;
@@ -11583,7 +11595,7 @@ int main(int argc, char **argv) {
             ug2_vec3(rp.p->uColor, 0.0f, 0.0f, 0.0f); rp.p->uAlpha = 0.5f;
             for (int c=0; g_dbg.car_shadow_quality<=0 && c<=draw_nai; c++) {
                 if((c==0 && player_hidden) ||
-                   (c>0 && !lap_knockout_actor_present(&knockout,c-1,ai_race,nai,traffic_routes)) ||
+                   (c>0 && !host_draw_actor_present(&actor_presence,c-1,ai_race,nai,traffic_routes)) ||
                    (c>0 && !render_ais[c-1].render_visible))continue;
                 float *cp = c==0 ? render_player.pos : render_ais[c-1].pos;
                 WGroundHit ground;
@@ -12093,7 +12105,7 @@ int main(int argc, char **argv) {
                Their geometry is the initial car snapshot, so its stance and
                wheel tier must stay paired with it after an in-process switch. */
             for (int k = 0; k < draw_nai; k++) {
-                if(!lap_knockout_actor_present(&knockout,k,ai_race,nai,traffic_routes))continue;
+                if(!host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes))continue;
                 int visual=ai_actor_visual(k,ai_race,nai,world.city.race.active);
                 const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
                 const N2Scene *draw_scene=tv?&tv->scene:&opponent_car;
@@ -12568,7 +12580,7 @@ int main(int argc, char **argv) {
             rhi_cmd_bind_pipeline(cpipe.halo);   /* over its own lens, but still occluded */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 1.0f;
             for (int c=0; c<draw_nai; c++) {
-                if((!lap_knockout_actor_present(&knockout,c,ai_race,nai,traffic_routes)) || !render_ais[c].render_visible)continue;
+                if((!host_draw_actor_present(&actor_presence,c,ai_race,nai,traffic_routes)) || !render_ais[c].render_visible)continue;
                 int visual=ai_actor_visual(c,ai_race,nai,world.city.race.active);
                 const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
                 const float (*lamps)[4]=tv?tv->bloom:opponent_bloom;
@@ -13084,9 +13096,7 @@ int main(int argc, char **argv) {
             ug2_vec3(rp.p->uColor, 0.95f, 0.8f, 0.2f);
             draw_text(&quad, &rp, "FINISH", -text_width("FINISH",0.07f)/2, 0.36f, 0.07f, 0.10f);
             char b[64];
-            if(world.city.race.failed==LAP_KNOCKOUT_FAILED)snprintf(b,sizeof b,"KNOCKED OUT P%d/%d",finish_place,nai+1);
-            else if(world.city.race.failed)snprintf(b,sizeof b,"%s",world.city.race.failed==1?"ENGINE BLOWN":"WRECKED");
-            else snprintf(b,sizeof b,"P%d/%d", finish_place, nai+1);
+            host_result_caption(b,sizeof b,world.city.race.failed,finish_place,nai+1);
             ug2_vec3(rp.p->uColor, 1, 1, 1);
             draw_text(&quad, &rp, b, -text_width(b,0.05f)/2, 0.14f, 0.05f, 0.075f);
             if (career_pay > 0) {
