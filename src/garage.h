@@ -30,6 +30,7 @@ typedef struct {
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
     int engine, gearbox;         /* -1 unchanged, 0..3 */
     int spec[5];                 /* Car Specialties (SPEC_*): -1 unchanged, else the option */
+    int vcol[3];                 /* the vinyl's colours, places in the 60 of the catalogue; -1 unchanged */
 } GarageFit;
 
 typedef struct {
@@ -50,6 +51,7 @@ static void garage_fit_clear(GarageFit *f, const char *car) {
     f->paint_on = f->neon_on = f->rim_on = -1;
     f->vinyl = f->engine = f->gearbox = -1;
     for (int s = 0; s < 5; s++) f->spec[s] = -1;
+    f->vcol[0] = f->vcol[1] = f->vcol[2] = -1;
 }
 
 static void garage_new(Garage *g) { memset(g, 0, sizeof *g); }
@@ -103,7 +105,8 @@ static int garage_save(const Garage *g, const char *path) {
                 x->wheel_brand, x->wheel_style, x->paint_on, x->paint[0], x->paint[1], x->paint[2],
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
-        fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " spec %d %d %d %d %d", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " vcol %d %d %d\n", x->vcol[0], x->vcol[1], x->vcol[2]);
     }
     return save_replace(f, tmp, path);
 }
@@ -153,6 +156,10 @@ static int garage_load(Garage *g, const char *path) {
         if (ok && !save_end(p)) {
             ok = save_word(&p, "spec");
             for (int k = 0; k < 5 && ok; k++) ok = save_int(&p, &x.spec[k]) && x.spec[k] >= -1 && x.spec[k] <= 63;
+        }
+        if (ok && !save_end(p)) {
+            ok = save_word(&p, "vcol");
+            for (int k = 0; k < 3 && ok; k++) ok = save_int(&p, &x.vcol[k]) && x.vcol[k] >= -1 && x.vcol[k] <= 59;
         }
         ok = ok && save_end(p) && x.kit >= -1 && x.wheel_brand >= -1 && x.wheel_style >= -1 &&
              x.vinyl >= -1 && x.engine >= -1 && x.engine <= 3 && x.gearbox >= -1 && x.gearbox <= 3;
