@@ -142,6 +142,9 @@ check-gl:
 	@sh tools/check_gl.sh src
 .PHONY: check-gl
 
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
+
 # Auto-embed the F3 debug shaders so world_mesh.c has a CWD-independent fallback
 # with no hand-maintained string copy. Relative input paths give stable array
 # names src_world_debug_120_vert / _frag (+ *_len). Regenerated when either
