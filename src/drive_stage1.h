@@ -24,6 +24,7 @@ typedef struct Stage1Drive {
     int transmission_manual,manual_gear,shift_previous;
     ResCar resistance_car;
     ResInput resistance_input;
+    int start_hold; /* countdown: neutral, service brake and live throttle */
     ResBody body;
     ResAero aero;
     float prepared_wheel[4][2],prepared_moment[4];
@@ -73,6 +74,10 @@ int stage1_drive_init(Stage1Drive *state,const DrvCar *car,const ResCar *resista
 /* Spawn/reset: retain car tuning, discard transient shaft/clutch state and
  * seed wheel rolling speed from host velocity (metres per 60 Hz tick). */
 void stage1_drive_reset(Stage1Drive *state,const float velocity[2],float heading);
+static inline DrvInput stage1_start_hold_input(Drivetrain *d,float pedal) {
+    if(d->gear==DRV_GEAR_N)d->target_gear=DRV_GEAR_N;
+    return (DrvInput){.throttle=pedal>0?fminf(pedal,1):0,.brake=1,.handbrake=0,.gear_cmd=DRV_GEAR_N};
+}
 /* One host 60 Hz tick, subdivided per S1-2.2. Pedal: W=+1, S=-1.
  * S brakes forward then selects reverse at rest; W brakes reverse then forward.
  * Stage5 configuration selects geometric loads and handbrake/grip; body

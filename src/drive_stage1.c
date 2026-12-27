@@ -270,6 +270,7 @@ float stage1_drive_step(Stage1Drive *s,float pos[3],float vel[2],float *heading,
         .gear_cmd=stage1_drive_command(s,s->reverse)};
     unsigned mask=ride?ride->contact_mask:0;
     ResInput *r=&s->resistance_input;
+    if(s->start_hold){s->reverse=0;input=stage1_start_hold_input(d,pedal);}
     res_frame_inputs(r,s->state_code,s->alternate_movement,s->disable_stabilize,mask,s->body_surface);
     /* One shared scale/bonus; this ordinary adapter has no exceptional engine multiplier. */
     d->tune.torque_scale=r->scale;d->tune.torque_bonus=r->bonus;
