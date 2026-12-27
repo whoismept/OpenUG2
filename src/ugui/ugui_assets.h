@@ -53,6 +53,8 @@ const UgAssetPackage *ug_assets_package_at(const UgAssets *a, int i);           
 /* Adds the texture packs of one more file under the data directory ("TRACKS/TRACKMAP4001.BIN"). Indices
  * handed out before stay valid. Returns the number of textures added. */
 int  ug_assets_add_textures(UgAssets *a, const char *rel);
+/* Optional performance screens; loaded only by the safe house. */
+int ug_assets_load_tuning(UgAssets *a);
 /* Font by resource name ("ConduitMdITC_TT21i.ffn"); NULL when the requested original face is unavailable. */
 const UgFace *ug_assets_face(const UgAssets *a, const char *res_name);
 const UgFace *ug_assets_main_face(const UgAssets *a);
