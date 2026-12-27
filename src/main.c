@@ -83,6 +83,9 @@
 #include "garage.h"
 #include "rear_mirror.h"
 #include "camera.h"
+#include "lan_race.h"
+#include "host_countdown_lan.h"
+static NetRace g_net;
 
 #include "sky_morph.h"
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
@@ -3908,6 +3911,7 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
     pause_menu_set_controls(pm, &g_cx);                  /* fifth hub entry, if every original resource is present */
     PauseContext pc;
     pe_context_default(&pc);
+    if (g_net.on) {pc.mode=PE_MODE_LAN;pc.race=1;pc.session=3;}
     pause_menu_set_context(pm, &pc);
     return pm;
 }
@@ -3937,6 +3941,7 @@ static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int qui
         pc.race = decided ? PE_RACE_SPECIAL : 1; pc.substate4 = !decided;   /* the questions that name the lost progress */
         if (quick) pc.mode = 2u;   /* not the career: no way to explore from here */
     }
+    if (g_net.on) {pc.mode=PE_MODE_LAN;pc.race=1;pc.session=3;}
     pause_menu_set_context(pm, &pc);
 }
 
@@ -4177,6 +4182,9 @@ int main(int argc, char **argv) {
     int tex_override_off = 0, tex_override_budget = 0;
     int want_laps = 2;       /* --laps N: race distance for --event */
     for (int i = 1; i < argc; i++) {
+        int net_option=ng_cli(&g_net,argc,argv,&i);
+        if (net_option<0) {fprintf(stderr,"invalid LAN option (host count 2; private IPv4; name 1..15 printable characters)\n");return 2;}
+        if (net_option) continue;
         if (!strcmp(argv[i], "--path")) {
             if (i+1 >= argc || !argv[i+1][0] || !strncmp(argv[i+1], "--", 2)) {
                 fprintf(stderr, "--path requires a data directory\n"); return 2;
@@ -4586,6 +4594,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             printf("Usage: nfsu2 [DATA_DIR | --path DATA_DIR] [options]\n"
                    "DATA_DIR is your NFSU2 data folder (contains TRACKS/, CARS/, GLOBAL/).\n"
+                   "LAN: --event ID --laps N --lan-host 2 or --lan-join PRIVATE_IP; --lan-name NAME.\n"
+                   "Both players use the same track/event/laps; see docs/LAN.md.\n"
                    "Options are described in README.md (\"Run\") and docs/DEVELOPER_GUIDE.md.\n");
             return 0;
         }
@@ -4596,6 +4606,12 @@ int main(int argc, char **argv) {
             return 2;
         }
         else dataroot = argv[i];
+    }
+    if (g_net.on) {
+        if (want_event_id<1 || want_event_id>65535 || want_laps<1 || want_laps>10 || shot || sshot || poseshot || raudit || daudit || drive_trace_path || pause_shot || menu_screen_opt>=0 || shop_open_opt!=-3 || resident_audit || resident_route_audit || resident_drive_audit) {
+            fprintf(stderr,"LAN requires --event 1..65535, --laps 1..10 and an interactive race\n");return 2;
+        }
+        menu_opt=0;career_opt=0;
     }
     if (chase_d > 0.0f) { g_dbg.chase_distance = chase_d; g_dbg.chase_height = chase_h; }
     /* Closed-circuit loading still uses the verified route/world path. Keep an
@@ -8309,7 +8325,7 @@ int main(int argc, char **argv) {
 #ifdef OPENUG2_MENU
     Fe frontend;
     FeDraw *frontend_draw = NULL;
-    int frontend_open = !shot && !sshot && !raudit && !daudit;
+    int frontend_open = !g_net.on && !shot && !sshot && !raudit && !daudit;
     if (frontend_open) {
         const FeMenuEntry entries[] = {
             {"FREE ROAM", FE_ACTION_FREE_ROAM, 1},
@@ -8510,6 +8526,7 @@ int main(int argc, char **argv) {
     char heat_context[160]={0};
     HostHudFrame hud_frame = {0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
+    countdown.ready = host_countdown_lan_ready; countdown.ready_user = &g_net;
     unsigned log_serial=0;int log_event=-1;
     countdown.hold = host_countdown_intro_hold; countdown.hold_user = &countdown_intro;
     PauseMenu *pause_menu = NULL;
@@ -8523,6 +8540,7 @@ int main(int argc, char **argv) {
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
         double frame_seconds=(resident_frame_counter-sim_counter)/sim_frequency;
         sim_counter=resident_frame_counter;
+        if (!ng_update(&g_net,carname,trackname,world.city.race.active?&world.city.ev[world.city.race.ev]:NULL,world.city.race.maxlaps)) {final_status=1;running=0;break;}
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         if (free_run.state == FR_RETURN_TRACK || free_run.state == FR_RETURN_CAR) frame_scale = 0;
         int sim_reset=0,presentation_snap=0;
@@ -9189,6 +9207,10 @@ int main(int argc, char **argv) {
         if (pause_frame) frame_scale = 0;
         if (sky_ready) sky_morph_step(&sky_morph, frame_scale / PHYS_TICKRATE);
 
+        if (g_net.on && (pending_car>=0 || pending_track>=0)) {
+            fprintf(stderr,"lan: leave the session before changing car or track\n");
+            ng_leave(&g_net);final_status=1;running=0;break;
+        }
 #ifdef OPENUG2_MENU
         if (frontend_open) {
             const Uint8 *fks = SDL_GetKeyboardState(NULL);
@@ -9939,6 +9961,7 @@ int main(int argc, char **argv) {
             heatmap_clear(&g_dbg.heatmap);heat_ticks=0;g_dbg.heat_clear=0;
             snprintf(heat_context,sizeof heat_context,"%s",heat_current);
         }
+        if (ng_field_ready(&g_net)) {
         if(race_prepare_pending && race_state==0 && !resident_job && !candidate_resident) {
             lp_stop(&g_cx);
             sim_reset=1;drag_shift=drag_change=0;race_prepare_pending=0;g_dbg.race_error[0]=0;
@@ -10009,11 +10032,14 @@ int main(int argc, char **argv) {
                     memcpy(ais,ai_templates,sizeof ai_templates);
                     nai=ai_traffic_spawn(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
                 } else {
-                    if(named && named->count>0 && nai>named->count) {   /* fewer rivals than the mode's usual field */
+                    if(!g_net.on && named && named->count>0 && nai>named->count) {   /* fewer rivals than the mode's usual field */
                         nai=named->count;
                         printf("Career: %d opponent%s, %s\n",nai,nai==1?"":"s",named->driver[0].name);
                     }
-                    if(quick_ev) {   /* the whole field was placed; those beyond the chosen number stay away */
+                    player.head=world.city.race.grid_named && !event->info.downhill?
+                        player.head:ai_course_heading(&aipath,player.pos);
+                    if (ng_bind(&g_net,&player,ais,&scene,event)) nai=1;
+                    if(!g_net.on && quick_ev) {   /* the whole field was placed; those beyond the chosen number stay away */
                         int field=quick_race.opponents[event->info.kind==N2_RACE_URL]+1;
                         if(nai>field)nai=field;
                         printf("Quick Race: %d opponents, difficulty %d, catch up %d, %d laps, traffic %d\n",nai,
@@ -10023,8 +10049,7 @@ int main(int argc, char **argv) {
                         &world.city.race,race_drivers,nai);
                     if(knockout.count)printf("Lap KO: %d entrants, %d laps\n",knockout.count,world.city.race.maxlaps);
                     memcpy(carpos,player.pos,sizeof player.pos);
-                    heading=world.city.race.grid_named && !event->info.downhill?
-                        player.head:ai_course_heading(&aipath,carpos);
+                    heading=player.head;
                     drag_gear=(PhysManual){.gear=1,.rpm=g_vehicle_source_valid?g_vehicle_source.idle_rpm:800};drag_line=(AiDrive){0};
                     if(world.city.race.kind==N2_RACE_DRAG && aipath.n>1) {
                         ai_drive_join(&drag_line,&aipath,carpos,heading,race_drivers[0].drive.error_limit);
@@ -10064,7 +10089,7 @@ int main(int argc, char **argv) {
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
                     if(g_dbg.race_log_auto)g_dbg.race_log_start=1;
-                    if(race_has_traffic(event->info.kind,event->info.downhill)) {
+                    if(!g_net.on && race_has_traffic(event->info.kind,event->info.downhill)) {
                         memcpy(ais+N_RACE_AI,ai_templates,sizeof ai_templates);
                         memcpy(traffic_world.eye,carpos,sizeof traffic_world.eye);
                         traffic_world.view[0]=cosf(heading);traffic_world.view[1]=sinf(heading);
@@ -10073,6 +10098,7 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+        }
         }
         if(!ai_race || !world.city.race.active)race_traffic_count=0;
         traffic_world.ambient_only=ai_race && world.city.race.active;
@@ -10147,6 +10173,7 @@ int main(int argc, char **argv) {
         int sim_steps=motion_suspended?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
         int stage1_active=g_stage1_requested &&
             !(world.city.race.active && (world.city.race.kind==N2_RACE_DRAG || world.city.race.kind==N2_RACE_DRIFT));
+        sim_steps=ng_steps(&g_net,race_state,racetimer,&sim_clock,sim_steps);
         g_dbg.perf_stock_drivetrain=stage1_active;
         static int stage1_previous=-1;
         if(g_stage1_requested && stage1_active!=stage1_previous) {
@@ -10846,7 +10873,8 @@ int main(int argc, char **argv) {
         if (shop_ui && shop_ui_take_race(shop_ui) && g_career_race_ev >= 0) {   /* Accept: the career race starts */
             int wi = -1, region = 0, slot = -1; const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             for (int i = 0; i < g_offer_n; i++) if (g_offer_ev[i] == g_career_race_ev) { wi = g_offer_world[i]; region = g_offer_region[i]; slot = i; }
-            tour_begin(&g_tour, x->ntrack, N_RACE_AI + 1); g_tour_notice[0] = 0;
+            if (!g_net.on) tour_begin(&g_tour, x->ntrack, N_RACE_AI + 1);
+            g_tour_notice[0] = 0;
             if (slot >= 0) {   /* where to go on driving afterwards: at the marker, facing the road */
                 memcpy(g_career_return_pos, g_offer_pos[slot], sizeof g_career_return_pos);
                 float rx = g_offer_road[slot][0] - g_offer_pos[slot][0], ry = g_offer_road[slot][1] - g_offer_pos[slot][1];
@@ -11891,7 +11919,10 @@ int main(int argc, char **argv) {
         lp_step(&ais[0],&race_drivers[0],&traffic_world,&g_cx,ks,driving_keys,race_state);
         outrun_offer=offer;outrun_challenge=0;
         pf_mark(PF_AI_FOLLOW);
-        for (int k = 0; race_state == 1 && k < nai; k++) {
+        for (int k = 0; (race_state == 1 || (g_net.on && race_state==2)) && k < nai; k++) {
+            if (g_net.on && ai_race && world.city.race.active) {
+                ng_drive(&g_net,racetimer,&ais[k],&race_drivers[k],world.city.ev[world.city.race.ev].circuit);continue;
+            }
             if(ai_race && world.city.race.active && aipath.n>1) {
                 AiCar player={.pos={carpos[0],carpos[1],carpos[2]},.head=heading,.spd=speed,
                     .half_length=(carbb[3]-carbb[0])*.5f,.half_width=(carbb[4]-carbb[1])*.5f,
@@ -11986,7 +12017,7 @@ int main(int argc, char **argv) {
             nai=ai_traffic_update(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
             pf_spawns=1;
         }
-        if(ai_race && world.city.race.active && race_state==1 && racetimer%30==0 &&
+        if(!g_net.on && ai_race && world.city.race.active && race_state==1 && racetimer%30==0 &&
            race_has_traffic(world.city.race.kind,world.city.ev[world.city.race.ev].info.downhill)) {
             race_traffic_count=ai_traffic_update(&roam_roads,&traffic_world,ais+N_RACE_AI,
                 traffic_routes,carpos,heading);pf_spawns=1;
@@ -12089,7 +12120,7 @@ int main(int argc, char **argv) {
 
         /* A tournament: who crosses the line when, and the points as the player does. */
         int tour_open = 0;   /* races of it are still to come: nothing to bank yet */
-        if (g_tour.races && ai_race && race_state >= 1 && !career_recorded) {
+        if (!g_net.on && g_tour.races && ai_race && race_state >= 1 && !career_recorded) {
             for (int k = 0; k < nai && race_state == 1; k++) if (race_drivers[k].progress.finished) tour_crossed(&g_tour, k + 1);
             if (race_state == 2) {
                 float progress[TOUR_CARS] = {0};
@@ -12112,6 +12143,8 @@ int main(int argc, char **argv) {
                        g_tour.last[0], g_tour.points[0], place, tour_ordinal(place));
             }
         }
+        ng_send(&g_net,racetimer,carpos,vel,heading,&g_ride,steer_filtered,race_state==2,&finish_place);
+
         /* Bank an authored event's result once, on the tick it finishes. */
         if (race_state != 2) career_recorded = 0;
         else if (!career_recorded) {
@@ -14849,6 +14882,7 @@ int main(int argc, char **argv) {
         g_dbg.masked_links = world.city.nmasked;
         g_dbg.navopen = world.city.mode == MODE_RACE_EVENT ? world.city.navopen : NULL;
         g_dbg.race = &world.city.race;
+        if (g_net.on) g_dbg.mode_request=g_dbg.race_start_request=g_dbg.race_stop_request=0;
         if (g_dbg.mode_request) {
             g_dbg.mode_request = 0;g_dbg.race_ai_choice=-1;
             world_race_stop(&world);
@@ -16056,6 +16090,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    ng_leave(&g_net);
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
