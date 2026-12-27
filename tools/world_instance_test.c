@@ -863,11 +863,12 @@ static void test_scenery_event_assembly(void) {
     assert(mkdir(root,0777)==0 || errno==EEXIST);
     unsigned char companion[1024],stream[4096],placements[5*64],ov[32]={0},groups[256];
     long clen=make_regions(companion,sizeof companion), glen=0;
-    const unsigned a[]={0,1,2}, b[]={1,3}, smoke[]={2};
+    const unsigned a[]={0,1,2}, b[]={1,3}, smoke[]={2}, career[]={3};
     glen+=fixture_group(groups+glen,"BARRIERS_7",a,3);
     glen+=fixture_group(groups+glen,"PLAYER_BARRIERS_8",b,2);
     glen+=fixture_group(groups+glen,"SMOKEABLE",smoke,1);
-    const unsigned rows[]={0,1,2,4},refs[]={1,2,2,1};
+    glen+=fixture_group(groups+glen,"BARRIERS_CAREER2",career,1);
+    const unsigned rows[]={0,1,2,4},refs[]={1,2,2,2};
     for(int i=0;i<4;i++){put_u16(ov+8*i,17);put_u16(ov+8*i+2,rows[i]);put_u16(ov+8*i+6,refs[i]);}
     clen=add_leaf(companion,clen,0x34107,ov,sizeof ov);
     clen=add_leaf(companion,clen,0x34108,groups,glen);
@@ -886,9 +887,9 @@ static void test_scenery_event_assembly(void) {
     assert(write_fixture_file(sp,stream,slen));
     const char *bundles[]={"STREAML4RA"};
     const struct {int event,count;unsigned rows;} cases[]={
-        {0,5,31},{-1,2,12},{7,4,15},{8,4,30},{-1,2,12}};
+        {0,5,31},{-1,2,12},{7,4,15},{8,4,30},{-4,3,28},{-3,2,12},{-1,2,12}};
     uint64_t identities[5]={0};
-    for(int i=0;i<5;i++){
+    for(unsigned i=0;i<sizeof cases/sizeof *cases;i++){
         N2Scene scene={0},vista={0};WInstStats stats;
         assert(world_instance_build_for_event(&scene,&vista,root,bundles,1,0,0,100,NULL,0,&stats,cases[i].event));
         assert(scene.count==cases[i].count && vista.count==0);
@@ -934,7 +935,7 @@ static void test_scenery_event_assembly(void) {
     free_scene(&scene);free_scene(&vista);
     memset(&scene,0,sizeof scene);memset(&vista,0,sizeof vista);
     /* Out-of-contract ids and corrupt tables still fail closed. */
-    assert(!world_instance_build_for_event(&scene,&vista,root,bundles,1,0,0,10,NULL,0,&stats,-2));
+    assert(!world_instance_build_for_event(&scene,&vista,root,bundles,1,0,0,10,NULL,0,&stats,-7));
     assert(!scene.count&&!vista.count);
     assert(!world_instance_build_for_event(&scene,&vista,root,bundles,1,0,0,10,NULL,0,&stats,65536));
     assert(!scene.count&&!vista.count);
