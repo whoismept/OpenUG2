@@ -52,6 +52,7 @@
 #include "shop_ui.h"
 #include "main_menu.h"
 #include "lap_records.h"
+#include "tournament.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
@@ -153,6 +154,8 @@ static char g_career_home[64];
 static float g_offer_pos[CAREER_OFFERS][3], g_offer_road[CAREER_OFFERS][2];   /* the marker, and the road beside it */
 static unsigned char *g_place_data; static long g_place_len;   /* the city's PathsFreeRoam.bin: its triggers */
 static int g_career_race_ev = -1;   /* the career event being raced, or -1 */
+static Tournament g_tour;           /* its standings when it runs over several races (URL) */
+static char g_tour_notice[64];
 static unsigned char *g_marker_data[8]; static long g_marker_len[8]; static int g_markers_loaded;
 static void career_offers_update(const char *dataroot, const Career *career, const World *world, const char *track) {
     if (!g_offer_dirty) return;
@@ -8118,7 +8121,7 @@ int main(int argc, char **argv) {
                 if (ai_race || world.city.race.active || race_state != 1) {
                     ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
                 }
-                g_career_race_ev = -1; career_race_live = 0;
+                g_career_race_ev = -1; career_race_live = 0; g_tour.races = 0;
                 if (quick_ev) quick_end = 2;
                 if (g_career_away) {   /* back to the city the race was offered in */
                     for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], g_career_home)) pending_track = k;
@@ -9464,6 +9467,7 @@ int main(int argc, char **argv) {
         if (shop_ui && shop_ui_take_race(shop_ui) && g_career_race_ev >= 0) {   /* Accept: the career race starts */
             int wi = -1, region = 0, slot = -1; const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             for (int i = 0; i < g_offer_n; i++) if (g_offer_ev[i] == g_career_race_ev) { wi = g_offer_world[i]; region = g_offer_region[i]; slot = i; }
+            tour_begin(&g_tour, x->ntrack, N_RACE_AI + 1); g_tour_notice[0] = 0;
             if (slot >= 0) {   /* where to go on driving afterwards: at the marker, facing the road */
                 memcpy(g_career_return_pos, g_offer_pos[slot], sizeof g_career_return_pos);
                 float rx = g_offer_road[slot][0] - g_offer_pos[slot][0], ry = g_offer_road[slot][1] - g_offer_pos[slot][1];
@@ -9496,8 +9500,22 @@ int main(int argc, char **argv) {
            beside the race's marker when the race ran in another region's scene */
         if (g_career_race_ev >= 0 && world.city.race.active) career_race_live = 1;   /* recording the result clears g_career_race_ev */
         if (!world.city.race.active && race_state == 1) career_race_live = 0;
-        if (career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded) {
-            career_race_live = 0;
+        int race_over = career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded;
+        if (race_over && g_tour.done < g_tour.races && g_career_race_ev >= 0) {   /* the tournament's next race, in the same scene */
+            const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
+            int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == x->track[g_tour.done]) wi = k;
+            int laps = x->laps[g_tour.done] > 0 ? x->laps[g_tour.done] : 2;
+            if (wi >= 0 && world_race_start_way(&world, troot, wi, laps, x->backward[g_tour.done]) > 0) {
+                race_place_on_grid(&world, &scene, carpos, &heading);
+                race_prepare_pending = 1; ai_race = 1; nai = 0;
+                race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
+                stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
+                career_recorded = 0; race_over = 0;
+                printf("Career: %s, race %d of %d on track %d, %d laps\n", x->name, g_tour.done + 1, g_tour.races, x->track[g_tour.done], laps);
+            } else printf("Career: %s, race %d could not start\n", x->name, g_tour.done + 1);
+        }
+        if (race_over) {
+            career_race_live = 0; g_tour.races = 0;
             world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1);
             ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
             g_career_race_ev = -1;
@@ -10645,11 +10663,36 @@ int main(int argc, char **argv) {
             race_state = 2;
         }
 
+        /* A tournament: who crosses the line when, and the points as the player does. */
+        int tour_open = 0;   /* races of it are still to come: nothing to bank yet */
+        if (g_tour.races && ai_race && race_state >= 1 && !career_recorded) {
+            for (int k = 0; k < nai && race_state == 1; k++) if (race_drivers[k].progress.finished) tour_crossed(&g_tour, k + 1);
+            if (race_state == 2) {
+                float progress[TOUR_CARS] = {0};
+                g_tour.cars = nai + 1 < TOUR_CARS ? nai + 1 : TOUR_CARS;
+                for (int k = 0; k < nai && k + 1 < TOUR_CARS; k++) {
+                    if (race_drivers[k].progress.finished) tour_crossed(&g_tour, k + 1);   /* those already counted ahead of the player */
+                    progress[k + 1] = world_race_progress_value(&race_drivers[k].progress, ais[k].pos[0], ais[k].pos[1]);
+                }
+                if (!world.city.race.failed) tour_crossed(&g_tour, 0);
+                tour_score(&g_tour, progress);
+                int place = tour_place(&g_tour, 0);
+                tour_open = g_tour.done < g_tour.races;
+                if (tour_open) snprintf(g_tour_notice, sizeof g_tour_notice, "Race %d of %d: %d%s, %d points", g_tour.done, g_tour.races,
+                                        g_tour.last[0], tour_ordinal(g_tour.last[0]), g_tour.points[0]);
+                else {
+                    snprintf(g_tour_notice, sizeof g_tour_notice, "Tournament: %d%s, %d points", place, tour_ordinal(place), g_tour.points[0]);
+                    finish_place = place;   /* the event is won by the standings */
+                }
+                printf("Career: race %d of %d, place %d; %d points, %d%s in the standings\n", g_tour.done, g_tour.races,
+                       g_tour.last[0], g_tour.points[0], place, tour_ordinal(place));
+            }
+        }
         /* Bank an authored event's result once, on the tick it finishes. */
         if (race_state != 2) career_recorded = 0;
         else if (!career_recorded) {
             career_recorded = 1; career_pay = 0;
-            if (career_on && world.city.race.active && !quick_ev) {
+            if (!tour_open && career_on && world.city.race.active && !quick_ev) {
                 int pay = career_race_result(&career, world.city.ev[world.city.race.ev].id,
                     world.city.race.kind, finish_place, world.city.race.failed);
                 if (finish_place == 1 && !world.city.race.failed) {   /* a win counts for one career event (SHOP-03) */
@@ -13346,7 +13389,8 @@ int main(int argc, char **argv) {
                 hs.opponent_xy=rival_xy;hs.opponent_n=rivals;
             }
             hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
-                      !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":shop_notice;
+                      !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":
+                      hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
