@@ -12662,6 +12662,7 @@ int main(int argc, char **argv) {
         }
         if (airport.active && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui)) {
             intro_view = 1;
+            frame_policy.hud_blocked = 1;   /* a scene, like the race intro: no HUD over it */
             nis_scene_camera_sample(&airport.camera, fmaxf(0, airport.tick - 1 + render_alpha), NULL, &intro_pose);
         }
 
