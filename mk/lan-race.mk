@@ -20,3 +20,5 @@ build/lan_peer$(EXEEXT): tools/lan_peer.c $(LAN_SRC) src/lan.h
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/lan_peer.c $(LAN_SRC) -o $@ -lm $(SDL_LIBS)
 lan-peer: build/lan_peer$(EXEEXT)
 .PHONY: lan-test lan-socket-test lan-peer
+
+HDRS += src/host_countdown.h src/host_countdown_lan.h

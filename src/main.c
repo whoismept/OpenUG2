@@ -20,6 +20,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include "host_countdown.h"
 #include <assert.h>
 #include <time.h>
 #include <limits.h>
@@ -57,6 +58,7 @@
 #include "garage.h"
 #include "camera.h"
 #include "lan_race.h"
+#include "host_countdown_lan.h"
 static NetRace g_net;
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
@@ -7602,10 +7604,12 @@ int main(int argc, char **argv) {
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
+    HostCountdown countdown = {0};
     int camera_history_mode=-1;
     int heat_ticks=0,heat_running=0;
     char heat_context[160]={0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
+    countdown.ready = host_countdown_lan_ready; countdown.ready_user = &g_net;
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
     int pause_cursor = SDL_ENABLE;
@@ -7618,10 +7622,10 @@ int main(int argc, char **argv) {
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
         double frame_seconds=(resident_frame_counter-sim_counter)/sim_frequency;
         sim_counter=resident_frame_counter;
+        if (!ng_update(&g_net,carname,trackname,world.city.race.active?&world.city.ev[world.city.race.ev]:NULL,world.city.race.maxlaps)) {final_status=1;running=0;break;}
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
         int pause_frame = pause_menu_is_open(pause_menu);
-        if (!ng_update(&g_net,carname,trackname,world.city.race.active?&world.city.ev[world.city.race.ev]:NULL,world.city.race.maxlaps)) {final_status=1;running=0;break;}
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -8152,6 +8156,10 @@ int main(int argc, char **argv) {
         }
         if (pause_frame) frame_scale = 0;
 
+        if (g_net.on && (pending_car>=0 || pending_track>=0)) {
+            fprintf(stderr,"lan: leave the session before changing car or track\n");
+            ng_leave(&g_net);final_status=1;running=0;break;
+        }
 #ifdef OPENUG2_MENU
         if (frontend_open) {
             const Uint8 *fks = SDL_GetKeyboardState(NULL);
@@ -8180,10 +8188,6 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
-        if (g_net.on && (pending_car>=0 || pending_track>=0)) {
-            fprintf(stderr,"lan: leave the session before changing car or track\n");
-            ng_leave(&g_net);final_status=1;running=0;break;
-        }
         if (pending_car >= 0) {
             sim_reset=1;
             int requested = pending_car;
@@ -8877,7 +8881,8 @@ int main(int argc, char **argv) {
             heatmap_clear(&g_dbg.heatmap);heat_ticks=0;g_dbg.heat_clear=0;
             snprintf(heat_context,sizeof heat_context,"%s",heat_current);
         }
-        if(race_prepare_pending && race_state==0 && !resident_job && !candidate_resident && ng_field_ready(&g_net)) {
+        if (ng_field_ready(&g_net)) {
+        if(race_prepare_pending && race_state==0 && !resident_job && !candidate_resident) {
             sim_reset=1;drag_shift=drag_change=0;race_prepare_pending=0;g_dbg.race_error[0]=0;
             if(!race_place_on_grid(&world,&scene,carpos,&heading)) {
                 snprintf(g_dbg.race_error,sizeof g_dbg.race_error,"This course has no usable starting grid in the loaded area.");
@@ -8923,15 +8928,15 @@ int main(int argc, char **argv) {
                     memcpy(ais,ai_templates,sizeof ai_templates);
                     nai=ai_traffic_spawn(&roam_roads,&traffic_world,ais,traffic_routes,carpos,heading);
                 } else {
+                    player.head=world.city.race.grid_named && !event->info.downhill?
+                        player.head:ai_course_heading(&aipath,player.pos);
+                    if (ng_bind(&g_net,&player,ais,&scene,event)) nai=1;
                     if(quick_ev) {   /* the whole field was placed; those beyond the chosen number stay away */
                         int field=quick_race.opponents[event->info.kind==N2_RACE_URL]+1;
                         if(nai>field)nai=field;
                         printf("Quick Race: %d opponents, difficulty %d, catch up %d, %d laps, traffic %d\n",nai,
                             quick_race.difficulty,quick_race.catch_up,world.city.race.maxlaps,quick_race.traffic);
                     }
-                    player.head=world.city.race.grid_named && !event->info.downhill?
-                        player.head:ai_course_heading(&aipath,player.pos);
-                    if (ng_bind(&g_net,&player,ais,&scene,event)) nai=1;
                     memcpy(carpos,player.pos,sizeof player.pos);
                     heading=player.head;
                     drag_gear=(PhysManual){.gear=1,.rpm=g_vehicle_source_valid?g_vehicle_source.idle_rpm:800};drag_line=(AiDrive){0};
@@ -8962,6 +8967,7 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+        }
         }
         if(!ai_race || !world.city.race.active)race_traffic_count=0;
         traffic_world.ambient_only=ai_race && world.city.race.active;
@@ -9017,6 +9023,7 @@ int main(int argc, char **argv) {
         }
         if(g_dbg.race_log_flush){g_dbg.race_log_flush=0;race_log_flush(&race_log);}
         if(g_dbg.race_log_stop){g_dbg.race_log_stop=0;race_log_stop(&race_log);}
+        int motion_suspended = pause_frame;
         int heat_active=g_dbg.heat_record && race_state==1 &&
                         !sstatic && !capture_policy.freeze_motion;
         if(heat_active != heat_running) {
@@ -9028,11 +9035,11 @@ int main(int argc, char **argv) {
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
         /* Drop paused wall time rather than simulating it when the menu closes. */
-        if (pause_frame) sim_clock = (PhysClock){0};
-        int sim_steps=pause_frame?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
-        sim_steps=ng_steps(&g_net,race_state,racetimer,&sim_clock,sim_steps);
+        if (motion_suspended) sim_clock = (PhysClock){0};
+        int sim_steps=motion_suspended?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
         int stage1_active=g_stage1_requested &&
             !(world.city.race.active && (world.city.race.kind==N2_RACE_DRAG || world.city.race.kind==N2_RACE_DRIFT));
+        sim_steps=ng_steps(&g_net,race_state,racetimer,&sim_clock,sim_steps);
         g_dbg.perf_stock_drivetrain=stage1_active;
         static int stage1_previous=-1;
         if(g_stage1_requested && stage1_active!=stage1_previous) {
@@ -10623,8 +10630,7 @@ int main(int argc, char **argv) {
             }
         }
         /* race state machine: countdown -> racing -> finished */
-        racetimer++;
-        if (race_state == 0 && !race_prepare_pending && ng_go(&g_net,&racetimer,COUNTDOWN)) {
+        if (host_countdown_step(&countdown, &racetimer, race_state == 0 && !race_prepare_pending, COUNTDOWN)) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
         }
