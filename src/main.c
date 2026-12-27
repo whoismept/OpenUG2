@@ -205,7 +205,7 @@ static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage 
 static void career_offers_update(const char *dataroot, const Career *career, const World *world, const char *track) {
     if (!g_offer_dirty) return;
     if (!g_career_home[0] && track) snprintf(g_career_home, sizeof g_career_home, "%s", track);
-    if (track && strcmp(track, g_career_home)) { g_offer_n = 0; return; }   /* offers live in the free-roam city only */
+    if (track && strcmp(track, g_career_home)) { g_offer_n = g_star_n = 0; return; }   /* offers live in the free-roam city only */
     g_offer_dirty = 0; g_offer_n = 0;
     if (!g_career_data_ok || !career) return;
     if (!g_chal_read) { g_chal_read = 1; if (!challenge_read(g_gdata, g_glen, &g_chal)) printf("Career: no timed drives in the data\n"); }
@@ -9884,14 +9884,14 @@ int main(int argc, char **argv) {
             static char notice[64];
             shop_notice = SDL_GetTicks() < g_mail_notice_until ? g_mail_notice : NULL;
             if (shop_near >= 0 && !shop_ui_is_open(shop_ui)) {
-                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP TO ENTER %s",
+                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "Enter Race key: %s" : "Stop to enter: %s",
                          shop_kinds[shop_sites[shop_near].kind].label);
                 shop_notice = notice;
             } else if (g_star_near >= 0 && !shop_ui_is_open(shop_ui)) {
-                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP FOR THE CALL: %s", g_chal.c[g_star[g_star_near]].type == CHALLENGE_SHOWCASE ? "PHOTOGRAPHER" : "UNIQUE PART");
+                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "Enter Race key: %s" : "Stop for the call: %s", g_chal.c[g_star[g_star_near]].type == CHALLENGE_SHOWCASE ? "photographer" : "unique part");
                 shop_notice = notice;
             } else if (race_near >= 0 && race_near < g_offer_n && !shop_ui_is_open(shop_ui)) {
-                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %.40s" : "STOP TO ENTER %.40s",
+                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "Enter Race key: %.40s" : "Stop to enter: %.40s",
                          world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
                 shop_notice = notice;
             }
@@ -10225,7 +10225,7 @@ int main(int argc, char **argv) {
             } else g_sponsor_ask = 1;   /* back to the list */
             g_sponsor_pick = -1;
         }
-        if (career_on && g_roam_mail && g_run < 0 && !career_on_loan(&career) && !shop_ui_is_open(shop_ui) && !pause_menu_is_open(pause_menu) && fabsf(g_dbg.kmh) < 3.0f) {
+        if (career_on && g_roam_mail && g_run < 0 && g_unique_open < 0 && g_star_near < 0 && race_near < 0 && shop_near < 0 && !career_on_loan(&career) && !shop_ui_is_open(shop_ui) && !pause_menu_is_open(pause_menu) && fabsf(g_dbg.kmh) < 3.0f) {
             /* at the first standstill; left without one, again at the next after driving on */
             int due = g_sponsor_ask ? career_sponsor_due(&career) : 0;
             if (due) {
@@ -14250,7 +14250,7 @@ int main(int argc, char **argv) {
                 hs.opponent_xy=rival_xy;hs.opponent_n=rivals;
             }
             hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
-                      !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":
+                      !hs.racing && outrun_offer>=0?"Enter Race key: Outrun":
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS + CHALLENGES + 1];
