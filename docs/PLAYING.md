@@ -57,6 +57,20 @@ Main Menu entries are shown dimmed until their modes exist. Escape goes back; on
 **Quit to Main Menu** in the pause menu, and Quit Game in a shop, come back here.
 `--no-menu` starts straight in free roam.
 
+## Player profiles
+
+Profile Manager on the Main Menu creates, loads and deletes named profiles. Career's
+Load Career opens the same chooser. Type a name and press Enter, or use the authored
+keyboard with the arrows and Done. Load a profile before starting or resuming its career.
+Each new profile keeps its career, garage, customized cars, controls and best laps separately.
+
+Player uses the existing saves and controls in their original locations, so an older
+version still finds them. The last successfully selected profile is loaded at startup when its files are readable. To delete another profile,
+load a different one first, then choose Delete and answer Yes; No is selected initially.
+Player is retained for compatibility. A profile with unreadable saves cannot be loaded
+or deleted through the menu. Names use up to 15 printable ASCII characters; Windows
+device names and names differing only in letter case are refused.
+
 ## Pick a car or start a race
 
 With no track option, OpenUG2 starts in free roam on `STREAML4RA`, after the main
@@ -101,6 +115,13 @@ region with `--track`. For a closed-loop path directly, use
   `--lighting modern` switches to the per-pixel beams with shadows.
 - `--help` shows the command syntax. Select a single region for driving.
   `--track ALL` is a diagnostic mode.
+
+## Continue from a save of the original game
+
+`./nfsu2 DATA --import-save FILE` starts a career with the money and bought cars of a PC save.
+The game keeps it in the Windows user folder, in `AppData/Local/NFS Underground 2/NAME/NAME`. Race
+results, parts and paint do not come over. The save itself is only read. An existing OpenUG2 career
+is never replaced: move `career.sav` and `garage.sav` away first. Use the option once.
 
 ## More controls
 
