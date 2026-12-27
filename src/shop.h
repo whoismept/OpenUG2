@@ -447,10 +447,13 @@ static int shop_perf_price(const ShopPriceBook *b, int cat, int level) {
     return sum;
 }
 
-/* Level (0..7) of the first catalogue part of `type` named `name` (case-insensitive), or -1. */
-static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
-    const unsigned char *pool = NULL, *rec = NULL; long npool = 0, nrec = 0;
-    for (long p = 0; d && p + 8 <= len;) {   /* the catalogue container's two leaves */
+/* The part catalogue of GLOBALB (0x80034602). Rows (0x34604) of 14 bytes: u32 name hash, u8 type +4, level in the
+ * top three bits of +5, u16 name offset / 4 +8 into the pool (0x34606), u16 +10 index of its attributes in 0x3460C
+ * (0xffff none): there a count and that many u16 indices of (key hash, value) pairs in 0x34605. */
+typedef struct { const unsigned char *pool, *rec, *pair, *list; long npool, nrec, npair, nlist; } ShopCatalog;
+static int shop_catalog_open(const unsigned char *d, long len, ShopCatalog *c) {
+    memset(c, 0, sizeof *c);
+    for (long p = 0; d && p + 8 <= len;) {
         uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
@@ -458,24 +461,75 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
             for (long q = s; q + 8 <= e;) {
                 uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
                 if (q + 8 + (long)z2 > e) break;
-                if (t2 == 0x34606u) { pool = d + q + 8; npool = z2; }
-                if (t2 == 0x34604u) { rec = d + q + 8; nrec = z2; }
+                if (t2 == 0x34606u) { c->pool = d + q + 8; c->npool = z2; }
+                if (t2 == 0x34604u) { c->rec = d + q + 8; c->nrec = z2; }
+                if (t2 == 0x34605u) { c->pair = d + q + 8; c->npair = z2; }
+                if (t2 == 0x3460Cu) { c->list = d + q + 8; c->nlist = z2; }
                 q += 8 + (long)z2;
             }
             break;
         }
         p = e;
     }
-    if (!pool || !rec || !name) return -1;
-    for (long r = 0; r + 14 <= nrec; r += 14) {
-        if (rec[r + 4] != type) continue;
-        long o = (long)(rec[r + 8] | rec[r + 9] << 8) * 4;
-        if (o >= npool) continue;
-        const char *s = (const char *)pool + o; size_t k = 0;
-        while (o + (long)k < npool && s[k] && name[k] && toupper((unsigned char)s[k]) == toupper((unsigned char)name[k])) k++;
-        if (o + (long)k < npool && !s[k] && !name[k]) return rec[r + 5] >> 5;
+    return c->pool && c->rec;
+}
+static const char *shop_catalog_name(const ShopCatalog *c, long row) {
+    long o = (long)(c->rec[row + 8] | c->rec[row + 9] << 8) * 4;
+    return o < c->npool && memchr(c->pool + o, 0, (size_t)(c->npool - o)) ? (const char *)c->pool + o : NULL;
+}
+static int shop_catalog_attribute(const ShopCatalog *c, long row, const char *key, uint32_t *value) {
+    long at = (long)(c->rec[row + 10] | c->rec[row + 11] << 8);
+    if (at == 0xffff || !c->pair || !c->list || 2 * at + 2 > c->nlist) return 0;
+    uint32_t want = shop_hash(key); int n = c->list[2 * at] | c->list[2 * at + 1] << 8;
+    for (int k = 1; k <= n && 2 * (at + k) + 2 <= c->nlist; k++) {
+        long p = 8L * (c->list[2 * (at + k)] | c->list[2 * (at + k) + 1] << 8);
+        if (p + 8 <= c->npair && shop_rd_u32(c->pair + p) == want) { *value = shop_rd_u32(c->pair + p + 4); return 1; }
+    }
+    return 0;
+}
+static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
+    ShopCatalog c;
+    if (!shop_catalog_open(d, len, &c) || !name) return -1;
+    for (long r = 0; r + 14 <= c.nrec; r += 14) {
+        const char *s = c.rec[r + 4] == type ? shop_catalog_name(&c, r) : NULL; size_t k = 0;
+        while (s && s[k] && name[k] && toupper((unsigned char)s[k]) == toupper((unsigned char)name[k])) k++;
+        if (s && !s[k] && !name[k]) return c.rec[r + 5] >> 5;
     }
     return -1;
+}
+/* A colour of the catalogue. Paints are type 48 with the finish as their brand attribute: GLOSS (60, level 1),
+ * METAL (60, level 2), PEARL (30, level 3), RIM (10 + 20 + 30 of levels 1 to 3), CALIPER, HOSE, MUFFLER; neon is
+ * type 54. RGB as stored, 0..255. */
+enum { SHOP_CAT_PAINT = 48, SHOP_CAT_NEON = 54 };
+typedef struct { uint32_t hash; char name[24]; int level; unsigned char rgb[3]; } ShopColour;
+static int shop_catalog_colour(const ShopCatalog *c, long row, ShopColour *out) {
+    uint32_t v[3]; const char *name = shop_catalog_name(c, row);
+    if (!shop_catalog_attribute(c, row, "RED", &v[0]) || !shop_catalog_attribute(c, row, "GREEN", &v[1]) ||
+        !shop_catalog_attribute(c, row, "BLUE", &v[2]) || v[0] > 255 || v[1] > 255 || v[2] > 255) return 0;
+    out->hash = shop_rd_u32(c->rec + row); out->level = c->rec[row + 5] >> 5;
+    size_t n = 0; for (; name && name[n] && n + 1 < sizeof out->name; n++) out->name[n] = name[n];
+    out->name[n] = 0;
+    for (int k = 0; k < 3; k++) out->rgb[k] = (unsigned char)v[k];
+    return 1;
+}
+/* The colours of one type and, with `brand`, one finish, in the order of the catalogue. Returns how many. */
+static int shop_catalog_colours(const unsigned char *d, long len, int type, const char *brand, ShopColour *out, int cap) {
+    ShopCatalog c; int n = 0;
+    if (!shop_catalog_open(d, len, &c)) return 0;
+    for (long r = 0; r + 14 <= c.nrec && n < cap; r += 14) {
+        uint32_t b = 0;
+        if (c.rec[r + 4] != type || (brand && (!shop_catalog_attribute(&c, r, "BRAND_NAME", &b) || b != shop_hash(brand)))) continue;
+        n += shop_catalog_colour(&c, r, &out[n]);
+    }
+    return n;
+}
+/* The colour with this name hash, as presets and car records refer to paints. */
+static int shop_catalog_find_colour(const unsigned char *d, long len, uint32_t hash, ShopColour *out) {
+    ShopCatalog c;
+    if (!hash || !shop_catalog_open(d, len, &c)) return 0;
+    for (long r = 0; r + 14 <= c.nrec; r += 14)
+        if (shop_rd_u32(c.rec + r) == hash && c.rec[r + 4] == SHOP_CAT_PAINT) return shop_catalog_colour(&c, r, out);
+    return 0;
 }
 
 /* ---- career progress and part unlocks (PROVENANCE SHOP-03) ---------------------------------- *

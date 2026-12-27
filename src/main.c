@@ -112,6 +112,15 @@ static void shop_prices_load(const char *dataroot) {
 static int shop_retail(int price, int fallback) { return price >= 0 ? price : fallback; }
 /* A group's level-1 price: the body pieces' own styles are not tied to retail levels yet (SHOP-02). */
 static int shop_group_l1(int group, int fallback) { return shop_retail(shop_group_price(&g_prices, group, 1), fallback); }
+/* Catalogue paints over 255 come out too dark: a white Peugeot in the PC game's Car Specialties shop measures 205 on
+   its body where ours, in the catalogue's whitest metallic (240), measured 150. 1.37 would match that paint and 1.7
+   the whitest gloss (190); which one the frame shows is not known. */
+#define PAINT_GAIN 1.5f
+/* The paint a car leaves the factory in: the first of the two paint names of its 0x34600 record (+0x84C, +0x850). */
+static int car_factory_colour(const char *car, ShopColour *out) {
+    long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
+    return at >= 0 && at + 0x854 <= g_glen && shop_catalog_find_colour(g_gdata, g_glen, n2_u32(g_gdata + at + 0x84C), out);
+}
 /* The stored Cost of a car (its 0x34600 record, +0x87C), or -1. */
 static int shop_car_cost(const char *car) {
     long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
@@ -374,14 +383,25 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_NEON");
         m->cat[m->ncat - 1].cam = SCAM_NEON;
         shop_colour_item(m, "No Neon", NULL, SHOP_DO_NEON, 0, 0, 0, 0, 0);
-        static const struct { const char *n; float c[3]; } neon[] = {
+        static const struct { const char *n; float c[3]; } neon[] = {   /* without the catalogue */
             {"Blue",{.15f,.45f,1}}, {"Green",{.15f,1,.3f}}, {"Red",{1,.1f,.1f}}, {"Purple",{.6f,.2f,1}},
             {"Pink",{1,.3f,.75f}}, {"White",{.9f,.9f,1}}, {"Yellow",{1,.85f,.15f}}, {"Orange",{1,.45f,.08f}} };
-        for (int i = 0; i < (int)(sizeof neon / sizeof *neon); i++) {
-            int lv = shop_catalog_level(g_gdata, g_glen, 54, neon[i].n);   /* NEON: BLUE GREEN RED level 1, the rest 2 */
+        ShopColour tube[32]; int ntube = shop_catalog_colours(g_gdata, g_glen, SHOP_CAT_NEON, NULL, tube, 32), shown = 0;
+        for (int i = 0; i < ntube; i++) {
+            const ShopColour *c = &tube[i]; int peak = c->rgb[0] > c->rgb[1] ? c->rgb[0] : c->rgb[1];
+            if (c->rgb[2] > peak) peak = c->rgb[2];
+            if (!peak || c->level < 1 || c->level > 2) continue;   /* the row "no neon"; level 3 pulses, which ours do not */
+            snprintf(label, sizeof label, "%s", c->name);
+            for (int k = 1; label[k]; k++) label[k] = (char)tolower((unsigned char)label[k]);
+            ShopItem *it = shop_colour_item(m, label, "NEON/%s", SHOP_DO_NEON, ++shown, (float)c->rgb[0] / (float)peak,
+                                            (float)c->rgb[1] / (float)peak, (float)c->rgb[2] / (float)peak,
+                                            shop_retail(shop_group_price(&g_prices, 25, c->level), shop_price(SHOP_DO_NEON, 0)));
+            shop_lock(it, 25, c->level);
+            if (it) snprintf(it->icon, sizeof it->icon, "NEON_COLOR%d", shown);
+        }
+        for (int i = 0; !shown && i < (int)(sizeof neon / sizeof *neon); i++) {
             ShopItem *it = shop_colour_item(m, neon[i].n, "NEON/%s", SHOP_DO_NEON, i + 1, neon[i].c[0], neon[i].c[1], neon[i].c[2],
-                                            shop_retail(shop_group_price(&g_prices, 25, lv >= 1 && lv <= 3 ? lv : 2), shop_price(SHOP_DO_NEON, 0)));
-            shop_lock(it, 25, lv >= 1 && lv <= 3 ? lv : 2);
+                                            shop_retail(shop_group_price(&g_prices, 25, 2), shop_price(SHOP_DO_NEON, 0)));
             if (it) snprintf(it->icon, sizeof it->icon, "NEON_COLOR%d", i + 1);
         }
         spec_category(m, "Headlights", "VISUAL_PART_HEAD_LIGHT_", SPEC_HEADLIGHT, 9, spec_headlight_name, spec_level_one);
@@ -391,27 +411,54 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                       spec_purge_name, spec_level_purge);
         spec_category(m, "Window Tint", "VISUAL_PART_WINDOW_TINT", SPEC_TINT, SPEC_TINTS, spec_tint_name, spec_level_tint);
     } else if (kind == SHOP_GRAPHICS) {
-        shop_menu_category(m, "Paint");
-        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
-        m->cat[m->ncat - 1].cam = SCAM_BASE_PAINT;
-        shop_colour_item(m, "Stock", NULL, SHOP_DO_PAINT, 0, 0, 0, 0, 0);
-        static const struct { const char *n; float c[3]; } paint[] = {
-            {"Red",{.70f,.05f,.05f}}, {"Blue",{.05f,.10f,.60f}}, {"Black",{.02f,.02f,.03f}}, {"Silver",{.60f,.62f,.66f}},
-            {"White",{.85f,.86f,.88f}}, {"Yellow",{.85f,.65f,.05f}}, {"Orange",{.85f,.30f,.03f}}, {"Green",{.05f,.40f,.12f}},
-            {"Purple",{.30f,.06f,.45f}}, {"Gunmetal",{.18f,.19f,.22f}} };
-        for (int i = 0; i < (int)(sizeof paint / sizeof *paint); i++)
-            shop_lock(shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2],
-                             shop_group_l1(37, shop_price(SHOP_DO_PAINT, 0))), 37, 1);   /* gloss */
+        /* the retail finishes, 60 + 60 + 30 colours on the 60 swatches of UI_Paint.fng; the car's own factory
+           colour is among them and costs nothing */
+        static const struct { const char *title, *brand; int group; } finish[3] = {
+            { "Gloss", "GLOSS", 37 }, { "Metallic", "METAL", 38 }, { "Pearlescent", "PEARL", 39 } };
+        ShopColour colour[60], own; int have_own = car_factory_colour(g_dbg.car_name, &own), painted = 0;
+        for (int f = 0; f < 3; f++) {
+            int n = shop_catalog_colours(g_gdata, g_glen, SHOP_CAT_PAINT, finish[f].brand, colour, 60);
+            if (!n) continue;
+            painted += n;
+            shop_menu_category(m, finish[f].title);
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
+            m->cat[m->ncat - 1].cam = SCAM_BASE_PAINT;
+            for (int i = 0; i < n; i++) {
+                int stock = have_own && colour[i].hash == own.hash;
+                snprintf(label, sizeof label, stock ? "%s %d (Stock)" : "%s %d", finish[f].title, i + 1);
+                snprintf(key, sizeof key, "PAINT/%s", colour[i].name[0] ? colour[i].name : label);
+                for (char *q = key; *q; q++) if (*q == ' ') *q = '_';
+                int price = stock ? 0 : shop_retail(shop_group_price(&g_prices, finish[f].group, colour[i].level), shop_price(SHOP_DO_PAINT, 0));
+                ShopItem *it = shop_menu_item(m, label, stock ? "" : key, SHOP_DO_PAINT, stock ? 0 : i + 1, 0, price);
+                if (it) for (int k = 0; k < 3; k++) it->rgb[k] = (float)colour[i].rgb[k] / 255.0f;
+                shop_lock(it, finish[f].group, colour[i].level);
+            }
+        }
+        if (!painted) {   /* no catalogue: a few colours of our own */
+            shop_menu_category(m, "Paint");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_PAINT");
+            m->cat[m->ncat - 1].cam = SCAM_BASE_PAINT;
+            shop_colour_item(m, "Stock", NULL, SHOP_DO_PAINT, 0, .7f, .7f, .75f, 0);
+            static const struct { const char *n; float c[3]; } paint[] = {
+                {"Red",{.70f,.05f,.05f}}, {"Blue",{.05f,.10f,.60f}}, {"Black",{.02f,.02f,.03f}},
+                {"White",{.85f,.86f,.88f}}, {"Yellow",{.85f,.65f,.05f}}, {"Green",{.05f,.40f,.12f}} };
+            for (int i = 0; i < (int)(sizeof paint / sizeof *paint); i++)
+                shop_colour_item(m, paint[i].n, "PAINT/%s", SHOP_DO_PAINT, i + 1, paint[i].c[0], paint[i].c[1], paint[i].c[2], shop_price(SHOP_DO_PAINT, 0));
+        }
         shop_menu_category(m, "Paint Rims");
         shop_set_icon(m->cat[m->ncat - 1].icon, "PAINT_MOD_PART_RIMS");
         m->cat[m->ncat - 1].cam = SCAM_PAINT_RIM;
-        shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, 0, 0, 0, 0);
-        static const struct { const char *n; float c[3]; } rim[] = {
-            {"Chrome",{.85f,.88f,.92f}}, {"Gunmetal",{.30f,.32f,.36f}}, {"Black",{.05f,.05f,.06f}},
-            {"White",{.92f,.92f,.94f}}, {"Gold",{.80f,.62f,.20f}}, {"Red",{.70f,.06f,.06f}} };
-        for (int i = 0; i < (int)(sizeof rim / sizeof *rim); i++)
-            shop_lock(shop_colour_item(m, rim[i].n, "RIMPAINT/%s", SHOP_DO_RIMPAINT, i + 1, rim[i].c[0], rim[i].c[1], rim[i].c[2],
-                             shop_group_l1(77, shop_price(SHOP_DO_RIMPAINT, 0))), 77, 1);
+        int nrim = shop_catalog_colours(g_gdata, g_glen, SHOP_CAT_PAINT, "RIM", colour, 60);
+        if (!nrim) shop_colour_item(m, "Stock", NULL, SHOP_DO_RIMPAINT, 0, .5f, .5f, .5f, 0);
+        for (int i = 0; i < nrim; i++) {   /* the first, 128 128 128, leaves a rim as it is */
+            snprintf(label, sizeof label, i ? "Rim colour %d" : "Stock", i + 1);
+            snprintf(key, sizeof key, "RIMPAINT/%s", colour[i].name);
+            for (char *q = key; *q; q++) if (*q == ' ') *q = '_';
+            ShopItem *it = shop_menu_item(m, label, i ? key : "", SHOP_DO_RIMPAINT, i, 0,
+                                          i ? shop_retail(shop_group_price(&g_prices, 77, colour[i].level), shop_price(SHOP_DO_RIMPAINT, 0)) : 0);
+            if (it) for (int k = 0; k < 3; k++) it->rgb[k] = (float)colour[i].rgb[k] / 255.0f;
+            shop_lock(it, 77, colour[i].level);
+        }
         shop_menu_category(m, "Vinyls");
         shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
         m->cat[m->ncat - 1].cam = SCAM_VINYL_LAYER0;
@@ -1264,7 +1311,7 @@ static void load_traffic_visuals(const char *dataroot, char names[][64], int cou
         if(visual[k].stock_wheel<0)
             wheels[k]=make_wheel(visual[k].profile.wheel_r,
                 fmaxf(0.04f,0.5f*visual[k].profile.wheel_w));
-        printf("free-roam %s visual %d: %s (%d meshes)\n",kind,k,name,visual[k].nmesh);
+        printf("%s visual %d: %s (%d meshes)\n",kind,k,name,visual[k].nmesh);
         free(visual[k].data);visual[k].data=NULL;
         free(visual[k].texdata);visual[k].texdata=NULL;
         free(visual[k].globaltpk.blk);visual[k].globaltpk.blk=NULL;
@@ -1295,13 +1342,13 @@ static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const Vehi
 
 /* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40), by the hash of their name: the
    rivals with cars of their own are CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35, ... */
-static int preset_car(uint32_t hash,char out[64]) {
+static int preset_car(uint32_t hash,char out[64],uint32_t *paint) {
     for(long p=0;g_gdata && p+8<=g_glen;) {
         uint32_t tag=n2_u32(g_gdata+p),size=n2_u32(g_gdata+p+4);
         if((uint64_t)size>(uint64_t)(g_glen-p-8))break;
         if(tag==0x30220u)for(long r=p+8;r+824<=p+8+(long)size;r+=824) {
             char name[33]={0};memcpy(name,g_gdata+r+40,32);
-            if(name[0] && shop_hash(name)==hash){memcpy(out,g_gdata+r+8,32);out[32]=0;return out[0]!=0;}
+            if(name[0] && shop_hash(name)==hash){memcpy(out,g_gdata+r+8,32);out[32]=0;if(paint)*paint=n2_u32(g_gdata+r+328);return out[0]!=0;}
         }
         p+=8+(long)size;
     }
@@ -1313,11 +1360,20 @@ static int preset_car(uint32_t hash,char out[64]) {
    slot stays loaded. */
 static void load_event_cars(const char *dataroot,char names[][64],int nnames,const char *player_car,
         const RaceAiSourceEvent *event,int suv,int field,unsigned seed,
-        CarSwitchCandidate *visual,GpuMesh *wheels,char loaded[][64]) {
+        CarSwitchCandidate *visual,GpuMesh *wheels,char loaded[][64],float paint[][3]) {
     int used[256]={0};if(nnames>256)nnames=256;
+    static ShopColour colour[120];
+    int gloss=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"GLOSS",colour,60);
+    int colours=gloss+shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"METAL",colour+gloss,60);
     for(int k=0;k<field;k++) {
-        char want[64]="";
-        if(!event || k>=event->count || !preset_car(event->driver[k].preset_hash,want)) {
+        char want[64]="";uint32_t preset_paint=0;ShopColour own;
+        int named=event && k<event->count && preset_car(event->driver[k].preset_hash,want,&preset_paint);
+        if(!named || !shop_catalog_find_colour(g_gdata,g_glen,preset_paint,&own)) {   /* any gloss or metallic paint */
+            if(colours)own=colour[(seed*37u+(unsigned)k*53u)%(unsigned)colours];
+            else {own=(ShopColour){0};own.rgb[k%3]=216;own.rgb[(k+1)%3]=64;}
+        }
+        for(int c=0;c<3;c++)paint[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
+        if(!named) {
             want[0]=0;
             for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
                 int start=nnames?(int)((seed+(unsigned)k*7919u)%(unsigned)nnames):0;
@@ -1339,6 +1395,14 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
         load_traffic_visuals(dataroot,&want,1,visual+k,wheels+k,1,"opponent");
         if(visual[k].gpu)snprintf(loaded[k],64,"%s",want);
     }
+}
+
+/* The roaming racers wear their models' factory colours; names as load_traffic_visuals spreads them. */
+static void roam_racer_paint(const char *dataroot,char names[][64],int count) {
+    ShopColour own;shop_prices_load(dataroot);
+    for(int k=N_AI;k<N_ROAM_VISUALS && count;k++)
+        if(car_factory_colour(names[(k-N_AI)*count/(N_ROAM_VISUALS-N_AI)],&own))
+            for(int c=0;c<3;c++)g_ai_visual_colour[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
 }
 
 static int car_body_metrics(const N2Scene *car, float bb[6], float bloom[4][4]) {
@@ -6359,7 +6423,7 @@ int main(int argc, char **argv) {
     CarSwitchCandidate traffic[N_CAR_VISUALS]={0};
     GpuMesh traffic_wheelmesh[N_CAR_VISUALS]={0};
     static char event_cars[N_RACE_AI][64];   /* the models in the event slots */
-    unsigned event_cars_seed=0;
+    unsigned event_cars_seed=0;const float (*event_paints)[3]=NULL;
     int traffic_loaded=world2 && roam_roads.n;
     if(traffic_loaded) {
         load_traffic_visuals(dataroot,traffic_names,ntraffic_names,
@@ -6367,6 +6431,7 @@ int main(int argc, char **argv) {
         load_traffic_visuals(dataroot,racer_names,nracer_names,
                              traffic+N_AI,traffic_wheelmesh+N_AI,
                              N_ROAM_VISUALS-N_AI,"racer");
+        roam_racer_paint(dataroot,racer_names,nracer_names);
     }
     /* honour an explicit --circuit only when it belongs to THIS region's own
        catalog; a foreign one is ignored rather than flinging the car into
@@ -7427,10 +7492,10 @@ int main(int argc, char **argv) {
         } else printf("player HUD: initialisation failed; running without it\n");
     }
 
-    /* Stock showroom paint: metallic silver (the files carry no chosen
-       colour; badges/vinyls overlay as decals). The debug pane's paint
+    /* A stock car's paint: its factory colour, silver when the car table gives none. The debug pane's paint
        override still allows any colour live. */
     float paint[3] = { 0.70f, 0.70f, 0.75f };
+    char paint_of[64] = "";   /* the car it belongs to */
     float carpos[3] = { spawn[0], spawn[1], spawn[2] };
     float car_up[3] = { 0, 0, 1 };   /* chassis up, lerped toward the ground normal */
     if (ai_race && !world.city.race.active && shot && !sstatic && !capture_policy.freeze_motion && !daudit && aipath.n > 0) {
@@ -8473,6 +8538,7 @@ int main(int argc, char **argv) {
                         load_traffic_visuals(dataroot,racer_names,nracer_names,
                                              traffic+N_AI,traffic_wheelmesh+N_AI,
                                              N_ROAM_VISUALS-N_AI,"racer");
+                        roam_racer_paint(dataroot,racer_names,nracer_names);
                         traffic_loaded=1;
                     }
                     if(!ncirc){free(aipath.xy);aipath.xy=NULL;aipath.n=0;}
@@ -8984,10 +9050,11 @@ int main(int argc, char **argv) {
                 {
                     const N2EventInfo *info=&world.city.ev[world.city.race.ev].info;
                     shop_prices_load(dataroot);   /* GLOBALB: the preset cars and the car table */
-                    Uint32 began=SDL_GetTicks();
+                    Uint32 began=SDL_GetTicks();static float event_paint[N_RACE_AI][3];
                     load_event_cars(dataroot,racer_names,nracer_names,carname,named,career_ev && career_ev->suv,
                         named?named->count:info->kind==N2_RACE_URL?N_RACE_AI:3,(unsigned)world.city.ev[world.city.race.ev].id+31u*event_cars_seed++,
-                        traffic+N_ROAM_VISUALS,traffic_wheelmesh+N_ROAM_VISUALS,event_cars);
+                        traffic+N_ROAM_VISUALS,traffic_wheelmesh+N_ROAM_VISUALS,event_cars,event_paint);
+                    event_paints=event_paint;
                     printf("race opponents: cars ready in %u ms\n",(unsigned)(SDL_GetTicks()-began));
                 }
                 for(int k=0;k<N_RACE_AI;k++) {
@@ -8996,6 +9063,7 @@ int main(int argc, char **argv) {
                 }
                 nai=ai_race_prepare(troot,&world.city.ev[world.city.race.ev],&world.city.race,
                                     &traffic_world,&aipath,ais,race_drivers,&player);
+                for(int k=0;event_paints && k<nai && k<N_RACE_AI;k++)memcpy(ais[k].col,event_paints[k],sizeof ais[k].col);
                 const WEvent *event=&world.city.ev[world.city.race.ev];
                 int wanted=event->info.kind==N2_RACE_URL?5:3;
                 g_dbg.race_ai_active=nai && race_drivers[0].source
@@ -11982,7 +12050,15 @@ int main(int argc, char **argv) {
                 if(casts>0)g_dbg.drawn+=casts;
                 ug2_copy(rp.p->uMVP, MVPc, 16);render_model(&rp,Model);
             }
-            float *pnt = g_dbg.paint_override ? g_dbg.paint : paint;
+            if (strcmp(paint_of, g_dbg.car_name)) {
+                ShopColour own;
+                shop_prices_load(dataroot);
+                snprintf(paint_of, sizeof paint_of, "%s", g_dbg.car_name);
+                paint[0] = paint[1] = .70f; paint[2] = .75f;
+                if (car_factory_colour(paint_of, &own)) for (int k = 0; k < 3; k++) paint[k] = (float)own.rgb[k] / 255.0f;
+            }
+            const float *worn = g_dbg.paint_override ? g_dbg.paint : paint;
+            float pnt[3] = { worn[0]*PAINT_GAIN, worn[1]*PAINT_GAIN, worn[2]*PAINT_GAIN };
             int brake_lights=stage1_active
                 ? g_stage1.drivetrain.brake>.1f || handbrake
                 : (throttle < -0.1f && speed > 0.01f) || handbrake;

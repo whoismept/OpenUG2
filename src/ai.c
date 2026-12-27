@@ -1099,6 +1099,9 @@ void ai_traffic_follow(AiCar cars[N_OPENWORLD_AI], AiTraffic routes[N_OPENWORLD_
 }
 
 typedef struct { int node; float score; } TrafficSpawnCandidate;
+/* Body colours of the roaming models; the host gives its racers their factory paint. */
+float g_ai_visual_colour[N_ROAM_VISUALS][3]={{.65f,.7f,.8f},{.2f,.55f,.3f},
+        {.8f,.65f,.3f},{.6f,.35f,.3f},{.95f,.2f,.12f},{.1f,.5f,.95f}};
 static int traffic_spawn_compare(const void *a,const void *b) {
     const TrafficSpawnCandidate *x=a,*y=b;
     if(x->score<y->score)return -1;
@@ -1208,9 +1211,7 @@ int ai_traffic_respawn(const AiRoadNet *roads, const AiTrafficWorld *world,
     car->target_speed=car->spd;car->ride_ready=0;
     ai_motion_init(car,world);
     car->wheel_angle=car->turn_rate=0;car->braking=0;car->lap=car->prevrel=car->t=0;
-    static const float colors[N_ROAM_VISUALS][3]={{.65f,.7f,.8f},{.2f,.55f,.3f},
-        {.8f,.65f,.3f},{.6f,.35f,.3f},{.95f,.2f,.12f},{.1f,.5f,.95f}};
-    memcpy(car->col,colors[ai_traffic_visual(k)],sizeof car->col);
+    memcpy(car->col,g_ai_visual_colour[ai_traffic_visual(k)],sizeof car->col);
     return 1;
 }
 

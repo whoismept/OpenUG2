@@ -285,6 +285,35 @@ int main(int argc, char **argv) {
         ShopUnlockLevel z = { 100, 300, 6, 1, 0 };
         CHECK(shop_unlocked(&z, &c, &g, why, sizeof why), "kind 6 is open from the start");
     }
+    /* catalogue colours: a type, a finish, RGB through the attribute lists, and the lookup by name hash */
+    {
+        static unsigned char d[8 + 8 + 14 * 4 + 8 + 32 + 8 + 8 * 6 + 8 + 2 * 16]; memset(d, 0, sizeof d);
+        uint32_t w = 0x80034602u; long o = 8; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4);
+        #define LEAF(tag, size) do { w = tag; memcpy(d + o, &w, 4); w = size; memcpy(d + o + 4, &w, 4); o += 8; } while (0)
+        LEAF(0x34604u, 14 * 4); unsigned char *rows = d + o; o += 14 * 4;
+        LEAF(0x34606u, 32); memcpy(d + o, "RED_A\0\0\0BLUE\0\0\0\0", 16); o += 32;
+        LEAF(0x34605u, 8 * 6); unsigned char *pairs = d + o; o += 8 * 6;
+        LEAF(0x3460Cu, 2 * 16); unsigned char *list = d + o;
+        #undef LEAF
+        const char *key[6] = { "RED", "GREEN", "BLUE", "BRAND_NAME", "BRAND_NAME", "RED" };
+        uint32_t val[6] = { 200, 10, 20, shop_hash("GLOSS"), shop_hash("METAL"), 300 };
+        for (int k = 0; k < 6; k++) { w = shop_hash(key[k]); memcpy(pairs + 8 * k, &w, 4); memcpy(pairs + 8 * k + 4, &val[k], 4); }
+        static const unsigned short lists[16] = { 4, 0, 1, 2, 3,  4, 0, 1, 2, 4,  4, 5, 1, 2, 3,  9 };
+        for (int k = 0; k < 16; k++) { list[2 * k] = (unsigned char)lists[k]; list[2 * k + 1] = 0; }
+        static const int type[4] = { 48, 48, 48, 54 }, at[4] = { 0, 5, 10, 15 };   /* the third has a value past 255, the fourth a list past its end */
+        for (int k = 0; k < 4; k++) {
+            w = 0x500u + (uint32_t)k; memcpy(rows + 14 * k, &w, 4); rows[14 * k + 4] = (unsigned char)type[k];
+            rows[14 * k + 5] = (unsigned char)((k + 1) << 5); rows[14 * k + 8] = k == 1 ? 2 : 0; rows[14 * k + 10] = (unsigned char)at[k];
+        }
+        ShopColour c[4], one;
+        CHECK(shop_catalog_colours(d, (long)sizeof d, SHOP_CAT_PAINT, "GLOSS", c, 4) == 1 && c[0].rgb[0] == 200 && c[0].rgb[1] == 10 && c[0].rgb[2] == 20 &&
+              c[0].level == 1 && !strcmp(c[0].name, "RED_A"), "one gloss paint, its colour, level and name");
+        CHECK(shop_catalog_colours(d, (long)sizeof d, SHOP_CAT_PAINT, NULL, c, 4) == 2 && !strcmp(c[1].name, "BLUE") && c[1].level == 2, "both finishes, not the broken row");
+        CHECK(shop_catalog_colours(d, (long)sizeof d, SHOP_CAT_NEON, NULL, c, 4) == 0, "a list running past its end has no colour");
+        CHECK(shop_catalog_find_colour(d, (long)sizeof d, 0x501u, &one) && one.hash == 0x501u && !shop_catalog_find_colour(d, (long)sizeof d, 0x503u, &one) &&
+              !shop_catalog_find_colour(d, (long)sizeof d, 0, &one), "paints by their name hash");
+        CHECK(shop_catalog_level(d, (long)sizeof d, 48, "blue") == 2 && shop_catalog_level(d, (long)sizeof d, 48, "green") == -1, "levels by name, whatever the case");
+    }
     /* a career event's trigger in the city: the record of its name and of type 13, centre, height and road point */
     {
         static unsigned char d[8 + 8 + 8 + 100 * 3]; uint32_t w; memset(d, 0x11, sizeof d);
