@@ -5788,7 +5788,10 @@ int main(int argc, char **argv) {
         if (!nloops && engbank != 0) { engbank = 0; nloops = audio_load_engine_bank(dataroot, 0); }
     }
     SDL_AudioDeviceID adev = audio_init();
-    if (!shot && !sshot && !raudit && !resident_route_audit) audio_menu_start(adev, dataroot);
+    if (!shot && !sshot && !raudit && !resident_route_audit) {
+        audio_menu_start(adev, dataroot);
+        audio_race_start(adev, dataroot);
+    }
     printf("engine audio: %s (%s)\n", adev ? "on" : "unavailable",
            nsweep ? "Gnsu20 sweeps" : nloops ? "game sample bank" : "procedural synth");
     if (nsweep) printf("engine sweeps: %d for %s (%.0f-%.0f rpm)\n", nsweep, carname,
@@ -16248,6 +16251,7 @@ int main(int argc, char **argv) {
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
     audio_menu_stop();
+    audio_race_stop();
     if (adev) SDL_CloseAudioDevice(adev);
     music_player_destroy(music);
 #ifdef OPENUG2_MENU

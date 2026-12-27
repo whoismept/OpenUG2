@@ -4,8 +4,10 @@
 #include <math.h>
 #include "music_player.h"
 #include <ctype.h>
+#include "sfx_game.h"
 #include <dirent.h>
 #include <stdio.h>
+#include "mix_levels.h"
 #include <stdlib.h>
 #include "sfx_fe.h"
 #include "gui_nav.h"
@@ -29,10 +31,71 @@ EngineSynthState g_engine = {
                { ENG_FIRE_HZ(7000.0f), 0, 0 } },
 };
 volatile float g_road_vol = 0.0f;
+volatile float g_road_mps = 0.0f;
+volatile int g_sfx_gear = 0;
 volatile float g_vol_master = 1.0f, g_vol_engine = 1.0f, g_vol_tire = 1.0f, g_vol_sfx = 1.0f;
 volatile float g_hit = 0.0f;
 volatile float g_skid = 0.0f;
 volatile float g_scrape = 0.0f;
+
+/* Race clips are decoded before publication and detached before destruction. */
+static SfxGame *race_sounds;
+static SDL_AudioDeviceID race_device;
+#ifdef AUDIO_DRIVING_SOUNDS
+static unsigned race_features = 1u;
+#else
+static unsigned race_features;
+#endif
+#ifdef AUDIO_CRASH_SOUNDS
+static void audio_contacts_reset(void);
+#endif
+static MixLevels race_levels = MIX_LEVELS_BUILTIN;
+
+static MixLevels audio_read_mix_levels(const char *root) {
+    MixLevels levels = MIX_LEVELS_BUILTIN;
+    char path[1024];
+    if (!root) return levels;
+    int len = snprintf(path, sizeof path, "%s/SOUND/MIXMAPS/MAPOUTPUT.mxb", root);
+    if (len < 0 || len >= (int)sizeof path) return levels;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        unsigned char data[65536];
+        size_t n = fread(data, 1, sizeof data, f);
+        if (!ferror(f) && feof(f)) mix_levels_parse(data, n, &levels);
+        fclose(f);
+    }
+    return levels;
+}
+
+void audio_race_start(SDL_AudioDeviceID device, const char *root) {
+    if (!device || race_device) return;
+    SfxGame *sounds = sfg_create(root, 44100);
+    if (!sounds) return;
+    MixLevels levels = MIX_LEVELS_BUILTIN;
+    if (race_features & 1u) levels = audio_read_mix_levels(root);
+    SDL_LockAudioDevice(device);
+#ifdef AUDIO_CRASH_SOUNDS
+    race_features |= 2u;
+    audio_contacts_reset();
+#endif
+    race_levels = levels;
+    race_sounds = sounds;
+    race_device = device;
+    SDL_UnlockAudioDevice(device);
+}
+
+void audio_race_stop(void) {
+    if (!race_device) return;
+    SDL_LockAudioDevice(race_device);
+    SfxGame *sounds = race_sounds;
+#ifdef AUDIO_CRASH_SOUNDS
+    audio_contacts_reset();
+#endif
+    race_sounds = NULL;
+    SDL_UnlockAudioDevice(race_device);
+    race_device = 0;
+    sfg_destroy(sounds);
+}
 
 void audio_wall_contact(float inward_mps,float tangent_mps,float dt) {
     static float cooldown=0;
@@ -487,6 +550,17 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     float target = e->target_rpm, load = e->load, master = e->master_volume;
     float road = g_road_vol, skid = g_skid, wall=g_scrape;
     float vol = g_vol_master, vol_eng = g_vol_engine, vol_tire = g_vol_tire, vol_sfx = g_vol_sfx;
+    float new_hit = g_hit;
+    unsigned groups = sfg_groups(race_sounds);
+    if (groups & SFG_HAS_IMPACT) hit = g_hit = 0.0f;
+    SfgInput effects = {.hit=new_hit, .master=vol, .sfx_volume=vol_sfx,
+                        .tire_volume=(race_features & 1u) ? vol_tire : 0,
+                        .skid=(race_features & 1u) ? skid : 0, .road=(race_features & 1u) ? road : 0,
+                        .speed=g_road_mps, .gear=(race_features & 1u) ? g_sfx_gear : 0,
+                        .skid_gain=race_levels.skid, .road_gain=race_levels.road};
+    if ((race_features & 1u) && (groups & SFG_HAS_SKID)) skid = 0;
+    if ((race_features & 1u) && (groups & SFG_HAS_ROAD)) road = 0;
+    if ((race_features & 2u) && (groups & SFG_HAS_SCRAPE)) wall = 0;
     if (g_hit > hit) hit = g_hit; g_hit = 0.0f;   /* latch a new collision */
     for (int i = 0; i < n; i++) {
         /* engine inertia: revs chase the target (~110ms), load a bit faster */

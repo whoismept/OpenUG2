@@ -7,6 +7,8 @@
 #include <SDL.h>
 #include <stdint.h>
 
+#define AUDIO_RACE_SOUNDS 1
+
 /* --- engine synth: 3 RPM bands (idle/powerband/scream) crossfaded by RPM,
  * timbre + volume shaped by load. All bands pitch-track the same engine
  * fundamental (base_freq * rpm/center); what crossfades is the harmonic mix. */
@@ -113,6 +115,11 @@ void audio_profile_volumes(float master, float engine, float tire, float sfx);
  * assignment: no car->bank table exists in the data; the real per-car
  * recordings are the named Gnsu20 files (SOUND/ENGINE/GIN_*.gin). */
 int audio_bank_for_car(const char *carname);
+
+/* Optional collision samples. Game thread: start after audio_init, stop
+ * before closing the device. Missing banks retain the synthesized thud. */
+void audio_race_start(SDL_AudioDeviceID device, const char *root);
+void audio_race_stop(void);
 
 /* Load the game's engine sound bank (SOUND/ENGINE/CAR_%02d_ENG_MB_SPU.abk)
  * into g_engine's idle/accel/decel bands, freeing any previous bank. Call
