@@ -55,11 +55,11 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/rear_mirror.c
-HDRS += src/rear_mirror.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -112,33 +112,6 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
 	./build/hud_race_test
 .PHONY: hud-race-test
-
-# Synthetic rear-view policy and framebuffer checks; no game data.
-rear-mirror-test: tools/rear_mirror_test.c $(HDRS)
-	@mkdir -p build
-	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_test.c -o build/rear_mirror_test -lm
-	./build/rear_mirror_test
-
-rear-mirror-gl-test: tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/rhi_gl.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -DREAR_MIRROR_GL_TEST -Isrc tools/rear_mirror_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl_state.c src/tex_override.c -o build/rear_mirror_gl_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
-	$(if $(WINDOWS),,SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,offscreen)) ./build/rear_mirror_gl_test
-# Compile-check the GLES and Vulkan backend variants.
-rear-mirror-backend-check: src/rear_mirror.c $(HDRS) src/generated_shaders.h
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_GLES -fsyntax-only src/rear_mirror.c
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_VULKAN -fsyntax-only src/rear_mirror.c
-
-# DATA points at an installed game. The test only reads its car files.
-rear-mirror-car-test: tools/rear_mirror_car_test.c src/main.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c src/tex_override.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build/scratch
-	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_car_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c src/tex_override.c -Wl,--gc-sections -o build/scratch/rear_mirror_car_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
-	SDL_VIDEODRIVER=offscreen ./build/scratch/rear_mirror_car_test "$(DATA)"
-
-rear-mirror-car-gles-test: tools/rear_mirror_car_test.c src/main.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c src/tex_override.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build/scratch
-	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections -DN2_GLES -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/rear_mirror_car_test.c src/rear_mirror.c src/render.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c src/tex_override.c -Wl,--gc-sections -o build/scratch/rear_mirror_car_gles_test $(SDL_LIBS) -lGLESv2 -lz -lm
-	SDL_VIDEODRIVER=offscreen ./build/scratch/rear_mirror_car_gles_test "$(DATA)"
-.PHONY: rear-mirror-test rear-mirror-gl-test rear-mirror-backend-check rear-mirror-car-test rear-mirror-car-gles-test
 
 .DEFAULT_GOAL := $(GAME)   # keep `make` building the binary, not the generated header
 
@@ -423,6 +396,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
+
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
 
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
@@ -750,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
