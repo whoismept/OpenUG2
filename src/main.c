@@ -1254,6 +1254,7 @@ static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, c
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
 #include "world_capture_policy.h"
 #include "race_intro.h"
+#include "race_intro_host.h"
 #include "host_countdown_intro.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
@@ -7350,6 +7351,7 @@ int main(int argc, char **argv) {
     float drag_lane=0,drag_lanes[WORLD_MAXGRID];int drag_lanen=0,drag_shift=0,drag_change=0;
     int shift_tap=0;   /* 1 up, 2 down: a press shorter than a frame still changes gear */
     int race_prepare_pending=world.city.race.active;
+    int race_intro_restart=0;
     actor_presence.livefn = knockout_actor_present; actor_presence.live_user = &knockout;
     /* load_circuit also REWRITES spawn/heading0 to the circuit start; a static
        capture must keep the region's own showcase spawn, so skip it entirely. */
@@ -9330,7 +9332,7 @@ int main(int argc, char **argv) {
                 int again = world.city.race.ev;
                 if (world_race_start_way(&world, troot, again, world.city.race.maxlaps, world.city.ev[again].backward) > 0) {
                     race_place_on_grid(&world, &scene, carpos, &heading);
-                    race_prepare_pending = 1; ai_race = 1; nai = 0; g_dbg.gps_n = 0;
+                    race_prepare_pending = 1; race_intro_restart = 1; ai_race = 1; nai = 0; g_dbg.gps_n = 0;
                     race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
                     stage1_drive_reset(&g_stage1, vel, heading);
                     tour_race_again(&g_tour);
@@ -10204,6 +10206,7 @@ int main(int argc, char **argv) {
         if (ng_field_ready(&g_net)) {
         if(race_prepare_pending && race_state==0 && !resident_job && !candidate_resident) {
             lp_stop(&g_cx);
+            int intro_restart=race_intro_restart; race_intro_restart=0;
             sim_reset=1;drag_shift=drag_change=0;race_prepare_pending=0;g_dbg.race_error[0]=0;
             knockout=(LapKnockout){0};
             if(!race_place_on_grid(&world,&scene,carpos,&heading)) {
@@ -10315,10 +10318,19 @@ int main(int argc, char **argv) {
                     }
                     ai_race=1;racetimer=0;speed=vel[0]=vel[1]=0;g_ride_ready=0;
                     stage1_drive_reset(&g_stage1,vel,heading);
-                    race_intro.ready = race_intro.running = 0;
-                    if (!deterministic_sim && !shotframes_set && !sstatic && !capture_policy.freeze_motion &&
-                        race_intro_load(&race_intro,dataroot,event->reg,event->id,nai+1,
-                            race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,carpos)+1,(unsigned)event->id,n2_read_file)) {
+                    race_intro.ready = race_intro.running = race_intro.flash_tail = 0;
+                    int intro_slot=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,carpos)+1;
+                    RaceIntroContext intro_ctx={intro_slot>0?1u<<(intro_slot-1):0, intro_slot,
+                        g_p2.active?2:1, career_ev && career_ev->suv, g_dbg.spec[SPEC_HYDRAULICS], event->backward};
+                    if (g_p2.active && nai>0) {
+                        int slot=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,ais[0].pos);
+                        if (slot>=0) intro_ctx.slots |= 1u<<slot;
+                    }
+                    /* a different film each time; every player of a network race sees the same camera flight */
+                    unsigned intro_seed=g_net.on?(unsigned)event->id:(unsigned)((SDL_GetPerformanceCounter()*0x9E3779B97F4A7C15ull)>>33);
+                    if ((g_net.on || !intro_restart) && !deterministic_sim && !shotframes_set && !sstatic && !capture_policy.freeze_motion &&
+                        race_intro_load_context(&race_intro,dataroot,event->reg,event->id,nai+1,
+                            intro_slot,intro_seed,n2_read_file,g_net.on?NULL:&intro_ctx,race_intro_validate_people)) {
                         race_intro.ready = world_race_grid_ground(&scene,event,race_intro.anchor.pos,&race_intro.anchor.pos[2]);
                         for (int k=0;k<=nai;k++) {
                             race_intro.slot[k]=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,k?ais[k-1].pos:carpos);
@@ -15094,6 +15106,8 @@ int main(int argc, char **argv) {
                 #undef MMDOT
             }
         }
+
+        if (race_intro_cinematic(&race_intro) || race_intro.flash_tail) race_intro_draw_flash(&rp,&quad,race_intro_flash(&race_intro,race_intro.tick));
 
         /* race banners: 3-2-1 countdown, then a finish banner + place pips */
         rhi_cmd_bind_pipeline(ovp->screen);   /* screen space, no depth test */

@@ -36,7 +36,7 @@ static void machine(void) {
             if (race_intro_step(&ri)) scene++; else countdown++;
         }
         assert(countdown==180 && scene==(skip<0?8:skip));
-        int tick=ri.tick; race_intro_skip(&ri); assert(ri.tick==8 && tick==8);
+        int tick=ri.tick; race_intro_skip(&ri); assert(ri.tick==8 && tick==(skip<0?14:8));
     }
     ri=(RaceIntro){.ready=1,.c=4};race_intro_start(&ri);
     assert(race_intro_retain(&ri,1) && race_intro_step(&ri));
