@@ -5593,6 +5593,7 @@ int main(int argc, char **argv) {
         if (!nloops && engbank != 0) { engbank = 0; nloops = audio_load_engine_bank(dataroot, 0); }
     }
     SDL_AudioDeviceID adev = audio_init();
+    if (!shot && !sshot && !raudit && !resident_route_audit) audio_menu_start(adev, dataroot);
     printf("engine audio: %s (%s)\n", adev ? "on" : "unavailable",
            nsweep ? "Gnsu20 sweeps" : nloops ? "game sample bank" : "procedural synth");
     if (nsweep) printf("engine sweeps: %d for %s (%.0f-%.0f rpm)\n", nsweep, carname,
@@ -8564,7 +8565,7 @@ int main(int argc, char **argv) {
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
                     SDL_SetRelativeMouseMode(SDL_FALSE); mlook = 0;
-                    if (adev) SDL_PauseAudioDevice(adev, 1);
+                    audio_pause(adev, 1);
                     printf("pause: opened at (%.3f %.3f %.3f), speed %.3f\n",
                            carpos[0], carpos[1], carpos[2], speed);
                 } else fprintf(stderr, "pause: unable to create menu\n");
@@ -8852,8 +8853,7 @@ int main(int argc, char **argv) {
         saved_camera = gc.settings.opt[0];
         if (g_cx.profile) {
             const StAudio *au = &g_cx.profile->audio;
-            g_vol_master = fminf(1, fmaxf(0, au->master)); g_vol_engine = fminf(1, fmaxf(0, au->engine));
-            g_vol_tire = fminf(1, fmaxf(0, au->tire)); g_vol_sfx = fminf(1, fmaxf(0, au->sfx));
+            audio_profile_volumes(au->master, au->engine, au->tire, au->sfx);
         }
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
@@ -8944,6 +8944,7 @@ int main(int argc, char **argv) {
              * offered by this host's pause context; if one arrives anyway the game resumes. */
             else if (pause_action != FE_ACTION_RESUME)
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
+            audio_pause(adev, 0);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
             sim_reset = 1;
@@ -15662,6 +15663,7 @@ int main(int argc, char **argv) {
     free(aipath.xy);
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
+    audio_menu_stop();
     if (adev) SDL_CloseAudioDevice(adev);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
