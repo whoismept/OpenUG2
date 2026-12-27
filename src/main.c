@@ -28,6 +28,7 @@
 #include "nfsu2.h"
 #include "car_mod.h"
 #include "render.h"
+#include "speed_blur.h"
 #include "rhi.h"
 #include "physics.h"
 #include "drive_stage1.h"
@@ -3646,6 +3647,7 @@ static int event_has_authored_barriers(const char *troot, const char *track, int
 static StGraphics graphics_from_store(void) {
     StRegStore store; StGraphics gfx;
     st_gfx_defaults(&gfx);
+    gfx.v[ST_GFX_MOTION_BLUR] = 1;   /* on until the menu's own detection or a saved choice says otherwise */
     if (st_reg_open_default(&store) == ST_OK) { st_gfx_load(&store, &gfx); st_reg_close(&store); }
     return gfx;
 }
@@ -5597,6 +5599,7 @@ int main(int argc, char **argv) {
     if (video_driver && (!strcmp(video_driver, "offscreen") || !strcmp(video_driver, "dummy")))
         window_flags &= ~(uint32_t)SDL_WINDOW_VULKAN;
 #endif
+    SpeedBlur speed_blur = {0};
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
@@ -8334,9 +8337,9 @@ int main(int argc, char **argv) {
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
     int pause_cursor = SDL_ENABLE;
-    /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
-     * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
-    StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
+    /* Graphics options: the menu edits these in place and writes them on Back
+     * from Display. Start with saved values before the menu is first built. */
+    StGraphics opt_gfx = saved_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
     while (running) {
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
@@ -12575,6 +12578,12 @@ int main(int argc, char **argv) {
             }
             *rp.p = saved;
         }
+        /* Speed blur affects the street; cars and interface are drawn after it.
+           Capture and audit command lines retain their existing pictures. */
+        speed_blur_draw(&speed_blur, W, H, caps->backend,
+                        opt_gfx.v[ST_GFX_MOTION_BLUR] && !g_debug_mode && !deterministic_sim && !sshot &&
+                        !showroom && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui),
+                        hypotf(render_player.vel[0], render_player.vel[1]) * PHYS_TICKRATE);
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
@@ -15486,6 +15495,7 @@ int main(int argc, char **argv) {
     shop_platform_free(&shop_room);
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
+    speed_blur_destroy(&speed_blur);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
     return final_status;
 }
