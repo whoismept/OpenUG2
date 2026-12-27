@@ -62,7 +62,7 @@ struct PauseMenu {
     StGraphics *opt_gfx; const StGfxCaps *opt_caps; StRegStore *opt_store;
     int options_enabled;         /* the host lent the settings: the Options entry exists */
     int front;                   /* opened by the main menu: the option screens only, no pause screen */
-    int *mouse_look;
+    int *mouse_look, *camera; const OmHostRow *resolution;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
     int capture_actions, capture_last_action;
@@ -292,7 +292,7 @@ int pause_menu_open_options(PauseMenu *p) {
     om_reset_session(&p->options);
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_FRONTEND);
-    cfg.mouse_look = p->mouse_look;
+    cfg.mouse_look = p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
     p->front = 1;
     p->open = 1;
@@ -316,6 +316,8 @@ void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps
     p->options_enabled = gfx && caps;
 }
 void pause_menu_set_mouse_look(PauseMenu *p,int *enabled) { if(p)p->mouse_look=enabled; }
+void pause_menu_set_resolution(PauseMenu *p, const OmHostRow *row) { if (p) p->resolution = row; }
+void pause_menu_set_camera(PauseMenu *p, int *option) { if (p) p->camera = option; }
 /* Every original resource the Controls screen needs, checked once (CONTROLS_SPEC R1-R3): the package and its
  * eight textures, the hub icon, the dialog package and every language text it shows. Nothing is substituted: if
  * one is missing the hub simply has no Controls entry. */
@@ -420,12 +422,22 @@ static void pause_key(PauseMenu *p, PmKey k) {
 /* Pointer input in top-left virtual units (640x480). The PC Back/Continue pills act on press; the
  * carousel arrows step on press and the selection slot activates on release only when the press began
  * on it (SPEC_GUI_ART 4.6 style). Option screens take a complete click on press. */
+static UgRect pause_button_bounds(const PauseMenu *p, int region) {
+    UgRect r = pause_menu_bounds(region);
+    if (p->view != PM_PAUSE) r.y = 448;
+    return r;
+}
 static int pause_pills_visible(const PauseMenu *p) {
-    return p->view == PM_PAUSE && !om_is_open(&p->options) && !p->ps.dialog.open;
+    return !p->front && (p->view == PM_PAUSE || om_is_open(&p->options)) && !pause_menu_dialog_open(p);
 }
 static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (!p->open) return;
     p->press_pill = 0;
+    if (om_is_open(&p->options) && pause_pills_visible(p) && ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) {
+        if (om_controls_capturing(&p->options)) om_key_down(&p->options, SDL_SCANCODE_ESCAPE);
+        else pause_key(p, PMK_BACK);
+        p->press_pill = 1; return;
+    }
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
     if (om_is_open(&p->options)) { om_pointer_click(&p->options, x - 320, y - 240); return; }
     if (p->ps.exiting) return;
@@ -455,8 +467,8 @@ void pause_menu_pointer(PauseMenu *p, float px, float py, int w, int h) {
 static void pause_pill_hover(PauseMenu *p, float x, float y) {
     int hover = -1;
     if (pause_pills_visible(p)) {
-        if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) hover = 0;
-        else if (ug_rect_hit(pause_menu_bounds(PAUSE_CONTINUE), x, y)) hover = 1;
+        if (ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) hover = 0;
+        else if (p->view == PM_PAUSE && ug_rect_hit(pause_button_bounds(p, PAUSE_CONTINUE), x, y)) hover = 1;
     }
     if (hover == p->pill_hover) return;
     p->pill_hover = hover;
@@ -538,7 +550,7 @@ static FeAction pause_action_of(PsEvent e) {
 static void pause_open_hub(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_INGAME);
-    cfg.mouse_look=p->mouse_look;
+    cfg.mouse_look=p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 
@@ -561,6 +573,8 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
                 if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
+            } else if (oe == OM_EV_PROFILE_CHANGED) {
+                if (p->cx && cx_save(p->cx)) fprintf(stderr, "options: could not save the profile\n");
             } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */
             else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
                 pause_start_pause_screen(p);
@@ -630,13 +644,15 @@ static void native_text(PauseMenu *p, const char *s, UgRect region, float max_sc
 }
 static void pause_draw_pills(PauseMenu *p) {
     if (!pause_pills_visible(p) || !p->scr.loaded) return;
-    float alpha = p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
+    float alpha = p->view == PM_PAUSE && p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
     for (int k = 0; k < 2; k++) {
-        UgRect r = pause_menu_bounds(k ? PAUSE_CONTINUE : PAUSE_BACK);
+        if (k && p->view != PM_PAUSE) continue;
+        UgRect r = pause_button_bounds(p, k ? PAUSE_CONTINUE : PAUSE_BACK);
         UgColor tint = k == p->pill_hover ? ug_anim_color(&p->pill_pulse) : UG_RGBA(255, 255, 255, 150);
         if (k == p->pill_hover) ug_kit_pill_glow(&p->canvas, r, ug_color_alpha(ug_anim_color(&p->pill_glow), alpha));
         ug_kit_pill_pc(&p->canvas, r, ug_color_alpha(tint, alpha));
-        native_text(p, k ? "Continue" : "Back", pause_menu_label_ink(k), .45f,
+        UgRect label = p->view == PM_PAUSE ? pause_menu_label_ink(k) : (UgRect){r.x+8,r.y+4,r.w-16,r.h-8};
+        native_text(p, k ? "Continue" : "Back", label, .45f,
                     ug_color_alpha(k == p->pill_hover ? UG_ACCENT : UG_WHITE, alpha), UG_J_CENTER);
     }
 }
@@ -731,6 +747,7 @@ int pause_menu_capture_replay(PauseMenu *p, const char *events, float elapsed_ms
             elapsed_ms, p->ui_ms, om_is_open(&p->options) ? (om_screen(&p->options) == OM_SCREEN_HUB ? "hub" :
             om_screen(&p->options) == OM_SCREEN_DISPLAY ? "display" :
             om_screen(&p->options) == OM_SCREEN_GAMEPLAY ? "gameplay" :
+            om_screen(&p->options) == OM_SCREEN_AUDIO ? "audio" : om_screen(&p->options) == OM_SCREEN_PLAYER ? "player" :
             om_screen(&p->options) == OM_SCREEN_CONTROLS ? "controls" : "customize") : "pause",
             om_is_open(&p->options) ? (om_screen(&p->options) == OM_SCREEN_HUB ? om_hub_focus(&p->options) : om_focus(&p->options)) : ps_selected(&p->ps),
             p->open, pause_menu_dialog_open(p), p->capture_actions, p->capture_last_action, pause_menu_caption(p), p->status);
