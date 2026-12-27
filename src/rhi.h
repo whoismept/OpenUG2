@@ -63,6 +63,8 @@ RhiResult rhi_prepare_window(RhiBackend backend);
  * drawn into a target of the backend's own and resolved for copies, readbacks and the window, so no special
  * window is needed. */
 void      rhi_set_samples(int samples);
+/* Presents synchronised to the display refresh or not, from the next frame on. */
+void      rhi_set_vsync(int on);
 uint32_t  rhi_window_flags(RhiBackend backend);
 
 /* Creates the device for desc->window (GL: the context, made current) and fills
