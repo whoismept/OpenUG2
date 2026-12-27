@@ -11642,6 +11642,8 @@ int main(int argc, char **argv) {
         /* engine note: 6-speed virtual gearbox drives RPM + load; shifts cut
            the throttle for 150ms and let the revs sag. */
         { float sp = (speed < 0 ? -speed : speed) / PHYS_MAXSPD;
+          if (drift_drive.live)   /* the driven wheels turn faster than a sliding car travels */
+              sp = hypotf(vel[0], vel[1]) / PHYS_MAXSPD * (1 + .35f * fabsf(drift_drive_angle(vel, heading)));
           if(stage1_active || start_rev) {
               stage1_presentation(&g_stage1,&gear,&gear_changing);
           } else if(drag_active && g_vehicle_source_valid) {

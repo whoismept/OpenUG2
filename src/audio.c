@@ -184,6 +184,8 @@ static const float ENG_GEAR_RATIO[7] = { 0, 130, 82, 56, 41, 32, 25 };
 
 void eng_gearbox_step(float speed_frac, float throttle, float dt,
                       int *gear, float *shift_t) {
+    if (*gear < 1) *gear = 1;        /* the revving start leaves neutral, which no speed gets out of */
+    if (*gear > ENG_GEARS) *gear = ENG_GEARS;
     if (*shift_t > 0.0f) {           /* clutch window: cut load, revs sag */
         *shift_t -= dt;
         g_engine.load = 0.0f;
@@ -831,6 +833,9 @@ void audio_selftest(void) {
     for (int i = 1200; i >= 0; i--)
         eng_gearbox_step(i/1200.0f, 0.0f, 1.0f/60.0f, &gear, &st);
     assert(gear == 1);
+    gear = 0;
+    for (int i = 0; i < 120; i++) eng_gearbox_step(.3f, 1.0f, 1.0f/60.0f, &gear, &st);
+    assert(gear >= 1 && g_engine.target_rpm > ENG_IDLE_RPM * 1.5f);
     g_engine.target_rpm = ENG_IDLE_RPM; g_engine.load = 0.0f;   /* reset */
 }
 
