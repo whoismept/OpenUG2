@@ -125,8 +125,9 @@ is never replaced: move `career.sav` and `garage.sav` away first. Use the option
 
 ## More controls
 
-The [README](../README.md#controls) lists the driving basics. In drag races,
-`E` shifts up and `Q` shifts down. The Player options also offer Manual transmission
+The [README](../README.md#controls) lists the driving basics. In drag races
+you change gear yourself: Left Shift (or `;`) shifts up and Left Ctrl (or `.`) shifts down, and
+Left / Right change lane instead of steering. Too long on the rev limiter blows the engine. The Player options also offer Manual transmission
 for ordinary driving; use the configured Shift Up and Shift Down controls. Hold the
 right mouse button to look around.
 `L` toggles high beam and `J` flashes the headlights.
