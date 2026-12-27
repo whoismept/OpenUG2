@@ -233,9 +233,12 @@ Race brings a call that gives so much time to reach a photographer, for a
 magazine cover and $500, or a shop, for one of its unique parts. Late, the drive
 can be tried again. Unique parts are locked everywhere else in the career.
 
+From the second stage on a sponsor is chosen on `UI_RewardsSponsor`: it pays on
+signing and for URL wins, and picks three of the stage's sponsor races
+(PROVENANCE CAR-12).
+
 Still open: the rest of the opening (the airport start, the garage and the
-first races as authored events), taking the cover's photo, DVD covers and the
-sponsors' contracts, profiles, and the
+first races as authored events), taking the cover's photo, DVD covers, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
