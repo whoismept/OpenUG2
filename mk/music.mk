@@ -22,6 +22,6 @@ music-trax-test: tools/music_trax_test.c src/music_trax.c src/music_trax.h src/s
 
 music-player-test: tools/music_player_test.c src/audio.c src/audio.h src/music_player.c src/music_trax.c src/music_player.h src/music_mode.h src/music_trax.h src/music.h src/settings.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c -o build/music_player_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/music_player_test.c src/audio.c src/music_player.c src/music_trax.c src/gui_nav.c $(SFX_SRC) -o build/music_player_test $(SDL_LIBS) -lm
 	./build/music_player_test
 .PHONY: music-player-test
