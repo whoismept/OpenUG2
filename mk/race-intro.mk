@@ -27,3 +27,9 @@ flyover-test: tools/flyover_test.c src/nis_flyover.c src/nis_flyover.h
 	$(CC) $(CFLAGS) -Isrc tools/flyover_test.c src/nis_flyover.c -o build/flyover_test -lm
 	./build/flyover_test
 .PHONY: flyover-test
+
+HDRS += src/host_hud_frame.h
+
+HDRS += src/host_countdown.h src/host_countdown_intro.h
+
+HDRS += src/host_event_filter.h
