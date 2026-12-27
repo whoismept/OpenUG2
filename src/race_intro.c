@@ -223,6 +223,7 @@ static int race_intro_load_selected(RaceIntro *ri, const char *root, const char 
         snprintf(path, sizeof path, "%s/NIS/Scene_%s_EvtTrk.txt", root, name);
         unsigned char *events = read_file(path, &length);
         intro_hyd_parse(&ri->hydraulics, (const char *)events, length > 0 ? (size_t)length : 0);
+        intro_fx_parse(&ri->effects, (const char *)events, length > 0 ? (size_t)length : 0);
         int parsed = events && length > 0 && race_intro_flash_parse(ri, (const char *)events, (size_t)length);
         if (opening && events && length > 0 && !parsed) ok = 0;
         if (!parsed) ri->nflash = 0;

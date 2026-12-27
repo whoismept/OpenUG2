@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "nis_anim.h"
 #include "race_intro_hydraulics.h"
+#include "race_intro_effects.h"
 #include "nis_flyover.h"
 
 #define RACE_INTRO_CARS 6
@@ -19,6 +20,7 @@ typedef struct {
     unsigned char flash_on[RACE_INTRO_FLASHES];
     int slot[RACE_INTRO_CARS]; /* player, then opponents */
     IntroHydTrack hydraulics;
+    IntroFxTrack effects;
     NisAnchor anchor;
     NisFlyoverTrack camera;
     NisCarPath path[RACE_INTRO_CARS];

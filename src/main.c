@@ -3716,6 +3716,7 @@ static CtGround stage5_world_query(void *user,const float q[3],int wheel) {
 }
 
 #include "tyre_fx_draw.h"
+#include "race_intro_effects_draw.h"
 
 /* Tire marks (docs/cleanroom-driving-physics/tire-marks/, src/tire_marks.*).
  * The store is fixed-capacity and lives for the whole session (TM-10.1). */
@@ -8530,6 +8531,7 @@ int main(int argc, char **argv) {
         g_tm_mesh.ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,sizeof indices,indices});
     }
     static TyreFxDraw tyre_fx;
+    static IntroFxDraw intro_fx;
     #define MAXSMOKE 512
     static struct { float p[3], v[3], life, size; } smoke[MAXSMOKE]; int smoken = 0;
     /* Contact-forensics accumulators. Audit-only reads; no production state is
@@ -10341,6 +10343,7 @@ int main(int argc, char **argv) {
                         race_intro_start(&race_intro);
                         intro_hyd_step(&intro_hyd,NULL,-1);
                     }
+                    intro_fx_prepare(&intro_fx,&race_intro.effects,dataroot);
                     nis_render_load(&intro_people,dataroot,&race_intro,n2_read_file);
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
@@ -12675,6 +12678,7 @@ int main(int argc, char **argv) {
             nis_scene_camera_sample(&race_intro.camera,intro_time,&race_intro.anchor,&intro_pose);
         }
         intro_hyd_step(&intro_hyd, &race_intro.hydraulics, intro_view ? race_intro.tick : -1);
+        if (!intro_view && intro_fx.active) intro_fx_clear(&intro_fx);
         int intro_player_hyd = intro_view && race_intro.slot[0] >= 0 && race_intro.slot[0] < INTRO_HYD_CARS
             ? race_intro.slot[0] : -1;
         if (airport.active && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui)) {
@@ -14156,7 +14160,8 @@ int main(int argc, char **argv) {
                 float oscale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
                 float owheelride=draw_profile.ride*oscale;
                 float obodyride=ai_body_ride(&draw_profile,draw_floor,&draw_wheel,oscale);
-                if(!render_ais[k].render_visible)continue;   /* wheel spin kept current above */
+
+                if (!render_ais[k].render_visible && !race_intro_cinematic(&race_intro)) continue;
                 float steer=render_ais[k].steer*.5f;
                 ai_wheel_matrices(&draw_wheel,oscale,render_ais[k].wheel_angle,steer,
                                   render_ais[k].ride_ready?&render_ais[k].ride:NULL,
@@ -14179,6 +14184,11 @@ int main(int argc, char **argv) {
                     mat_mul(AIWheelModel,aiWheelT[w],aiWheelWorld[w]);
                     mat_mul(AIWheelModel,aiBrakeT[w],aiBrakeWorld[w]);
                 }
+                if (race_intro_cinematic(&race_intro) && hyd_path>=0)
+                    g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
+                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        (const float (*)[16])aiWheelWorld,cam,V,MVP,0);
+                if(!render_ais[k].render_visible)continue;
                 WGroundHit shadow_ground;
                 if(world_ground_hit(&scene,render_ais[k].pos[0],render_ais[k].pos[1],render_ais[k].pos[2],&shadow_ground)!=WSURF_NONE) {
                     float gp[3]={render_ais[k].pos[0],render_ais[k].pos[1],shadow_ground.z};
@@ -14317,6 +14327,11 @@ int main(int argc, char **argv) {
                 }
                 ug2_vec3(rp.p->uEmissive, 0, 0, 0);
                 rp.p->uVColor = 0.0f;
+                if (race_intro_cinematic(&race_intro) && hyd_path>=0 && (passmode==0 || passmode==2) &&
+                    (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]))
+                    g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
+                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        (const float (*)[16])aiWheelWorld,cam,V,MVP,1);
             }
             pf_mark(PF_AI_DRAW); pf_gpu(pf_frame,2);
             /* Opponents use their own matrices; restore player shader space. */
@@ -14400,10 +14415,16 @@ int main(int argc, char **argv) {
                     nitro_active),
                 pause_frame ? 0 : (dev_flame >= 0 || (!sstatic && !capture_policy.freeze_motion) ? sim_steps : 0),
                 cam, V, MVP, !player_hidden);
-            /* Nitrous purge: in the shop the fitted nozzles fire a short burst every few seconds (SHOP-09). */
+            if (race_intro_cinematic(&race_intro) && intro_player_hyd>=0)
+                g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,intro_player_hyd,race_intro.tick,&rp,dataroot,
+                    cdata,clen,&car,Model,(const float (*)[16])wheelWorld,cam,V,MVP,
+                    !player_hidden && (passmode==0 || passmode==2) && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]));
+            IntroFxCue intro_cue[INTRO_HYD_CARS];
+            intro_fx_sample(race_intro_cinematic(&race_intro)?&race_intro.effects:NULL,race_intro.tick,intro_cue);
+            /* Nitrous purge: the shop preview and the film share the fitted nozzle drawing. */
             int purge = g_dbg.spec[SPEC_PURGE];
-            if (!player_hidden && showroom && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id) {
-                float cyc = fmodf(weather_time, 3.0f);
+            if (!player_hidden && (showroom || intro_fx_purge_enabled(race_intro_cinematic(&race_intro),intro_player_hyd,intro_cue,purge)) && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES])) {
+                float cyc = showroom ? fmodf(weather_time, 3.0f) : fmodf(race_intro.tick / (float)PHYS_TICKRATE, 1.0f);
                 if (cyc < 1.1f) {
                     static RenderSprite jet[4 * 24]; int nj = 0;
                     float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
@@ -16554,6 +16575,7 @@ int main(int argc, char **argv) {
     shop_platform_free(&shop_room);
     clear_car_vinyl();
     tyre_fx_destroy(&tyre_fx);
+    intro_fx_destroy(&intro_fx);
     tex_override_shutdown();   /* frees the index only; no-op when off */
     speed_blur_destroy(&speed_blur);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
