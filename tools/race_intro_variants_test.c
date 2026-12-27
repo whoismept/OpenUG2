@@ -127,10 +127,10 @@ static void fallback(void) {
     put32(markers+24,hash_name("BackwardStartLine")); ctx.alternate_masks=1;
     validated=0;
     assert(race_intro_load_context(&ri,"test","TEST",901,1,1,0,read_test,&ctx,validate) && validated==1);
-    put32(markers+24,hash_name("ForwardStartLine")); ctx.alternate_masks=0;
     missing_cue=1; validated=0;
     assert(race_intro_load_context(&ri,"test","TEST",901,1,1,0,read_test,&ctx,validate));
-    assert(validated==1 && ri.nflash==0);
+    assert(validated==1 && ri.nflash==0 && ri.hydraulics.count==0);
+    put32(markers+24,hash_name("ForwardStartLine")); ctx.alternate_masks=0;
     missing_cue=0; reject_actor=1; validated=0;
     assert(race_intro_load_context(&ri,"test","TEST",901,1,1,0,read_test,&ctx,validate));
     assert(validated==1 && ri.ready);

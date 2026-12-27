@@ -3717,6 +3717,7 @@ static CtGround stage5_world_query(void *user,const float q[3],int wheel) {
 }
 
 #include "tyre_fx_draw.h"
+#include "race_intro_effects_draw.h"
 
 /* Tire marks (docs/cleanroom-driving-physics/tire-marks/, src/tire_marks.*).
  * The store is fixed-capacity and lives for the whole session (TM-10.1). */
@@ -8441,6 +8442,7 @@ int main(int argc, char **argv) {
     int race_state = 1;
 #endif
     static RaceIntro race_intro;
+    static IntroHydState intro_hyd = {.tick = -1};
     HostCountdownIntro countdown_intro = {&race_intro, &ai_race, &world.city.race};
     if(race_prepare_pending && !sstatic && !capture_policy.freeze_motion) {
         ai_race=1;nai=0;race_state=0;
@@ -8530,6 +8532,7 @@ int main(int argc, char **argv) {
         g_tm_mesh.ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,sizeof indices,indices});
     }
     static TyreFxDraw tyre_fx;
+    static IntroFxDraw intro_fx;
     #define MAXSMOKE 512
     static struct { float p[3], v[3], life, size; } smoke[MAXSMOKE]; int smoken = 0;
     /* Contact-forensics accumulators. Audit-only reads; no production state is
@@ -10341,7 +10344,9 @@ int main(int argc, char **argv) {
                             if (race_intro.slot[k]<0 || race_intro.slot[k]>=race_intro.npath) race_intro.ready=0;
                         }
                         race_intro_start(&race_intro);
+                        intro_hyd_step(&intro_hyd,NULL,-1);
                     }
+                    intro_fx_prepare(&intro_fx,&race_intro.effects,dataroot);
                     nis_render_load(&intro_people,dataroot,&race_intro,n2_read_file);
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
@@ -12677,6 +12682,10 @@ int main(int argc, char **argv) {
             render_dynamic_body=0; render_up[0]=render_up[1]=0; render_up[2]=1;
             nis_scene_camera_sample(&race_intro.camera,intro_time,&race_intro.anchor,&intro_pose);
         }
+        intro_hyd_step(&intro_hyd, &race_intro.hydraulics, intro_view ? race_intro.tick : -1);
+        if (!intro_view && intro_fx.active) intro_fx_clear(&intro_fx);
+        int intro_player_hyd = intro_view && race_intro.slot[0] >= 0 && race_intro.slot[0] < INTRO_HYD_CARS
+            ? race_intro.slot[0] : -1;
         if (airport.active && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui)) {
             intro_view = 1;
             frame_policy.hud_blocked = 1;   /* a scene, like the race intro: no HUD over it */
@@ -13073,7 +13082,12 @@ int main(int argc, char **argv) {
         float lamp_model[16],body_up[3]={render_up[0],render_up[1],render_up[2]};
         if(render_player.ride_ready && !showroom && (follow_roam_ai || (!sstatic && !capture_policy.freeze_motion)))
             phys_ride_body_up(&render_player.ride,render_player.head,body_up);
-        mat_car(render_player.pos,render_player.head,body_up,car_body_ride,lamp_model);
+        if (intro_player_hyd >= 0 && intro_hyd.car[intro_player_hyd].lift != 0) {
+            float wheels[4][16], brakes[4][16];
+            ai_wheel_matrices(&g_dbg.wheel,g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.f,0,0,NULL,wheels,brakes);
+            intro_hyd_up(&intro_hyd.car[intro_player_hyd],(const float (*)[16])wheels,render_player.head,body_up);
+        }
+        mat_car(render_player.pos,render_player.head,body_up,car_body_ride + (intro_player_hyd >= 0 ? intro_hyd.car[intro_player_hyd].lift : 0),lamp_model);
         if(render_dynamic_body){memcpy(body_up,dynamic_render.axes.up,sizeof body_up);drive_presentation_model(&dynamic_render,dynamic_body_drop,lamp_model);}
         int long_beam=beam_high || beam_flash;
         float beam_gain = ncar && !follow_roam_ai && race_state!=3 && g_dbg.show_lights && headlights_on
@@ -13747,6 +13761,7 @@ int main(int argc, char **argv) {
                ride may sit slightly lower for a per-car stock suspension tune;
                both use the same interpolated contact and suspension snapshot. */
             float ride = car_body_ride;   /* body collision envelope uses this ride */
+            if (intro_player_hyd >= 0) ride += intro_hyd.car[intro_player_hyd].lift;
             if (showroom && g_dbg.spec[SPEC_HYDRAULICS] > 0)   /* the shop shows the hydraulics working (SHOP-09) */
                 ride += 0.05f * (float)g_dbg.spec[SPEC_HYDRAULICS] * fabsf(sinf(weather_time * 2.2f));
             float bodypos[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2] };
@@ -13813,6 +13828,7 @@ int main(int argc, char **argv) {
                      heaves, pitches and rolls above it. A single shared height
                      would float or sink tyres on every bump. */
                   float wzk = wz + (render_player.ride_ready && !showroom && !sstatic && !capture_policy.freeze_motion ? render_player.ride.compression[k] : 0.0f);
+                  if (intro_player_hyd >= 0) wzk += intro_hyd.car[intro_player_hyd].wheel[k];
                   if(render_dynamic_body){wp[k][0]=dynamic_render.hub[k][0];wp[k][1]=wheel_lateral(&g_dbg.wheel,k/2)*(sy<0?-1:1);wzk=dynamic_render.hub[k][2];}
                   float c=cosf(wang),sn=sinf(wang);
                   if(render_dynamic_body&&!g_dbg.wheel_demo){c=(float)cos(dynamic_render.phase[k]);sn=(float)sin(dynamic_render.phase[k]);}
@@ -14151,7 +14167,8 @@ int main(int argc, char **argv) {
                 float oscale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
                 float owheelride=draw_profile.ride*oscale;
                 float obodyride=ai_body_ride(&draw_profile,draw_floor,&draw_wheel,oscale);
-                if(!render_ais[k].render_visible)continue;   /* wheel spin kept current above */
+
+                if (!render_ais[k].render_visible && !race_intro_cinematic(&race_intro)) continue;
                 float steer=render_ais[k].steer*.5f;
                 ai_wheel_matrices(&draw_wheel,oscale,render_ais[k].wheel_angle,steer,
                                   render_ais[k].ride_ready?&render_ais[k].ride:NULL,
@@ -14161,12 +14178,24 @@ int main(int argc, char **argv) {
                 mat_car(render_ais[k].pos, render_ais[k].head, aup, owheelride, AIWheelModel);
                 mat_mul(MVP, AIWheelModel, AIWheelMVP);
                 if(render_ais[k].ride_ready)phys_ride_body_up(&render_ais[k].ride,render_ais[k].head,aup);
+                int hyd_path = race_intro_cinematic(&race_intro) && k+1 < RACE_INTRO_CARS ? race_intro.slot[k+1] : -1;
+                if (hyd_path >= 0 && hyd_path < INTRO_HYD_CARS && intro_hyd.car[hyd_path].lift != 0) {
+                    IntroHydCar *hyd = &intro_hyd.car[hyd_path];
+                    intro_hyd_up(hyd,(const float (*)[16])aiWheelT,render_ais[k].head,aup);
+                    obodyride += hyd->lift;
+                    for (int w=0;w<4;w++) { aiWheelT[w][14] += hyd->wheel[w]; aiBrakeT[w][14] += hyd->wheel[w]; }
+                }
                 mat_car(render_ais[k].pos, render_ais[k].head, aup, obodyride, AIModel);
                 mat_mul(MVP, AIModel, AIMVPc);
                 for(int w=0;w<4;w++){
                     mat_mul(AIWheelModel,aiWheelT[w],aiWheelWorld[w]);
                     mat_mul(AIWheelModel,aiBrakeT[w],aiBrakeWorld[w]);
                 }
+                if (race_intro_cinematic(&race_intro) && hyd_path>=0)
+                    g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
+                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        (const float (*)[16])aiWheelWorld,cam,V,MVP,0);
+                if(!render_ais[k].render_visible)continue;
                 WGroundHit shadow_ground;
                 if(world_ground_hit(&scene,render_ais[k].pos[0],render_ais[k].pos[1],render_ais[k].pos[2],&shadow_ground)!=WSURF_NONE) {
                     float gp[3]={render_ais[k].pos[0],render_ais[k].pos[1],shadow_ground.z};
@@ -14305,6 +14334,11 @@ int main(int argc, char **argv) {
                 }
                 ug2_vec3(rp.p->uEmissive, 0, 0, 0);
                 rp.p->uVColor = 0.0f;
+                if (race_intro_cinematic(&race_intro) && hyd_path>=0 && (passmode==0 || passmode==2) &&
+                    (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]))
+                    g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
+                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        (const float (*)[16])aiWheelWorld,cam,V,MVP,1);
             }
             pf_mark(PF_AI_DRAW); pf_gpu(pf_frame,2);
             /* Opponents use their own matrices; restore player shader space. */
@@ -14388,10 +14422,16 @@ int main(int argc, char **argv) {
                     nitro_active),
                 pause_frame ? 0 : (dev_flame >= 0 || (!sstatic && !capture_policy.freeze_motion) ? sim_steps : 0),
                 cam, V, MVP, !player_hidden);
-            /* Nitrous purge: in the shop the fitted nozzles fire a short burst every few seconds (SHOP-09). */
+            if (race_intro_cinematic(&race_intro) && intro_player_hyd>=0)
+                g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,intro_player_hyd,race_intro.tick,&rp,dataroot,
+                    cdata,clen,&car,Model,(const float (*)[16])wheelWorld,cam,V,MVP,
+                    !player_hidden && (passmode==0 || passmode==2) && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]));
+            IntroFxCue intro_cue[INTRO_HYD_CARS];
+            intro_fx_sample(race_intro_cinematic(&race_intro)?&race_intro.effects:NULL,race_intro.tick,intro_cue);
+            /* Nitrous purge: the shop preview and the film share the fitted nozzle drawing. */
             int purge = g_dbg.spec[SPEC_PURGE];
-            if (!player_hidden && showroom && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id) {
-                float cyc = fmodf(weather_time, 3.0f);
+            if (!player_hidden && (showroom || intro_fx_purge_enabled(race_intro_cinematic(&race_intro),intro_player_hyd,intro_cue,purge)) && purge > 0 && purge < (int)(sizeof spec_purge / sizeof *spec_purge) && shop_fx_tex[1].id && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES])) {
+                float cyc = showroom ? fmodf(weather_time, 3.0f) : fmodf(race_intro.tick / (float)PHYS_TICKRATE, 1.0f);
                 if (cyc < 1.1f) {
                     static RenderSprite jet[4 * 24]; int nj = 0;
                     float lz=sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
@@ -16544,6 +16584,7 @@ int main(int argc, char **argv) {
     shop_platform_free(&shop_room);
     clear_car_vinyl();
     tyre_fx_destroy(&tyre_fx);
+    intro_fx_destroy(&intro_fx);
     tex_override_shutdown();   /* frees the index only; no-op when off */
     speed_blur_destroy(&speed_blur);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
