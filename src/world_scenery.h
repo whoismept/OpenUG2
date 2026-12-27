@@ -10,8 +10,14 @@ typedef struct {
     uint16_t section, row, flags;
     unsigned char membership, checked;
 } WGSelected;
-typedef struct { WGSelected *items; size_t count; } WGSelection;
+typedef struct { WGSelected *items; size_t count; int hidden; } WGSelection;   /* hidden: the placement flag of the other direction */
 enum { WG_EVENT=1, WG_OTHER=2, WG_ACTIVE=4, WG_KNOCKDOWN=8 };
+/* Placement flags of what stands in one direction of a race only: every start and finish graphic is there
+ * twice, <event>_FW_StartFinGraphic with 0x04 and <event>_BW_StartFinGraphic with 0x08, and nothing else has them. */
+enum { WG_FLAG_FORWARD=0x04, WG_FLAG_BACKWARD=0x08 };
+/* An event number with this bit is that race driven backward. */
+#define WG_RUN_BACKWARD 0x10000
+static int wg_scenery_event(int event) { return event>0?event&0xffff:event; }
 
 /* Runtime policy remains deliberately narrower than retail semantics. Normal
  * free roam hides only placements proven exclusive to numeric event groups.
@@ -76,7 +82,9 @@ static int wg_selected_cmp(const void *aa,const void *bb) {
 }
 static int wg_selection_open(const WGTable *table,int event,WGSelection *out) {
     memset(out,0,sizeof *out);
-    if(event < -1 || event > 65535)return 0;
+    if(event < -1 || event > 0x1ffff || (event>0 && !wg_scenery_event(event)))return 0;
+    if(event>0)out->hidden=event&WG_RUN_BACKWARD?WG_FLAG_FORWARD:WG_FLAG_BACKWARD;
+    event=wg_scenery_event(event);
     size_t n=table->override_count;
     WGSelected *items=n?calloc(n,sizeof *items):NULL;
     if(n&&!items)return 0;
@@ -105,6 +113,7 @@ static const WGSelected *wg_selection_find(const WGSelection *s,unsigned section
 }
 static int wg_selection_visible(const WGSelection *s,unsigned section,unsigned row) {
     const WGSelected *i=wg_selection_find(s,section,row);
+    if(i && (i->flags&(WG_FLAG_FORWARD|WG_FLAG_BACKWARD))==s->hidden && s->hidden)return 0;
     return !i || !(i->membership&WG_EVENT) || (i->membership&(WG_OTHER|WG_ACTIVE));
 }
 #endif
