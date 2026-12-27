@@ -9,3 +9,7 @@ save-notice-test:
 	./build/scratch/save_notice_test "$(OPENUG2_DATA)" build/scratch
 	./build/scratch/save_notice_host_test build/scratch
 .PHONY: save-notice-test
+
+HDRS += src/host_event_filter.h
+
+HDRS += src/host_career_start.h

@@ -23,6 +23,7 @@
 #include <assert.h>
 #include <time.h>
 #include <limits.h>
+#include "host_event_filter.h"
 #include <SDL.h>
 
 #include "nfsu2.h"
@@ -37,6 +38,7 @@
 #include "drive_presentation.h"
 #include "tire_marks.h"
 #include "tire_marks_drive.h"
+#include "host_career_start.h"
 #include "ai.h"
 #include "audio.h"
 #include "resource.h"
@@ -196,8 +198,6 @@ static const char *career_mode_name(const ShopCareerEvent *x) {
     if (x->kind == SHOP_RACE_URL) return "Underground Racing League";
     return x->mode >= 0 && x->mode < 6 ? name[x->mode] : "Race";
 }
-/* the retail shop type of each of our shop kinds */
-static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
 /* Lock an item whose retail group level the career has not opened. */
 static void shop_lock(ShopItem *it, int group, int level) {
     if (!it || g_unlock_all || !g_shop_career || !g_career_data_ok || !it->key[0] || !it->price) return;
@@ -1451,6 +1451,33 @@ static int gamecam_blocked(void *ctx, const float eye[3], const float lo[3], con
 }
 
 static void gamecam_load_car(GameCam *g, const char *dataroot, const char *car);
+static int notice_filter(void *user, const SDL_Event *event, SDL_Window *window, uint32_t pad_edge) {
+    (void)user;
+    if (!save_notice_active()) return 0;
+    if (pad_edge & (1u << CB_ACT_ENTER_RACE)) {
+        SDL_Event accept = {0}; accept.type = SDL_KEYDOWN; accept.key.keysym.sym = SDLK_RETURN;
+        save_notice_event(&accept, window);
+    } else save_notice_event(event, window);
+    return 1;
+}
+
+typedef struct { int cursor, relative, has_cursor; } NoticeCursor;
+static void notice_draw_frame(NoticeCursor *p, double frame_seconds) {
+    save_notice_update((float)fmin(frame_seconds, .1));
+    if (save_notice_active()) {
+        if (!p->has_cursor) {
+            p->cursor = SDL_ShowCursor(SDL_QUERY);
+            p->relative = SDL_GetRelativeMouseMode();
+            p->has_cursor = 1;
+        }
+        SDL_SetRelativeMouseMode(SDL_FALSE); SDL_ShowCursor(SDL_ENABLE);
+        int nw, nh; rhi_drawable_size(&nw, &nh); save_notice_draw(nw, nh);
+    } else if (p->has_cursor) {
+        SDL_ShowCursor(p->cursor); SDL_SetRelativeMouseMode(p->relative ? SDL_TRUE : SDL_FALSE);
+        p->has_cursor = 0;
+    }
+}
+
 static void gamecam_save(GameCam *g) {
     if (g->have_path && !cam_settings_save(&g->settings, g->settings_path))
         fprintf(stderr, "camera: could not save %s\n", g->settings_path);
@@ -7582,9 +7609,13 @@ int main(int argc, char **argv) {
         }
         rda_prev_pos[0] = carpos[0]; rda_prev_pos[1] = carpos[1]; rda_prev_pos[2] = carpos[2];
     }
+    HostCareerStart career_start={0};
     WResidentJob *resident_job = NULL;
     unsigned resident_wait_frames = 0;
     long pf_frame = 0;
+    save_notice_init(dataroot, g_cx.profile ? g_cx.profile->name : "");
+    NoticeCursor notice_cursor = {SDL_ENABLE, 0, 0};
+    career_start.report=save_notice_report;
     PhysClock sim_clock={0};
     Uint64 sim_counter=SDL_GetPerformanceCounter();
     const double sim_frequency=(double)SDL_GetPerformanceFrequency();
@@ -7598,7 +7629,6 @@ int main(int argc, char **argv) {
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
-    save_notice_init(dataroot, g_cx.profile ? g_cx.profile->name : "");
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
@@ -7609,7 +7639,6 @@ int main(int argc, char **argv) {
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
     int pause_cursor = SDL_ENABLE;
-    int notice_cursor = SDL_ENABLE, notice_relative = 0, notice_has_cursor = 0;
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
@@ -7621,7 +7650,8 @@ int main(int argc, char **argv) {
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
-        int pause_frame = pause_menu_is_open(pause_menu) || save_notice_active();
+        HostEventFilter event_filter[3] = {{0}};
+        int pause_frame = pause_menu_is_open(pause_menu);
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -7639,6 +7669,8 @@ int main(int argc, char **argv) {
         static double ra_dist = 0; static float ra_peak = 0, ra_px = 0, ra_py = 0;
         static int ra_walls = 0, ra_rails = 0, ra_clamp = 0, ra_stall = -1, ra_bad = 0;
         static double ra_clampsum = 0; static int ra_cd = -1; static int ra_done = 0;
+        pause_frame |= save_notice_active();
+        event_filter[0] = (HostEventFilter){notice_filter, NULL};
         static float ra_maxresid = 0, ra_maxpre = 0;
         static int ra_prev_mask = -1;
         static WGroundHit ra_prev_ground; static int ra_have_ground = 0, ra_ground_spikes = 0;
@@ -7662,11 +7694,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
-            if (save_notice_active()) {
-                if (pad_edge & (1u << CB_ACT_ENTER_RACE)) { SDL_Event accept = {0}; accept.type = SDL_KEYDOWN; accept.key.keysym.sym = SDLK_RETURN; save_notice_event(&accept, win); }
-                else save_notice_event(&e, win);
-                continue;
-            }
+            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -7747,6 +7775,7 @@ int main(int argc, char **argv) {
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
                     if (career_grant(&career, fk)) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
@@ -8073,8 +8102,6 @@ int main(int argc, char **argv) {
         }
 
         FeAction pause_action = pause_menu_update(pause_menu, (float)fmin(frame_seconds, .1));
-        int settings_result = pause_menu_take_save_result(pause_menu);
-        if (settings_result) save_notice_report(settings_result > 0, 0);
         if (pause_menu_is_open(pause_menu) && gc.settings.opt[0] != saved_camera) { gamecam_apply_option(&gc); gamecam_save(&gc); }   /* Options, Player, Camera */
         saved_camera = gc.settings.opt[0];
         if (g_cx.profile) {
@@ -8082,6 +8109,8 @@ int main(int argc, char **argv) {
             g_vol_master = fminf(1, fmaxf(0, au->master)); g_vol_engine = fminf(1, fmaxf(0, au->engine));
             g_vol_tire = fminf(1, fmaxf(0, au->tire)); g_vol_sfx = fminf(1, fmaxf(0, au->sfx));
         }
+        int settings_result = pause_menu_take_save_result(pause_menu);
+        if (settings_result) save_notice_report(settings_result > 0, 0);
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
         }
@@ -9152,6 +9181,7 @@ int main(int argc, char **argv) {
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
                 if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
+                    static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
                     ShopProgress g = shop_progress_of(&career); char fk[24];
                     snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
                     if (career_grant(&career, fk)) { if (career_writable) cam_mkdir_parents(career_file); save_notice_report(career_writable && career_save(&career, career_file), 1); }
@@ -9389,7 +9419,7 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
-                if (career_on) { if (career_writable) cam_mkdir_parents(career_file); int ok = career_writable && career_save(&career, career_file); save_notice_report(ok, 1); career_saved = ok; }
+                host_career_start(&career_start,&career,career_file,career_on,career_writable,&career_saved);
                 if (g_garage_on) { garage_new(&g_garage);
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
                     cam_mkdir_parents(g_garage_file); save_notice_report(garage_save(&g_garage, g_garage_file), 1); }
@@ -14318,20 +14348,8 @@ int main(int argc, char **argv) {
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
         }
-        save_notice_update((float)fmin(frame_seconds, .1));
-        if (save_notice_active()) {
-            if (!notice_has_cursor) {
-                notice_cursor = SDL_ShowCursor(SDL_QUERY);
-                notice_relative = SDL_GetRelativeMouseMode();
-                notice_has_cursor = 1;
-            }
-            SDL_SetRelativeMouseMode(SDL_FALSE); SDL_ShowCursor(SDL_ENABLE);
-            int nw, nh; rhi_drawable_size(&nw, &nh); save_notice_draw(nw, nh);
-        } else if (notice_has_cursor) {
-            SDL_ShowCursor(notice_cursor); SDL_SetRelativeMouseMode(notice_relative ? SDL_TRUE : SDL_FALSE);
-            notice_has_cursor = 0;
-        }
         g_dbg.show_track = room_saved_track; draw_nai = room_saved_nai;
+        notice_draw_frame(&notice_cursor, frame_seconds);
         pf_mark(PF_POST_DRAW); pf_gpu(pf_frame,-1);
         rhi_frame_end();
         pf_mark(PF_SWAP);
@@ -14359,7 +14377,6 @@ int main(int argc, char **argv) {
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
-    save_notice_destroy();
     pause_menu_destroy(pause_menu);
     if (opt_store_open) st_reg_close(&opt_store);
 #ifdef DEBUG_UI
@@ -14421,6 +14438,7 @@ int main(int argc, char **argv) {
     world_city_free(&world.city);
     world_props_reset();
     free(aipath.xy);
+    save_notice_destroy();
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
     if (adev) SDL_CloseAudioDevice(adev);
