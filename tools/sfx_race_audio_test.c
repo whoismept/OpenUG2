@@ -30,6 +30,24 @@ int main(int argc, char **argv) {
         SDL_AudioDeviceID device = audio_init(); assert(device);
         SDL_PauseAudioDevice(device, 1);
         audio_race_start(device, root);
+#ifndef SFX_TEST_BASELINE
+        if (pass == 0) {
+            /* The fixture has clips but no event bundle. A quiet contact must
+             * not consume the later fallback, and a new session starts fresh. */
+            AudioContact contact={.key=123,.kind=4,.momentum=.01f,.fallback=0};
+            g_hit=0; audio_contacts(device,&contact,1,0,1.0f/60);
+            assert(g_hit==0);
+            contact.momentum=10; contact.fallback=.3f;
+            audio_contacts(device,&contact,1,0,1.0f/60);
+            assert(g_hit==.3f);
+            g_hit=0; audio_contacts(device,&contact,1,0,1.0f/60);
+            assert(g_hit==0);
+            audio_race_stop(); audio_race_start(device,root);
+            audio_contacts(device,&contact,1,0,1.0f/60);
+            assert(g_hit==.3f);
+            g_hit=0;
+        }
+#endif
         int16_t out[4096];
         g_engine.master_volume = g_road_vol = g_skid = g_scrape = 0;
         /* Master and effects scale newly started and already playing hits. */
