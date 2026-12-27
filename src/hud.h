@@ -82,7 +82,6 @@ typedef struct {
     int   nav_active;         /* a destination is set AND a route was solved */
     float nav_target_x, nav_target_y;
     float nav_bearing;        /* radians, world bearing to the next route node */
-    float nav_dist_m;
 
     /* --- message indicator (free roam only) --- */
     int   message_waiting;    /* engine never sets this yet; see HUD_MSG_* */

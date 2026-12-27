@@ -200,5 +200,4 @@ void gps_guide_hud(const GpsGuide *g, HudState *s) {
     if (!g || !g->visible || s->racing) return;
     s->nav_active=1; s->nav_bearing=g->bearing;
     s->nav_target_x=g->target[0]; s->nav_target_y=g->target[1];
-    s->nav_dist_m=g->sample.remaining;
 }
