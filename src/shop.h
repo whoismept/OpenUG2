@@ -501,9 +501,9 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
 typedef struct {
     uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
-    int purse;           /* +48: cash; -1 when it cannot fit the payout API */
     int mode;            /* +15: 0 circuit (URL and SUV too), 1 sprint, 2 street X, 3 GPS, 4 drag, 5 drift */
     int hidden, suv;     /* +127 not on the map; +13 an SUV race */
+    int purse;           /* +48: cash; -1 when it cannot fit the payout API */
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
@@ -545,11 +545,11 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
-                uint32_t purse = shop_rd_u32(b + 48);
-                x->purse = purse <= INT_MAX ? (int)purse : -1;
                 x->hash = shop_rd_u32(b + 8); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
                 int nst = b[126] >= 1 && b[126] <= 4 ? b[126] : 4;
+                uint32_t purse = shop_rd_u32(b + 48);
+                x->purse = purse <= INT_MAX ? (int)purse : -1;
                 for (int t = 0; t < nst; t++) {
                     int id = b[24 + 4*t] | b[25 + 4*t] << 8;
                     if (!id) continue;

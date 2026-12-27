@@ -239,21 +239,6 @@ int main(int argc, char **argv) {
         CHECK(c.ev[0].kind == SHOP_RACE_SPONSOR && c.ev[1].kind == SHOP_RACE_URL && c.ev[2].kind == SHOP_RACE_REGULAR &&
               c.ev[2].stage == 2 && c.ev[2].track[0] == 4003 && c.shop[0].hash == shop_hash("UC_BODYSHOP") && c.shop[0].type == 2,
               "kind from the name, stage, tracks, shop hash and type");
-        CHECK(c.ev[0].purse == 1237 && c.ev[1].purse == 0 && c.ev[2].purse == -1,
-              "event purses read little-endian, including zero and out-of-range fallback");
-        Career paid; career_new(&paid);
-        CHECK(career_race_result_purse(&paid, 4001, 1, 1, 0, c.ev[0].purse, 0) == 1237 && paid.money == 1237,
-              "parsed event purse reaches the bank and result amount");
-        static ShopCareer missing;
-        CHECK(!shop_career_read(NULL, 0, &missing) && missing.nev == 0 &&
-              !shop_career_read(d, (long)sizeof d - 1, &missing) && missing.nev == 0,
-              "missing and truncated files leave no event purse");
-        unsigned char *race0 = d + 8 + 8 + 32 + 8;
-        race0[55] = 255;
-        CHECK(shop_career_read(d, (long)sizeof d, &missing) && missing.nev == 2 &&
-              missing.ev[0].purse == 0 && missing.ev[0].ntrack == 1 && missing.ev[0].track[0] == 4002,
-              "a rejected record cannot leak fields into the next event");
-        race0[55] = 2;
         ShopProgress g; memset(&g, 0, sizeof g); for (int k = 0; k < 8; k++) g.found[k] = -1;
         shop_progress(&c, NULL, NULL, &g);
         CHECK(g.stage == 1, "nothing won: stage 1");
@@ -294,6 +279,21 @@ int main(int argc, char **argv) {
         CHECK(shop_unlocked(&f, &c, &g, why, sizeof why), "found at its stage unlocks");
         ShopUnlockLevel z = { 100, 300, 6, 1, 0 };
         CHECK(shop_unlocked(&z, &c, &g, why, sizeof why), "kind 6 is open from the start");
+        CHECK(c.ev[0].purse == 1237 && c.ev[1].purse == 0 && c.ev[2].purse == -1,
+              "event purses read little-endian, including zero and out-of-range fallback");
+        Career paid; career_new(&paid);
+        CHECK(career_race_result_purse(&paid, 4001, 1, 1, 0, c.ev[0].purse, 0) == 1237 && paid.money == 1237,
+              "parsed event purse reaches the bank and result amount");
+        static ShopCareer missing;
+        CHECK(!shop_career_read(NULL, 0, &missing) && missing.nev == 0 &&
+              !shop_career_read(d, (long)sizeof d - 1, &missing) && missing.nev == 0,
+              "missing and truncated files leave no event purse");
+        unsigned char *race0 = d + 8 + 8 + 32 + 8;
+        race0[55] = 255;
+        CHECK(shop_career_read(d, (long)sizeof d, &missing) && missing.nev == 2 &&
+              missing.ev[0].purse == 0 && missing.ev[0].ntrack == 1 && missing.ev[0].track[0] == 4002,
+              "a rejected record cannot leak fields into the next event");
+        race0[55] = 2;
     }
     /* garage: the specialties survive a save and load; a line without them still reads */
     {
