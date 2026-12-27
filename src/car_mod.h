@@ -23,14 +23,17 @@ static int n2_mod_catalog_chunk(const unsigned char *d,uint32_t tag,long p,long 
     if(tag==0x80134010u) {
         char name[64],label[48];n2_car_mesh_name(d,p,p+size,name);
         int num=0;long at=0,n=0;int kind=n2_name_variant((unsigned char *)name,strlen(name),&num,&at,&n);
+        int wide=library?0:n2_wide_number(name);
+        if(wide) {if(!strstr(name,"_BODY"))return 0;kind=1;num=wide;}
         int slot=n2_car_part(name);
         if(library)slot=library<=3?N2_PART_SPOILER:library==4?N2_PART_EXHAUST:N2_PART_SCOOP;
-        if(slot>=0 && kind && !strstr(name,"_CF") && !strstr(name,"WIDE") && !strstr(name,"KITW")) {
+        if(slot>=0 && kind && !strstr(name,"_CF") && !strstr(name,"WIDE") && (wide || !strstr(name,"KITW"))) {
             int value=(kind-1)*100+num+1;
             N2CarConfig cfg={.body_kit=num,.hood_style=num};
             if(!library || slot==N2_PART_EXHAUST)cfg.parts[slot]=value;
             N2Scene probe={0};n2_walk_car(d,p-8,p+size,&probe,NULL,0,&cfg,0);
-            int renderable=probe.count>0;n2_free_scene(&probe);
+            int triangles=0;for(int i=0;i<probe.count;i++)triangles+=probe.meshes[i].nidx/3;
+            int renderable=triangles>(wide?100:0);n2_free_scene(&probe);   /* the SUVs' wide bodies are 12-triangle boxes */
             if(!renderable)return 0; /* named empty placeholders */
             if(library) {
                 int variant=strstr(name,"_DUAL")?1:strstr(name,"_OFFSET")?2:0;
@@ -39,7 +42,7 @@ static int n2_mod_catalog_chunk(const unsigned char *d,uint32_t tag,long p,long 
                                  library==4?"Tip":variant==1?"Dual":variant==2?"Offset":"Single";
                 snprintf(label,sizeof label,"Style %02d (%s)",num,type);
             } else if(kind==1 && !num)snprintf(label,sizeof label,"Stock");
-            else snprintf(label,sizeof label,"%s %02d",kind==1?"Kit":"Style",num);
+            else snprintf(label,sizeof label,"%s %02d",wide?"Wide Body":kind==1?"Kit":"Style",num);
             n2_mod_option(menus+slot,value,label);
         }
         return 0;
@@ -263,6 +266,7 @@ static int n2_mod_assemble(const char *root,const unsigned char *data,long len,
                            const N2CarConfig *cfg,N2Scene *car) {
     for(int p=0;p<N2_PART_COUNT;p++) {
         int value=cfg->parts[p];if(!value)continue;
+        if(cfg->parts[N2_PART_WIDE] && (p==N2_PART_FRONT || p==N2_PART_REAR || p==N2_PART_SKIRT))continue;   /* under the wide body */
         if(value>=1000) {if(!n2_mod_attach(root,data,len,p,value,car))return 0;}
         else {
             if(value<1 || value>200)return 0;
