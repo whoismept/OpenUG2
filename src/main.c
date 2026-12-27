@@ -128,6 +128,7 @@ static void shop_key_text(char *out, size_t cap, const char *s) {   /* career ke
                            *s == '-' || *s == '.') ? *s : '_');
     out[n] = 0;
 }
+#include "music_chyron.h"
 static ShopItem *shop_colour_item(ShopMenu *m, const char *label, const char *keyfmt, int action,
                                   int a, float r, float g, float b, int price) {
     char key[48] = "";
@@ -8622,6 +8623,19 @@ int main(int argc, char **argv) {
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
     HostCountdown countdown = {0};
     int camera_history_mode=-1;
+    UgAssets *chyron_assets = music ? calloc(1, sizeof *chyron_assets) : NULL;
+    MusicChyron *chyron = music ? calloc(1, sizeof *chyron) : NULL;
+    UgGL *chyron_gl = NULL;
+    UgCanvas chyron_canvas; UgCtx chyron_ctx;
+    ug_cv_init(&chyron_canvas); ug_ctx_init(&chyron_ctx);
+    if (chyron_assets && chyron) {
+        char msg[256];
+        if (ug_assets_open_ingame(chyron_assets, dataroot, NULL, msg, sizeof msg) &&
+            chyron_init(chyron, chyron_assets, dataroot)) {
+            chyron_gl = ug_gl_create();
+            if (chyron_gl) ug_gl_set_texlib(chyron_gl, &chyron_assets->tex);
+        }
+    }
     int heat_ticks=0,heat_running=0;
     finish_policy.rank=drift_finish_rank;
     char heat_context[160]={0};
@@ -16282,6 +16296,20 @@ int main(int argc, char **argv) {
             rhi_drawable_size(&pw, &ph);
             pause_menu_draw(pause_menu, pw, ph);
         }
+        if (chyron_gl) {
+            int front = main_menu_is_open(main_menu) || menu_reopen >= 0;
+#ifdef OPENUG2_MENU
+            front = front || frontend_open;
+#endif
+            chyron_update(chyron, music_player_song(music), music_player_serial(music), front,
+                          pause_frame || pending_car >= 0 || pending_track >= 0 ? 0 : (float)frame_seconds);
+            ug_cv_clear(&chyron_canvas);
+            chyron_draw(chyron, &chyron_ctx, &chyron_canvas);
+            if (ug_cv_visual_status(&chyron_canvas) == UG_VIS_OK) {
+                int32_t cw, ch; rhi_drawable_size(&cw, &ch);
+                ug_gl_render_overlay(chyron_gl, &chyron_canvas, cw, ch);
+            }
+        }
         g_dbg.show_track = room_saved_track; draw_nai = room_saved_nai;
         notice_draw_frame(&notice_cursor, frame_seconds);
         pf_mark(PF_POST_DRAW); pf_gpu(pf_frame,-1);
@@ -16312,6 +16340,10 @@ int main(int argc, char **argv) {
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
+    ug_gl_destroy(chyron_gl);
+    ug_cv_free(&chyron_canvas);
+    if (chyron) { chyron_free(chyron); free(chyron); }
+    if (chyron_assets) { ug_assets_close(chyron_assets); free(chyron_assets); }
     pause_menu_destroy(pause_menu);
     pr_destroy(postrace);
     if (opt_store_open) st_reg_close(&opt_store);
