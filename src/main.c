@@ -52,6 +52,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "host_career_start.h"
 #include "ai.h"
 #include "audio.h"
+#include "car_sounds_control.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -12690,6 +12691,8 @@ int main(int argc, char **argv) {
             frame_policy.hud_blocked = 1;   /* a scene, like the race intro: no HUD over it */
             nis_scene_camera_sample(&airport.camera, fmaxf(0, airport.tick - 1 + render_alpha), NULL, &intro_pose);
         }
+
+#include "car_sounds_frame.h"
 
         /* Inside a shop the car stands in the shop's own interior: the platform scene
            replaces the street, as the original moves the car into the shop. */

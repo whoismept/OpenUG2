@@ -62,6 +62,12 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | HUD-13 | D-pad centre figure omitted (lookup key unknown) | unknown | — | C1-9 |
 | STYLE-01 | Looking into the original program established that style scores, mode masks and occurrence limits come from the player's style records; Head Start uses a short post-start window and first place, and gained-position awards compare against the first position sampled after that window. Choices in this first piece: existing local race ranks, separate player messages shown for one second without animation, and borrowed race text for Street X where popup objects are absent. Route-dependent awards and the nitrous bottle/refill system remain unported. | inferred / choice | `src/style_points.h` | `make style-points-test`, `make style-data-check` |
 
+## Car sounds
+
+| ID | Item | Status | Code | Ref |
+|---|---|---|---|---|
+| CAR-SOUND-01 | Looking into the original program established the nitrous startup, release and two held recording roles, upgrade bank selection, gain quantization, envelopes, pitch and delay fields, and engine-relative mix output with its first voice attenuation. Samples, descriptors and levels are read from the player's NOS banks and mix map; missing files are silent. Choices: upstream's existing legacy nitrous state uses the stock bank because it has no fitted nitrous upgrades; Master and Sound Effects options scale it; it follows the level this project plays the engine at, which keeps the balance of the two; pause, menus, films, finish and reset discard voices. Random pitch jitter, moving mix modifiers and exact pan remain unimplemented. | data / choice | `src/car_sounds_host.h`, `src/car_sounds.h` | Reference driving-sound evidence, Nitrous and induction |
+
 ## Settings backend
 
 | ID | Item | Status | Code | Ref |
