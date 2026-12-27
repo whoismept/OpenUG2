@@ -28,6 +28,7 @@ typedef struct {
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
     int engine, gearbox;         /* -1 unchanged, 0..3 */
     int spec[5];                 /* Car Specialties (SPEC_*): -1 unchanged, else the option */
+    int vcol[3];                 /* the vinyl's colours, places in the 60 of the catalogue; -1 unchanged */
 } GarageFit;
 
 typedef struct {
@@ -48,6 +49,7 @@ static void garage_fit_clear(GarageFit *f, const char *car) {
     f->paint_on = f->neon_on = f->rim_on = -1;
     f->vinyl = f->engine = f->gearbox = -1;
     for (int s = 0; s < 5; s++) f->spec[s] = -1;
+    f->vcol[0] = f->vcol[1] = f->vcol[2] = -1;
 }
 
 static void garage_new(Garage *g) { memset(g, 0, sizeof *g); }
@@ -101,7 +103,8 @@ static int garage_save(const Garage *g, const char *path) {
                 x->wheel_brand, x->wheel_style, x->paint_on, x->paint[0], x->paint[1], x->paint[2],
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
-        fprintf(f, " spec %d %d %d %d %d\n", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " spec %d %d %d %d %d", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
+        fprintf(f, " vcol %d %d %d\n", x->vcol[0], x->vcol[1], x->vcol[2]);
     }
     return save_replace(f, tmp, path);
 }
@@ -136,6 +139,9 @@ static int garage_load(Garage *g, const char *path) {
         const char *sp = ok ? strstr(p, " spec ") : NULL;   /* optional: files before the specialties lack it */
         if (sp && sscanf(sp, " spec %d %d %d %d %d", &x.spec[0], &x.spec[1], &x.spec[2], &x.spec[3], &x.spec[4]) != 5) ok = 0;
         for (int s = 0; ok && s < 5; s++) if (x.spec[s] < -1 || x.spec[s] > 63) ok = 0;
+        const char *vc = ok ? strstr(p, " vcol ") : NULL;   /* optional too */
+        if (vc && sscanf(vc, " vcol %d %d %d", &x.vcol[0], &x.vcol[1], &x.vcol[2]) != 3) ok = 0;
+        for (int s = 0; ok && s < 3; s++) if (x.vcol[s] < -1 || x.vcol[s] > 59) ok = 0;
         if (ok && (x.kit < -1 || x.engine < -1 || x.engine > 3 || x.gearbox < -1 || x.gearbox > 3 ||
                    !garage_colour_ok(x.paint) || !garage_colour_ok(x.neon) || !garage_colour_ok(x.rim))) ok = 0;
         if (ok) g->fit[g->n++] = x;
