@@ -44,41 +44,28 @@ UGUI_CFLAGS := $(shell pkg-config --cflags libpng libcrypto)
 UGUI_IMAGE_LIBS := $(shell pkg-config --libs libpng libcrypto)
 override CFLAGS += $(UGUI_CFLAGS)
 # engine modules: orchestrator + Renderer/Physics/AI/Audio/Resources/World
-GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c src/fe_profile.c src/career_host.c
+GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
 SRC  := src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
 HDRS := src/race_ai_source.h src/world_collision_rules.h src/world_collision.h src/race_log.h src/race.h src/traffic_heatmap.h src/asset_chunks.h src/car_config.h src/car_mod.h src/nfsu2.h src/render.h src/physics.h src/ai.h src/audio.h src/resource.h src/debug.h src/world.h src/world_instance.h src/world_resident.h src/world_mesh.h src/world_capture_policy.h src/world_group_reader.h src/world_scenery.h src/ground_motion.h src/hud.h src/hud_asset.h src/hud_texture.h src/hud_baseline.h src/hud_host.h src/rhi_gl_state.h src/rhi.h src/rhi_gl.h src/render_params.h src/camera.h src/tex_override.h
 HDRS += src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
 
 # Pure (GL-free, SDL-free) building blocks of the authored-art screens, shared by the game and the tests.
 GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/pause_screen.c src/controls_bind.c src/controls_menu.c
-GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h src/save_replace.h
+GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h src/fe_profile.h src/career_host.h src/save_replace.h src/save_text.h
-
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
-career-test: tools/career_test.c src/career.h src/save_replace.h src/save_text.h
+career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
-
-profile-test: tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c $(HDRS)
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/fe_profile_test.c src/fe_profile.c src/career_host.c src/controls_sdl.c src/settings.c src/controls_store.c src/controls_bind.c -o build/fe_profile_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
-	./build/fe_profile_test
-.PHONY: profile-test
-
-PROFILE_MENU_SRC := src/main_menu.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c src/fe_profile.c $(wildcard src/ugui/*.c) src/rhi_gl_state.c
-profile-menu-test: tools/fe_profile_menu_test.c $(PROFILE_MENU_SRC) $(HDRS)
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/fe_profile_menu_test.c $(PROFILE_MENU_SRC) -o build/fe_profile_menu_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
-	./build/fe_profile_menu_test
-.PHONY: profile-menu-test
 
 shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
 	@mkdir -p build
@@ -91,13 +78,13 @@ race-caption-test: tools/race_caption_test.c src/world.h
 	./build/race_caption_test
 .PHONY: race-caption-test
 
-lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h src/save_text.h
+lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
 .PHONY: lap-records-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h src/save_replace.h src/save_text.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/save_replace.h src/shop_cam.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
@@ -410,6 +397,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
 
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
+
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
 	@mkdir -p build
@@ -599,14 +593,14 @@ SETTINGS_SPEC ?= docs/cleanroom-settings
 ifeq ($(OS),Windows_NT)
 SETTINGS_LIBS := -ladvapi32
 endif
-settings-test: tools/settings_test.c src/settings.c src/settings.h src/graphics_policy.h src/save_replace.h
+settings-test: tools/settings_test.c src/settings.c src/settings.h src/graphics_policy.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/settings_test.c src/settings.c -o build/settings_test $(SETTINGS_LIBS) -lm
 	./build/settings_test "$(SETTINGS_SPEC)/test-vectors" build/settings_test_tmp
 .PHONY: settings-test
 
 # Malformed input, allocation failures and synthetic file/link boundaries.
-settings-boundary-test: tools/settings_boundary_test.c src/settings.c src/settings.h src/save_replace.h
+settings-boundary-test: tools/settings_boundary_test.c src/settings.c src/settings.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/settings_boundary_test.c -o build/settings_boundary_test $(SETTINGS_LIBS) -lm
 	./build/settings_boundary_test
@@ -736,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)

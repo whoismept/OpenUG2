@@ -9018,6 +9018,7 @@ int main(int argc, char **argv) {
         }
         heat_running=heat_active;
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
+        int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
@@ -9034,10 +9035,13 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
+        starting_car_ready = !g_profile_changed;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop+g_dbg.wheel.hub_body_z);
+        frame_policy.garage_ready &= !g_profile_changed || !strcmp(g_dbg.car_name, carname);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
         if (strcmp(shop_track, trackname)) {
@@ -9062,10 +9066,10 @@ int main(int argc, char **argv) {
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         int front_car = quick_previewing || quick_ev || g_customizing;
-        if ((g_garage_on || front_car) && g_dbg.car_name[0] && (!g_profile_changed || !strcmp(g_dbg.car_name, carname))) {
+        if (frame_policy.garage_ready && (g_garage_on || front_car || frame_policy.front_car) && g_dbg.car_name[0]) {
             static int start_done; static char loaded_car[32];
             int profile_load = g_profile_changed;
-            if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; }
+            if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; starting_car_ready = 1; }
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
@@ -9110,7 +9114,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && !g_profile_changed && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && starting_car_ready && g_dbg.car_name[0] && starting_car_missing) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9286,10 +9290,10 @@ int main(int argc, char **argv) {
                         if (best > 0) hud_race_time(best, text);
                         snprintf(quick_track[k/2].best[k & 1], sizeof quick_track[0].best[0], "%.15s", text);
                     }
+                    main_menu_set_profiles(main_menu, profiles_on ? &profiles : NULL);
                     quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
-                    main_menu_set_profiles(main_menu, profiles_on ? &profiles : NULL);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
@@ -9330,18 +9334,6 @@ int main(int argc, char **argv) {
                 if (garage_remove(&g_custom, name) && g_custom_on && !garage_save(&g_custom, g_custom_file)) fprintf(stderr, "Garage: could not write %s\n", g_custom_file);
                 printf("Customize: %s deleted\n", name);
             }
-            static int owned_seen = -1, custom_seen = -1;   /* the starting car is granted after the menu has opened */
-            if (main_menu_is_open(main_menu) && (career.nowned != owned_seen || g_custom.n != custom_seen)) {
-                owned_seen = career.nowned; custom_seen = g_custom.n;
-                quick_car_flags(quick_car, nquick_car, &career, career_on);
-                main_menu_cars_changed(main_menu);
-            }
-            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
-            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
-                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
-                else SDL_ShowCursor(menu_cursor_before);
-                menu_cursor_shown = want_cursor;
-            }
             if (act == MM_PROFILE_LOAD || act == MM_PROFILE_CREATE || act == MM_PROFILE_DELETE) {
                 const char *name = main_menu_profile_name(main_menu);
                 if (profiles_on && act == MM_PROFILE_CREATE) cam_mkdir_parents(career_file);
@@ -9371,6 +9363,18 @@ int main(int argc, char **argv) {
                     }
                 }
                 main_menu_profile_result(main_menu, ok, career_saved);
+            }
+            static int owned_seen = -1, custom_seen = -1;   /* the starting car is granted after the menu has opened */
+            if (main_menu_is_open(main_menu) && (career.nowned != owned_seen || g_custom.n != custom_seen)) {
+                owned_seen = career.nowned; custom_seen = g_custom.n;
+                quick_car_flags(quick_car, nquick_car, &career, career_on);
+                main_menu_cars_changed(main_menu);
+            }
+            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
+            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
+                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
+                else SDL_ShowCursor(menu_cursor_before);
+                menu_cursor_shown = want_cursor;
             }
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
