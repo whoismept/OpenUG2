@@ -15,7 +15,8 @@
 #include "save_text.h"
 
 #define GARAGE_MAX_CARS 64
-#define GARAGE_PARTS 11          /* N2_PART_COUNT */
+#define GARAGE_PARTS 12          /* N2_PART_COUNT */
+#define GARAGE_PARTS_LISTED 11   /* those after "parts" in the file; the wide body came later, as " wide n" */
 #define GARAGE_KIT_CLEARS 8      /* N2_PART_SPOILER: a kit resets the slots before it */
 #define GARAGE_FILE_MAGIC "openug2-garage 1"
 
@@ -100,13 +101,13 @@ static int garage_save(const Garage *g, const char *path) {
     for (int i = 0; i < g->n; i++) {
         const GarageFit *x = &g->fit[i];
         fprintf(f, "car %s kit %d parts", x->car, x->kit);
-        for (int p = 0; p < GARAGE_PARTS; p++) fprintf(f, " %d", x->parts[p]);
+        for (int p = 0; p < GARAGE_PARTS_LISTED; p++) fprintf(f, " %d", x->parts[p]);
         fprintf(f, " wheel %d %d paint %d %.4f %.4f %.4f neon %d %.4f %.4f %.4f rim %d %.4f %.4f %.4f vinyl %d perf %d %d",
                 x->wheel_brand, x->wheel_style, x->paint_on, x->paint[0], x->paint[1], x->paint[2],
                 x->neon_on, x->neon[0], x->neon[1], x->neon[2], x->rim_on, x->rim[0], x->rim[1], x->rim[2],
                 x->vinyl, x->engine, x->gearbox);
         fprintf(f, " spec %d %d %d %d %d", x->spec[0], x->spec[1], x->spec[2], x->spec[3], x->spec[4]);
-        fprintf(f, " vcol %d %d %d\n", x->vcol[0], x->vcol[1], x->vcol[2]);
+        fprintf(f, " vcol %d %d %d wide %d\n", x->vcol[0], x->vcol[1], x->vcol[2], x->parts[GARAGE_PARTS_LISTED]);
     }
     return save_replace(f, tmp, path);
 }
@@ -138,7 +139,7 @@ static int garage_load(Garage *g, const char *path) {
             garage_find(g, name) || g->n >= GARAGE_MAX_CARS) { ok = 0; break; }
         GarageFit x; garage_fit_clear(&x, name);
         ok = save_word(&p, "kit") && save_int(&p, &x.kit) && save_word(&p, "parts");
-        for (int k = 0; k < GARAGE_PARTS && ok; k++) ok = save_int(&p, &x.parts[k]) && x.parts[k] >= -1;
+        for (int k = 0; k < GARAGE_PARTS_LISTED && ok; k++) ok = save_int(&p, &x.parts[k]) && x.parts[k] >= -1;
         ok = ok && save_word(&p, "wheel") && save_int(&p, &x.wheel_brand) && save_int(&p, &x.wheel_style);
         const char *colors[] = { "paint", "neon", "rim" };
         int *on[] = { &x.paint_on, &x.neon_on, &x.rim_on };
@@ -161,6 +162,8 @@ static int garage_load(Garage *g, const char *path) {
             ok = save_word(&p, "vcol");
             for (int k = 0; k < 3 && ok; k++) ok = save_int(&p, &x.vcol[k]) && x.vcol[k] >= -1 && x.vcol[k] <= 59;
         }
+        if (ok && !save_end(p))
+            ok = save_word(&p, "wide") && save_int(&p, &x.parts[GARAGE_PARTS_LISTED]) && x.parts[GARAGE_PARTS_LISTED] >= -1;
         ok = ok && save_end(p) && x.kit >= -1 && x.wheel_brand >= -1 && x.wheel_style >= -1 &&
              x.vinyl >= -1 && x.engine >= -1 && x.engine <= 3 && x.gearbox >= -1 && x.gearbox <= 3;
         if (ok) g->fit[g->n++] = x;
