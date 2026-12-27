@@ -24,6 +24,7 @@
 #include <math.h>
 #include <assert.h>
 #include <time.h>
+#include "free_run.h"
 #include <limits.h>
 #include "host_event_filter.h"
 #include <SDL.h>
@@ -8041,6 +8042,7 @@ int main(int argc, char **argv) {
     MmRace quick_race = { .opponents = { 2, 4 }, .difficulty = g_dbg.race_ai_difficulty, .catch_up = 1,
                           .laps = (want_laps < 1 ? 2 : want_laps > MM_MAX_LAPS ? MM_MAX_LAPS : want_laps) - 1, .traffic = 1 };
     int quick_ev = 0, quick_wait = 0, quick_start = 0, quick_end = 0, quick_home_car = -1, quick_previewing = 0, career_race_live = 0;
+    FreeRun free_run = {0}; int free_run_failed = 0, free_run_setup_held = 0;
     float quick_home_pos[3] = { 0, 0, 0 }, quick_home_heading = 0.0f; char quick_home_track[64] = "";
     int loan_car = -1, loan_guided = 0;   /* a new career's borrowed car; its way to the car lot is shown */
     int menu_wanted = menu_opt && (menu_screen_opt >= 0 ||
@@ -8365,6 +8367,7 @@ int main(int argc, char **argv) {
         double frame_seconds=(resident_frame_counter-sim_counter)/sim_frequency;
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
+        if (free_run.state == FR_RETURN_TRACK || free_run.state == FR_RETURN_CAR) frame_scale = 0;
         int sim_reset=0,presentation_snap=0;
         HostEventFilter event_filter[3] = {{0}};
         int pause_frame = pause_menu_is_open(pause_menu);
@@ -8884,7 +8887,11 @@ int main(int argc, char **argv) {
         }
         else if (pause_action == FE_ACTION_QUIT && (!menu_opt || menu_failed)) running = 0;
         else if (pause_action != FE_ACTION_NONE) {
-            if (pause_action == FE_ACTION_RESTART && world.city.race.active) {   /* the same race from its grid; a tournament keeps its points */
+            if (pause_action == FE_ACTION_QUIT && free_run.state == FR_DRIVING) {
+                free_run_return(&free_run); free_run_failed = 0;
+                speed = vel[0] = vel[1] = 0; sim_reset = 1;
+            }
+            else if (pause_action == FE_ACTION_RESTART && world.city.race.active) {   /* the same race from its grid; a tournament keeps its points */
                 int again = world.city.race.ev;
                 if (world_race_start_way(&world, troot, again, world.city.race.maxlaps, world.city.ev[again].backward) > 0) {
                     race_place_on_grid(&world, &scene, carpos, &heading);
@@ -9827,19 +9834,21 @@ int main(int argc, char **argv) {
         }
         if(g_dbg.race_log_flush){g_dbg.race_log_flush=0;race_log_flush(&race_log);}
         if(g_dbg.race_log_stop){g_dbg.race_log_stop=0;race_log_stop(&race_log);}
+        int motion_suspended = pause_frame;
         int heat_active=g_dbg.heat_record && race_state==1 &&
                         !sstatic && !capture_policy.freeze_motion;
         if(heat_active != heat_running) {
             memset(g_dbg.heatmap.actors,0,sizeof g_dbg.heatmap.actors);heat_ticks=0;
         }
         heat_running=heat_active;
+        motion_suspended |= free_run_waiting(&free_run);
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
         /* Drop paused wall time rather than simulating it when the menu closes. */
-        if (pause_frame) sim_clock = (PhysClock){0};
-        int sim_steps=pause_frame?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
+        if (motion_suspended) sim_clock = (PhysClock){0};
+        int sim_steps=motion_suspended?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
         int stage1_active=g_stage1_requested &&
             !(world.city.race.active && (world.city.race.kind==N2_RACE_DRAG || world.city.race.kind==N2_RACE_DRIFT));
         g_dbg.perf_stock_drivetrain=stage1_active;
@@ -9854,6 +9863,7 @@ int main(int argc, char **argv) {
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
+        frame_policy.front_car = free_run.state != FR_OFF || free_run_setup_held;
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop+g_dbg.wheel.hub_body_z);
         /* The dynamic body's origin is the model's: its hubs already stand hub_body_z above it. Only what the fit
            adds beyond that lowers the drawn body. */
@@ -9890,7 +9900,9 @@ int main(int argc, char **argv) {
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
                     if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
             }
+            front_car |= frame_policy.front_car;
             int filter = !front_car ? MM_CARS_CAREER : g_customizing ? MM_CARS_MINE : main_menu_car_filter(main_menu);
+            if (free_run.state != FR_OFF || free_run_setup_held) filter = free_run.car_filter;
             int setup = filter == MM_CARS_CAREER ? SETUP_CAREER : filter == MM_CARS_MINE ? SETUP_CUSTOM : SETUP_STOCK;
             if (setup != SETUP_STOCK && !garage_find(setup == SETUP_CUSTOM ? &g_custom : &g_garage, g_dbg.car_name)) setup = SETUP_STOCK;
             if (loaded_car[0] && !strcmp(loaded_car, g_dbg.car_name) && setup != g_fit_setup && pending_car < 0 && g_shop_want_car < 0 &&
@@ -9937,7 +9949,7 @@ int main(int argc, char **argv) {
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
         }
         {
-            int roam = !g_customizing && race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
+            int roam = free_run.state == FR_OFF && !g_customizing && race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
             race_near = -1;   /* a career race's marker within reach (SHOP-11): its 8 m square and half a car */
@@ -10080,6 +10092,38 @@ int main(int argc, char **argv) {
         }
         /* Quick Race: start once its region is loaded; after the result, or a quit, put the career's car back
            where it stood and show the track list again. Nothing is recorded in the career. */
+        if (free_run.state != FR_OFF && free_run.state != FR_DRIVING && free_run.state != FR_RECOVERY) {
+            FrAction next = free_run_step(&free_run, seltrack, selcar, pending_track, pending_car,
+                g_fit_pending || g_shop_want_car >= 0 || car_reload_force || g_dbg.wheel_reload ||
+                g_dbg.vinyl_request >= 0 || g_dbg.vinyl_catalog_request ||
+                g_dbg.body_kit_request >= 0 || g_dbg.mod_request_slot >= 0,
+                world2 && ncar > 0 && selcar >= 0 && selcar < ncars);
+            if (next == FR_SWITCH_TRACK) pending_track = free_run.state == FR_TRACK ? free_run.target_track : free_run.home_track;
+            else if (next == FR_SWITCH_CAR) pending_car = free_run.car;
+            else if (next == FR_ENTER) {
+                if (free_run_enter(&world, &ai_race, &race_prepare_pending, &race_state, &racetimer,
+                                   &speed, vel, &g_ride_ready, &sim_reset)) {
+                    p_lap = p_prev = 0; g_dbg.gps_n = 0;
+                    stage1_drive_reset(&g_stage1, vel, heading);
+                    memcpy(ais, ai_templates, sizeof ai_templates);
+                    if (ncirc) load_roaming_circuit(dataroot, circlist[selcirc], &scene, &aipath, ais, carpos, &start_idx);
+                    nai = ai_traffic_spawn(&roam_roads, &traffic_world, ais, traffic_routes, carpos, heading);
+                    main_menu_free_run_result(main_menu, 1);
+                } else { free_run_failed = 1; free_run_return(&free_run); }
+            } else if (next == FR_FAILED) {
+                fprintf(stderr, "Free Run: track or car unavailable\n");
+                free_run_failed = 1; free_run_return(&free_run);
+            } else if (next == FR_RETURNED || next == FR_RETURN_FAILED) {
+                if (next == FR_RETURNED) {
+                    memcpy(carpos, free_run.home_pos, sizeof carpos); heading = free_run.home_heading;
+                    g_ride_ready = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
+                } else fprintf(stderr, "Free Run: could not restore the previous track or car\n");
+                if (next == FR_RETURNED) { free_run_restore_career(&free_run, &career_on); loan_guided = 0; }   /* the way to the car lot is shown again */
+                if (free_run_failed) main_menu_free_run_result(main_menu, 0);
+                else menu_reopen = MM_MAIN;
+                free_run_failed = 0;
+            }
+        }
         if (quick_wait && pending_track < 0) { quick_wait = 0; quick_end = 1; }   /* the scene could not be loaded */
         if (quick_start) {
             quick_start = 0;
@@ -10165,7 +10209,7 @@ int main(int argc, char **argv) {
                     quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
-                    main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
+                    main_menu_open(main_menu, (MmScreen)first, (free_run.state == FR_RECOVERY ? free_run.career : career_on) && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
                 }
@@ -10191,10 +10235,12 @@ int main(int argc, char **argv) {
                brings the career's car back */
             int shown_car = main_menu_car(main_menu);
             if (shown_car >= 0) shown_car = quick_car_index[shown_car];
-            if (shown_car >= 0) {
+            if (free_run.state == FR_OFF && (shown_car >= 0 || act == MM_QUICK_RACE || act == MM_CUSTOMIZE ||
+                act == MM_RESUME_CAREER || act == MM_NEW_CAREER)) free_run_setup_held = 0;
+            if (shown_car >= 0 && free_run.state == FR_OFF) {
                 if (!quick_previewing) { quick_previewing = 1; quick_home_car = selcar; }
                 if (shown_car != selcar) pending_car = shown_car;
-            } else if (quick_previewing && !quick_ev && !g_customizing && act != MM_QUICK_RACE && act != MM_CUSTOMIZE) {
+            } else if (quick_previewing && free_run.state == FR_OFF && !quick_ev && !g_customizing && act != MM_QUICK_RACE && act != MM_CUSTOMIZE && act != MM_FREE_RUN) {
                 if (quick_home_car >= 0 && quick_home_car != selcar) pending_car = quick_home_car;
                 else quick_previewing = 0;
             }
@@ -10204,6 +10250,11 @@ int main(int argc, char **argv) {
             shop_cursor_update(want_cursor, &menu_cursor_shown, &menu_cursor_before);
             if (main_menu_shop(main_menu) == SHOP_GRAPHICS && main_menu_is_open(main_menu) && shown_car == selcar && !g_dbg.vinyl_catalog_ready)
                 g_dbg.vinyl_catalog_request = 1;   /* the Graphics Shop lists this car's vinyls */
+            if (free_run.state == FR_RECOVERY && (act == MM_QUICK_RACE || act == MM_CUSTOMIZE ||
+                act == MM_RESUME_CAREER || act == MM_NEW_CAREER)) {
+                fprintf(stderr, "Free Run: restore the previous car and track before continuing\n");
+                menu_reopen = MM_QR_MODE; act = MM_NONE;
+            }
             if (act == MM_DELETE_CAR && main_menu_car(main_menu) >= 0) {
                 const char *name = quick_car[main_menu_car(main_menu)].name;
                 if (g_shop_txn && g_shop_txn_custom && !strcmp(g_shop_txn_car, name)) shop_cancel();
@@ -10234,6 +10285,31 @@ int main(int argc, char **argv) {
                 if (shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu); shop_ui_key(shop_ui, SHOP_UI_ACCEPT);   /* no engage dialog: it was just chosen */
                 printf("Customize: %s in %s\n", carname, shop_kinds[shop_menu.kind].label);
+            }
+            else if (act == MM_FREE_RUN) {
+                int ti = -1; for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], "STREAML4RA")) ti = k;
+                if (free_run.state == FR_RECOVERY) {
+                    free_run.target_track = ti; free_run.state = FR_TRACK; free_run.requested = 0;
+                } else {
+                    int chosen = main_menu_quick_car(main_menu);
+                    int filter = main_menu_quick_car_filter(main_menu);
+                    int car = free_run_selected_car(quick_car_index, nquick_car, chosen, selcar);
+                    free_run_begin(&free_run, ti, seltrack, car, filter, &career_on, carpos, heading);
+                    pending_car = car != selcar || car_reload_force ? car : -1;
+                }
+                career_on = 0; free_run_failed = 0; free_run_setup_held = 1; quick_previewing = 0;
+                quick_ev = quick_wait = quick_start = quick_end = 0;
+                g_career_switch_ev = g_career_race_ev = -1; career_race_live = 0;
+                g_career_away = g_career_return_pending = 0;
+                outrun_slot = outrun_offer = -1; outrun_challenge = 0;
+                outrun_until = outrun_notice_until = 0; outrun_notice = NULL;
+                shop_near = race_near = -1; g_shop_career = NULL;
+                if (shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
+                free_run_stop(&world, &ai_race, &race_prepare_pending, &race_state, &racetimer,
+                              &speed, vel, &g_ride_ready, &sim_reset);
+                stage1_drive_reset(&g_stage1, vel, heading);
+                free_run_hold_frame(&player_placed, &sim_steps);
+                nai = 0;
             }
             else if (act == MM_QUICK_RACE) {
                 char region[64] = ""; int ti = -1;
@@ -10494,6 +10570,7 @@ int main(int argc, char **argv) {
 #endif
         int beam_high=g_dbg.headlight_mode==1 || (beam_keys && ks[SDL_SCANCODE_L] && !cx_key_bound(&g_cx,SDL_SCANCODE_L));
         int beam_flash=beam_keys && ks[SDL_SCANCODE_J] && !cx_key_bound(&g_cx,SDL_SCANCODE_J);
+        driving_keys &= free_run.state != FR_RETURN_TRACK && free_run.state != FR_RETURN_CAR;
         int headlights_on=(g_dbg.night_mode && (g_dbg.headlight_mode!=2 || beam_high)) || beam_flash;
         int race_nos_allowed = !world.city.race.active || world.city.race.ev<0 ||
             (world.city.ev[world.city.race.ev].info.kind!=N2_RACE_STREETX &&
