@@ -78,6 +78,14 @@ typedef struct {
     volatile float master_volume;   /* main thread writes */
 } EngineSynthState;
 
+/* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
+ * Detach before freeing user data; attach/detach wait for an active callback. */
+typedef struct AudioSink {
+    void (*fill)(void *user, int16_t *out, int frames);
+    void *user;
+} AudioSink;
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
+
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
 extern volatile float g_road_mps;   /* road sample pitch input */
@@ -95,6 +103,10 @@ void audio_contacts(SDL_AudioDeviceID device, const AudioContact *contacts, int 
 /* RPM crossfade weights for the 3 bands (pure function, used by the synth
  * and the selftest). */
 void eng_band_weights(float rpm, float w[3]);
+
+struct MusicPlayer;
+/* Main thread; device lock is held only while publishing the pointer. */
+void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
 
 /* 6-speed virtual gearbox: per-frame step. speed_frac = |speed|/top (0..1),
  * dt in seconds. Advances *gear / *shift_t and writes g_engine.target_rpm +

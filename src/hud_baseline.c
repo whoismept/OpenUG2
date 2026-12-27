@@ -751,51 +751,53 @@ static void hud_baseline_draw_minimap(HudBaseline *h, const HudDC *dc, const Hud
 
 static void hud_baseline_draw_nav_arrow(HudBaseline *h, const HudDC *dc, const HudState *s) {
     if (!s->nav_active) { h->arrow_primed = 0; return; }
-    /* Relative bearing: where the next reachable route node lies compared to
-       where the car points. Guidance never points at the destination through
-       a building — nav_bearing comes from the solved route, not from the
-       straight line to the target. */
-    float want = hud_baseline_angle_delta(s->car_heading, s->nav_bearing);
-    if (!h->arrow_primed) { h->arrow_angle = want; h->arrow_primed = 1; }
-    else {
-        /* ease along the SHORT way round, so a turn through +/-pi does not
-           whip the arrow the wrong direction */
-        h->arrow_angle += hud_baseline_angle_delta(h->arrow_angle, want) * 0.20f;
-        h->arrow_angle = hud_baseline_angle_delta(0.0f, h->arrow_angle);
-    }
     float ax, ay;
-    hud_baseline_dc_place(dc, 0.0f, 1.0f, 0.0f, -0.20f, &ax, &ay);   /* exact top centre */
-    /* Both angles are world bearings (CCW from +X), so a positive delta means
-       the target is CCW of the nose = to the LEFT. hud_baseline_xform's rot is also
-       CCW-positive, so the arrow angle passes straight through: negating it
-       here points the arrow at the mirror image of every turn. */
-    float rot = h->arrow_angle;
-    if (h->art[ART_ARROW].tex.id) {
-        /* the sprite points up at rot 0; a right turn must lean right */
-        hud_baseline_blit(dc, h->art[ART_ARROW].tex, 0.13f, 0.26f, ax, ay, rot,
-                 0.30f, 0.62f, 1.0f, 0.95f);
-    } else {
-        /* No usable arrow art ships in these packs, so this chevron is drawn,
-           not decoded. Two swept bars meeting at the tip -- deliberately plain,
-           so it is never mistaken for the original sprite. */
-        const float L = 0.115f, T = 0.032f, SPREAD = 0.70f;
-        /* forward is "up" at rot 0; screen y is up, so dir = (-sin, cos) */
-        float fx = -sinf(rot), fy = cosf(rot);
-        float tipx = ax + fx * L * 0.62f / dc->asp, tipy = ay + fy * L * 0.62f;
-        for (int side = -1; side <= 1; side += 2) {
-            /* each leg runs BACK from the tip, swept +/-SPREAD off the axis */
-            float c = cosf((float)side * SPREAD), sn = sinf((float)side * SPREAD);
-            float lx = -fx * c - -fy * sn, ly = -fx * sn + -fy * c;
-            float mx = tipx + lx * L * 0.5f / dc->asp, my = tipy + ly * L * 0.5f;
-            hud_baseline_blit(dc, (RhiTexture){0}, L, T, mx, my, atan2f(ly, lx),
-                     0.30f, 0.62f, 1.0f, 0.95f);
+    hud_baseline_dc_place(dc, 0.0f, 1.0f, 0.0f, -0.20f, &ax, &ay);
+    if (!s->nav_marker_3d) {
+        /* Relative bearing: where the next reachable route node lies compared to
+           where the car points. Guidance never points at the destination through
+           a building — nav_bearing comes from the solved route, not from the
+           straight line to the target. */
+        float want = hud_baseline_angle_delta(s->car_heading, s->nav_bearing);
+        if (!h->arrow_primed) { h->arrow_angle = want; h->arrow_primed = 1; }
+        else {
+            /* ease along the SHORT way round, so a turn through +/-pi does not
+               whip the arrow the wrong direction */
+            h->arrow_angle += hud_baseline_angle_delta(h->arrow_angle, want) * 0.20f;
+            h->arrow_angle = hud_baseline_angle_delta(0.0f, h->arrow_angle);
         }
-        /* shaft, so the glyph reads as an arrow rather than a bare V */
-        hud_baseline_blit(dc, (RhiTexture){0}, L * 0.95f, T * 0.82f,
-                 ax - fx * L * 0.10f / dc->asp, ay - fy * L * 0.10f,
-                 atan2f(fy, fx), 0.30f, 0.62f, 1.0f, 0.95f);
-    }
-    if (s->nav_dist_m > 0.5f) {
+        /* Both angles are world bearings (CCW from +X), so a positive delta means
+           the target is CCW of the nose = to the LEFT. hud_baseline_xform's rot is also
+           CCW-positive, so the arrow angle passes straight through: negating it
+           here points the arrow at the mirror image of every turn. */
+        float rot = h->arrow_angle;
+        if (h->art[ART_ARROW].tex.id) {
+            /* the sprite points up at rot 0; a right turn must lean right */
+            hud_baseline_blit(dc, h->art[ART_ARROW].tex, 0.13f, 0.26f, ax, ay, rot,
+                     0.30f, 0.62f, 1.0f, 0.95f);
+        } else {
+            /* No usable arrow art ships in these packs, so this chevron is drawn,
+               not decoded. Two swept bars meeting at the tip -- deliberately plain,
+               so it is never mistaken for the original sprite. */
+            const float L = 0.115f, T = 0.032f, SPREAD = 0.70f;
+            /* forward is "up" at rot 0; screen y is up, so dir = (-sin, cos) */
+            float fx = -sinf(rot), fy = cosf(rot);
+            float tipx = ax + fx * L * 0.62f / dc->asp, tipy = ay + fy * L * 0.62f;
+            for (int side = -1; side <= 1; side += 2) {
+                /* each leg runs BACK from the tip, swept +/-SPREAD off the axis */
+                float c = cosf((float)side * SPREAD), sn = sinf((float)side * SPREAD);
+                float lx = -fx * c - -fy * sn, ly = -fx * sn + -fy * c;
+                float mx = tipx + lx * L * 0.5f / dc->asp, my = tipy + ly * L * 0.5f;
+                hud_baseline_blit(dc, (RhiTexture){0}, L, T, mx, my, atan2f(ly, lx),
+                         0.30f, 0.62f, 1.0f, 0.95f);
+            }
+            /* shaft, so the glyph reads as an arrow rather than a bare V */
+            hud_baseline_blit(dc, (RhiTexture){0}, L * 0.95f, T * 0.82f,
+                     ax - fx * L * 0.10f / dc->asp, ay - fy * L * 0.10f,
+                     atan2f(fy, fx), 0.30f, 0.62f, 1.0f, 0.95f);
+        }
+    } else h->arrow_primed = 0;
+    if (isfinite(s->nav_dist_m) && s->nav_dist_m > 0.5f && s->nav_dist_m < 2147483000.0f) {
         char buf[32];
         if (s->nav_dist_m >= 1000.0f)
             snprintf(buf, sizeof buf, "%d KM", (int)(s->nav_dist_m / 1000.0f + 0.5f));

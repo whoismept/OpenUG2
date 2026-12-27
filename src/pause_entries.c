@@ -70,10 +70,10 @@ int pe_build(const PauseContext *c, PauseEntry out[PE_MAX]) {
     }
     if (c->session > 2)                                         /* B: connected session, quit only */
         return add(out, 0, quit_proto(c), c);
-    if (career && c->from_map) n = add(out, n, &P_WORLD_MAP, c);
+    if (!c->race_actions_disabled && career && c->from_map) n = add(out, n, &P_WORLD_MAP, c);
     n = add(out, n, &P_RESUME_RACE, c);
-    if (c->race != PE_RACE_SPECIAL && !mode_is_online(c->mode)) n = add(out, n, &P_RESTART, c);
-    if (career && c->race != PE_RACE_SPECIAL) n = add(out, n, &P_EXPLORE_RACE, c);
+    if (!c->race_actions_disabled && c->race != PE_RACE_SPECIAL && !mode_is_online(c->mode)) n = add(out, n, &P_RESTART, c);
+    if (!c->race_actions_disabled && career && c->race != PE_RACE_SPECIAL) n = add(out, n, &P_EXPLORE_RACE, c);
     if (c->options_ok) n = add(out, n, &P_OPTIONS, c);
     if (replay_mode) n = add(out, n, &P_REPLAY, c);
     n = add(out, n, quit_proto(c), c);
@@ -82,6 +82,7 @@ int pe_build(const PauseContext *c, PauseEntry out[PE_MAX]) {
 
 const char *pe_id_name(PeId id) {
     switch (id) {
+    case PE_SMS: return "sms";
     case PE_EXPLORE_FREE: return "explore_free";
     case PE_FREE_RUN: return "free_run";
     case PE_GARAGE: return "garage";
@@ -99,6 +100,7 @@ const char *pe_id_name(PeId id) {
 }
 const char *pe_action_name(PeAction a) {
     switch (a) {
+    case PE_ACT_OPEN_SMS: return "open:UI_SMS_Mailbox.fng";
     case PE_ACT_RESUME_EXPLORE: return "resume_explore";
     case PE_ACT_RESUME_RACE: return "resume_race";
     case PE_ACT_OPEN_OPTIONS: return "open:UI_PauseOptionsMain.fng";
@@ -108,6 +110,7 @@ const char *pe_action_name(PeAction a) {
     case PE_ACT_CONFIRM_EXPLORE: return "confirm:explore";
     case PE_ACT_CONFIRM_WORLD_MAP: return "confirm:world_map";
     case PE_ACT_CONFIRM_GARAGE: return "confirm:garage";
+    case PE_ACT_OPEN_WORLD_MAP: return "open:UI_InGame_WorldMap.fng";
     }
     return "?";
 }

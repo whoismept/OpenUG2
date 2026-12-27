@@ -2,6 +2,7 @@
 #include "audio.h"
 #include <assert.h>
 #include <math.h>
+#include "music_player.h"
 #include <ctype.h>
 #include "sfx_game.h"
 #include <dirent.h>
@@ -164,6 +165,14 @@ void eng_band_weights(float rpm, float w[3]) {
     } else                         w[2] = 1.0f;
 }
 
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    audio_source.fill = sink ? sink->fill : NULL;
+    audio_source.user = sink ? sink->user : NULL;
+    SDL_UnlockAudioDevice(device);
+}
+
 /* 6-speed gearbox: rpm-per-speed ratios (index 1..6; [0] unused). Scaled so
  * 6th at full speed_frac sits just under redline (1000 + 25*272 = 7800). */
 static const float ENG_GEAR_RATIO[7] = { 0, 130, 82, 56, 41, 32, 25 };
@@ -257,6 +266,17 @@ static const Harm ENG_HARM[3][4] = {
     { {1,0.45f},    {2,0.65f}, {3,0.40f}, {4,0.20f} },
     { {2,0.35f},    {3,0.55f}, {4,0.45f}, {6,0.30f} },
 };
+
+static void audio_render_music(void *user, int16_t *out, int frames) {
+    music_player_render(user, out, frames);
+}
+void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
+{
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    audio_music = (AudioCallbackSlot){music ? audio_render_music : NULL, music};
+    SDL_UnlockAudioDevice(device);
+}
 
 static unsigned g_rng = 22222;
 static float frand(void) { g_rng = g_rng*1664525u + 1013904223u; return (int)(g_rng>>9)/4194304.0f - 1.0f; }
