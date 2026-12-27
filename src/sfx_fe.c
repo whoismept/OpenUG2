@@ -9,17 +9,18 @@
 
 #define SFXFE_BANK_COMMON "SOUND/GLOBAL/FE_COMMON_MB.abk"
 
-/* Role choices are inferred from measured clip duration, level and timbre.
- * These are sample indices, not a recovered event dispatch table. */
-enum { ROLE_NAV, ROLE_ACCEPT, ROLE_BACK, ROLE_DENIED, ROLE_COUNT };
-static const int role_index[ROLE_COUNT] = { 14, 9, 8, 13 };
+/* Menu role choices are inferred from measured duration, level and timbre.
+ * The GPS connected binding is established separately from those choices. */
+enum { ROLE_NAV, ROLE_ACCEPT, ROLE_BACK, ROLE_DENIED, ROLE_GPS_CONNECTED, ROLE_COUNT };
+static const int role_index[ROLE_COUNT] = { 14, 9, 8, 13, 17 };
+/* The connected event uses common-bank selector 18 (scanner index 17). */
 /* Playback gains and debounce windows are listening-policy choices. */
-static const float role_gain[ROLE_COUNT] = { 0.55f, 0.60f, 0.60f, 0.85f };
+static const float role_gain[ROLE_COUNT] = { 0.55f, 0.60f, 0.60f, 0.85f, 1.0f };
 /* Debounce per role, milliseconds. */
-static const int role_debounce_ms[ROLE_COUNT] = { 70, 120, 120, 250 };
+static const int role_debounce_ms[ROLE_COUNT] = { 70, 120, 120, 250, 0 };
 
 static const int event_role[SFX_FE_EVENT_COUNT] = {
-    ROLE_NAV, ROLE_ACCEPT, ROLE_BACK, ROLE_DENIED
+    ROLE_NAV, ROLE_ACCEPT, ROLE_BACK, ROLE_DENIED, ROLE_GPS_CONNECTED
 };
 
 struct SfxFe {
@@ -54,7 +55,7 @@ SfxFe *sfx_fe_create(const char *dataroot, uint32_t out_rate) {
     }
     sfx_bank_close(&bank);
     if (!m->role_ok[ROLE_NAV] && !m->role_ok[ROLE_ACCEPT] && !m->role_ok[ROLE_BACK] &&
-        !m->role_ok[ROLE_DENIED]) {
+        !m->role_ok[ROLE_DENIED] && !m->role_ok[ROLE_GPS_CONNECTED]) {
         sfx_fe_destroy(m);                                       /* nothing playable: stay silent */
         return NULL;
     }

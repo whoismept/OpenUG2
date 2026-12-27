@@ -1,5 +1,6 @@
 /* Independent native asset-driven HUD. All placement comes from package data. */
 #include "hud.h"
+#include "gps_signal_hud_types.h"
 #include "hud_asset.h"
 #include "hud_texture.h"
 #include "hud_baseline.h"
@@ -57,6 +58,7 @@ static const RhiParamLayout hud_param_layout = {
  sizeof(HudParams), "HudParams"
 };
 struct Hud {
+ GpsHud gps_signal;
  HudBaseline *auxiliary;
  HaPackage package; Pack packs[PACK_COUNT]; Font fonts[FONT_COUNT]; size_t font_count;
  Texture *textures;
@@ -455,7 +457,9 @@ int hud_nos_glow_event(Hud*h,double now_ms){
  if(!h||!ha_glow_trigger(h->settings.nos_glow,now_ms,h->glow_active,h->glow_start,h->settings.glow_ms_per_unit))return 0;
  h->glow_active=1;h->glow_start=now_ms;return 1;
 }
+#include "gps_signal_hud_data.h"
 static void release_layout(Hud*h){
+ gps_hud_release(&h->gps_signal);
  for(size_t c=0;c<h->skin_cache_count;c++)rhi_texture_destroy(h->skin_cache[c].texture.id);
  for(size_t i=0;i<h->package.resource_count;i++)if(h->textures&&h->textures[i].id.id)rhi_texture_destroy(h->textures[i].id);
  free(h->textures);h->textures=NULL;free(h->mask_alpha);h->mask_alpha=NULL;h->mask_width=h->mask_height=0;
@@ -480,6 +484,7 @@ static int load_layout(Hud*h,int mode){
  release_layout(h);h->layout_mode=mode;
  if(!textures){ha_free(&next);diagnostic(h,"requested driving HUD package unavailable");return 0;}
  h->package=next;h->textures=textures;
+ gps_hud_load(h,mode);
  if(h->package.diagnostics)diagnostic(h,"rejected package objects or references");
  for(size_t i=0;i<h->package.resource_count;i++){HaResource*r=h->package.resources+i;
   if(r->kind!=1||!r->name)continue;uint32_t key=ha_texture_hash(r->name);
@@ -705,8 +710,10 @@ static void map_vertices(Hud*h,const float*v,int count,int lines,float r,float g
  if(lines){rhi_cmd_bind_pipeline(h->line_pipe);rhi_cmd_bind_index_buffer(h->line_ibo);rhi_cmd_draw_indexed((uint32_t)(count-1)*2,0);}
  else{rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_index_buffer(h->ibo);rhi_cmd_draw_indexed(6,0);}
 }
+#include "gps_signal_hud_draw.h"
 static void map_overlay(Hud*h,const HudState*s,int show_route){
  if(!h->pick_frame.enabled)return;
+ gps_hud_draw_circle(h,s);
  float vertices[(HA_LIMIT+1)*6];
  /* shortcut: overlays accept up to HA_LIMIT points; stream larger decoded courses when needed. */
  if(show_route&&s->racing&&s->route_xy&&s->route_n>1&&s->route_n<=HA_LIMIT){
@@ -779,6 +786,7 @@ static void role_text(Hud*h,int i,int role,int gear,int change,double speed_mps,
 void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int height){if(!h)return;
  h->pick_frame.enabled=0;if(!s||w<=0||height<=0)return;h->pick_frame.width=w;h->pick_frame.height=height;
  if(!load_layout(h,layout_mode(s)))return;
+ gps_hud_update(h,s);
  {HaWidget shown;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,1,&shown);
   /* Set 4 D4: while the authored widget is drawn, inherited message visuals are suppressed. */
   if(rp&&unused&&(!s->racing||s->nav_active)){HudState base=*s;
@@ -841,6 +849,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  HaWidget wid;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,h->centre_texture.id.id!=0,&wid);
  if(wid.diagnostic)diagnostic(h,h->widget_ok?"widget centre figure texture missing; figure omitted":"widget targets unresolved; widget hidden");
  h->hud_params->halfSize[0]=w*.5f;h->hud_params->halfSize[1]=height*.5f;h->tint_on=0;h->clip[3]=0;
+ gps_hud_draw_dish(h,s,w,height);
  /* Stable insertion sort by transformed depth. Higher z first. */
  size_t count=h->package.count;size_t order[HA_LIMIT];float depthvalues[HA_LIMIT];for(size_t i=0;i<count;i++){float zero[3]={0},p[3];ha_point(&h->package,i,zero,p,0);order[i]=i;depthvalues[i]=p[2];size_t j=i;while(j&&depthvalues[order[j-1]]<depthvalues[i]){order[j]=order[j-1];j--;}order[j]=i;}
  for(size_t k=0;k<count;k++){int i=(int)order[k];HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance||n->kind!=1)continue;const char*r=resource_name(h,n);int gauge=!s->hide_gauge&&(drag_gauge(h,i)||i==h->needle||(descendant(h,i,h->gauge_root)&&r&&(skin_resource(r)||!strcmp(r,"3rdperson_rpmdial.tga")||(redline>0&&!strcmp(r,"3rdperson_redline.tga")))));int map=mapon&&(i==h->mapnode||i==h->north||i==h->player||descendant(h,i,h->border));
@@ -905,6 +914,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  style_race_text(h,s,w,height);
  if(s->racing)race_text(h,s,w,height,compact_angle);
  else notice_text(h,s,w,height);
+ gps_hud_draw_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
  if(own_lines)rhi_texture_destroy(turbo_lines.id);
  if(bank>0){role_text(h,h->bank_label,HA_TEXT_BANK_LABEL,0,0,0,ha_bank_label,w,height);role_text(h,h->bank_value,HA_TEXT_BANK_VALUE,0,0,0,bankbuf,w,height);}

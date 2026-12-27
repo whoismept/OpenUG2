@@ -15484,6 +15484,7 @@ int main(int argc, char **argv) {
             hs.map_icons = hs.racing && !timed ? NULL : shop_icons; hs.map_icon_n = hs.racing && !timed ? 0 : shop_icon_n;
 
             gps_guide_hud(gps_guide, &hs);
+            if (gps_guide_connected_event(gps_guide, hs.racing || g_net.on)) audio_gps_connected();
             /* Context and sample inputs (hud_host.h). Free roam supplies the
                career/free-roam context and the career.h balance; messages and the
                tank stay absent unless --hud-preview supplies labelled samples. */

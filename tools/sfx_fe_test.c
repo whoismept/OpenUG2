@@ -24,6 +24,14 @@ static void check_rate(const char *root, unsigned rate) {
     assert(sfx_fe_event_voice(m,SFX_FE_ACCEPT)==9);
     assert(sfx_fe_event_voice(m,SFX_FE_BACK)==8);
     assert(sfx_fe_event_voice(m,SFX_FE_ERROR)==13);
+    assert(sfx_fe_event_voice(m,SFX_FE_GPS_CONNECTED)==17);
+    assert(sfx_fe_event(m,SFX_FE_GPS_CONNECTED));
+    sfx_fe_render(m,out,128); assert(energy(out,128));
+    sfx_fe_set_volume(m,0); memset(out,0,sizeof out); sfx_fe_render(m,out,128);
+    assert(!energy(out,128) && !sfx_fe_voices(m));
+    assert(sfx_fe_event(m,SFX_FE_GPS_CONNECTED));
+    sfx_fe_render(m,out,128); assert(!energy(out,128));
+    sfx_fe_set_volume(m,1);
     assert(!sfx_fe_event(m,SFX_FE_EVENT_COUNT));
     assert(!sfx_fe_event(m,-1));
     assert(sfx_fe_event(m,SFX_FE_MOVE)); sfx_fe_render(m,out,1);
@@ -73,6 +81,15 @@ int main(int argc,char **argv) {
     fixture(root,path,sizeof path);
     check_rate(root,8000); check_rate(root,48000);
     check_elapsed_time(root,8000); check_elapsed_time(root,48000);
+    /* A bank missing selector 18 must keep menu sounds and omit the chime. */
+    FILE *bank=fopen(path,"r+b"); assert(bank);
+    assert(!fseek(bank,64+128+17*40,SEEK_SET)); assert(fputc(0,bank)!=EOF); assert(!fclose(bank));
+    SfxFe *missing=sfx_fe_create(root,44100); assert(missing);
+    assert(sfx_fe_event_voice(missing,SFX_FE_MOVE)==14);
+    assert(sfx_fe_event_voice(missing,SFX_FE_GPS_CONNECTED)==-1);
+    int16_t silent[128]={0}; assert(sfx_fe_event(missing,SFX_FE_GPS_CONNECTED));
+    sfx_fe_render(missing,silent,128); assert(!energy(silent,128));
+    sfx_fe_destroy(missing);
     assert(remove(path)==0);
     puts("sfx_fe_test: PASS (synthetic bank, 8 and 48 kHz, gates, interruption, mute and gain)");
     return 0;
