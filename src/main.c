@@ -90,6 +90,8 @@ static NetRace g_net;
 
 #include "sky_morph.h"
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
+#include "music_mode.h"
+#include "music_player.h"
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
@@ -8586,6 +8588,10 @@ int main(int argc, char **argv) {
     PostRaceReturnPolicy postrace_return={&postrace,dataroot,!deterministic_sim,&results_info,NULL};
     return_policy.blocked=postrace_return_blocked; return_policy.blocked_user=&postrace_return;
     float camera_want_before[3]={0},camera_target_before[3]={0};
+    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
+        ? music_player_create(dataroot, 44100) : NULL;
+    audio_set_music(adev, music);
+    int music_trax = 0;
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
@@ -9274,6 +9280,7 @@ int main(int argc, char **argv) {
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
         }
+        music_player_pause(music, music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         if (pause_frame) frame_scale = 0;
         if (sky_ready) sky_morph_step(&sky_morph, frame_scale / PHYS_TICKRATE);
 
@@ -11020,6 +11027,11 @@ int main(int argc, char **argv) {
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
 #endif
+        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
+#ifdef OPENUG2_MENU
+            || frontend_open
+#endif
+        , music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         int beam_high=g_dbg.headlight_mode==1 || (beam_keys && ks[SDL_SCANCODE_L] && !cx_key_bound(&g_cx,SDL_SCANCODE_L));
         int beam_flash=beam_keys && ks[SDL_SCANCODE_J] && !cx_key_bound(&g_cx,SDL_SCANCODE_J);
         driving_keys &= free_run.state != FR_RETURN_TRACK && free_run.state != FR_RETURN_CAR;
@@ -16237,6 +16249,7 @@ int main(int argc, char **argv) {
     rhi_shader_destroy(dbgshader);
     audio_menu_stop();
     if (adev) SDL_CloseAudioDevice(adev);
+    music_player_destroy(music);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif
