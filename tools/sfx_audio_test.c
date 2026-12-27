@@ -15,9 +15,6 @@
 #define MKDIR(p) mkdir(p,0700)
 #endif
 #include "sfx_test_bank.h"
-void music_player_render(MusicPlayer *p, int16_t *out, int frames) {
-    (void)p; (void)out; (void)frames;
-}
 int main(int argc,char **argv) {
     char root[512],path[600]; assert(argc==2);
     snprintf(root,sizeof root,"%s/sfx-audio-fixture",argv[1]);
