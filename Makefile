@@ -58,9 +58,8 @@ HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
-
-SRC += src/split_view.c
-HDRS += src/split_view.h src/local_player.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -217,12 +216,6 @@ tire-marks-test: tools/tire_marks_test.c tools/test_json.h src/tire_marks.c src/
 
 .PHONY: tire-marks-test
 
-split-render-test: tools/split_render_test.c src/split_view.c src/split_view.h src/rhi_gl.c src/rhi_gl_state.c src/rhi.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_render_test.c src/split_view.c src/rhi_gl.c src/rhi_gl_state.c -o build/split_render_test $(SDL_LIBS) $(GL_LIBS) -lm
-	SDL_VIDEODRIVER=$(if $(filter Darwin,$(UNAME)),cocoa,$(if $(WINDOWS),windows,offscreen)) ./build/split_render_test
-.PHONY: split-render-test
-
 # GL regression of the mark pass (SPEC TM-15): hidden SDL/GL window, no game data.
 tire-marks-render-test: tools/tire_marks_render_test.c tools/test_json.h src/tire_marks.c src/tire_marks.h src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/render.h src/nfsu2.h src/generated_shaders.h
 	@mkdir -p build
@@ -357,13 +350,6 @@ race-log-test: tools/race_log_test.c src/race_log.h
 	$(CC) $(CFLAGS) -Isrc tools/race_log_test.c -o build/race_log_test
 	./build/race_log_test
 
-split-view-test: tools/split_view_test.c src/split_view.c src/split_view.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/split_view_test.c src/split_view.c -o build/split_view_test -lm
-	./build/split_view_test
-
-.PHONY: split-view-test
-
 race-ai-test: tools/race_ai_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_ai_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/race_ai_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
@@ -410,6 +396,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
+
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
 
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
@@ -631,12 +624,6 @@ controls-test: build/controls_test build/controls_sdl_test
 .PHONY: controls-test
 
 
-split-controls-test: tools/split_controls_test.c src/controls_sdl.c src/controls_sdl.h src/controls_store.c src/controls_bind.c src/controls_menu.c src/settings.c
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_controls_test.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/split_controls_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
-	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/split_controls_test
-.PHONY: split-controls-test
-
 # Every frontend screen in a hidden 16:9 window: menu area drawn, side bars
 # and caller state untouched.
 frontend-draw-test: tools/frontend_draw_test.c src/frontend/frontend.c src/frontend/frontend_draw.c src/rhi_gl.c src/rhi_gl_state.c $(HDRS) $(GEN)
@@ -743,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
