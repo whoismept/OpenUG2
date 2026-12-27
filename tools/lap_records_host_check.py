@@ -32,6 +32,7 @@ static float wall_impulse, race_contact;
 static const char *laps_file="build/lap-records-host-unused.sav";
 static void cam_mkdir_parents(const char *file) { (void)file; }
 static void save_notice_report(int ok, int automatic) { (void)ok; (void)automatic; }
+static struct { int n; } drift_targets;   /* nobody else on the road only in a downhill drift */
 static void step(void) {
     int drag_failure_checked=0;
 STEPS
