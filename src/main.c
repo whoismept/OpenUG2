@@ -233,6 +233,23 @@ static void shop_lock(ShopItem *it, int group, int level) {
     ShopProgress g = shop_progress_of(g_shop_career);
     if (!shop_unlocked(&g_prices.group[group][level - 1], &g_career_data, &g, it->why, sizeof it->why)) it->locked = 1;
 }
+/* The catalogue's level of a body part option (car_config.h's values), by the name the catalogue lists it under; 1 when it does not. */
+static int shop_part_level(const char *car, int p, int v) {
+    static const char *const part[N2_PART_COUNT] = { "FRONT_BUMPER", "REAR_BUMPER", "SKIRT", "HOOD", "HEADLIGHT", "BRAKELIGHT", "ENGINE", "TRUNK_AUDIO", "", "", "", "BODY" };
+    static const char *const library[6] = { "", "SPOILER_STYLE%02d", "SPOILER_STYLE%02d_HATCH", "SPOILER_STYLE%02d_SUV", "EXHAUST_STYLE%02d_LEVEL1", "ROOF_STYLE%02d" };
+    char name[64];
+    if (v >= 1000 && v < 6000) snprintf(name, sizeof name, library[v / 1000], v % 100);
+    else if (v > 0 && p >= 0 && p < N2_PART_COUNT) snprintf(name, sizeof name, p == N2_PART_WIDE ? "%.30s_KITW%02d_%s" : v > 100 ? "%.30s_STYLE%02d_%s" : "%.30s_KIT%02d_%s", car, (v - 1) % 100, part[p]);
+    else return 1;
+    int level = shop_catalog_part_level(g_gdata, g_glen, shop_hash(name));
+    return level < 0 ? 1 : level;
+}
+/* A unique part (level 4) is never on sale: the career gives it as the reward of a timed drive (CAR-08). */
+static int shop_unique_locked(ShopItem *it) {
+    if (!it || g_unlock_all || !g_shop_career || career_owns(g_shop_career, it->key)) return 0;
+    it->locked = 1; snprintf(it->why, sizeof it->why, "Unique part: win outruns");
+    return 1;
+}
 static void shop_part_category(ShopMenu *m, int p, const char *car) {
     if (!g_dbg.mod_parts || g_dbg.mod_parts[p].count < 2) return;
     static const char *const icon[N2_PART_COUNT] = {
@@ -251,12 +268,11 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
         int stock = !v || !strncasecmp(menu->options[i].label, "stock", 5);
         if (!stock) snprintf(key, sizeof key, "%s/PART/%d/%d", car, p, v);
         static const int group[N2_PART_COUNT] = { 18, 17, 16, 11, 15, 14, -1, 30, 12, 21, 20, -1 };   /* retail price groups */
+        int level = stock ? 1 : shop_part_level(g_dbg.car_name, p, v); if (level < 1) level = 1;
         ShopItem *it = shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v,
-                       stock || p == N2_PART_WIDE ? 0 : group[p] >= 0 ? shop_group_l1(group[p], shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
-        shop_lock(it, group[p], 1);
-        if (it && p == N2_PART_WIDE && !stock && !g_unlock_all && g_shop_career && !career_owns(g_shop_career, it->key)) {
-            it->locked = 1; snprintf(it->why, sizeof it->why, "Win 11 outruns in stage 5");   /* a unique reward, never on sale */
-        }
+                       stock || level == 4 ? 0 : group[p] >= 0 ? shop_retail(shop_group_price(&g_prices, group[p], level), shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
+        if (level == 4) shop_unique_locked(it);
+        else shop_lock(it, group[p], level);
     }
 }
 static unsigned char *load_global_car_data(const char *root, long *len);
@@ -376,12 +392,19 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_RIMS");
             m->cat[m->ncat - 1].cam = SCAM_FRONT_WHEEL;
             for (int b = 0; b < g_dbg.wheel_brand_n && b < 32; b++)
-                for (int st = 1; st <= 8; st++) {
+                for (int st = 1; st <= 20; st++) {
                     char brand[24]; shop_key_text(brand, sizeof brand, g_dbg.wheel_brands[b]);
                     snprintf(label, sizeof label, "%s %d", g_dbg.wheel_brands[b], st);
                     snprintf(key, sizeof key, "RIM/%s/%d", brand, st);
-                    ShopItem *it = shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, shop_group_l1(13, shop_price(SHOP_DO_RIM, 0)));
-                    shop_lock(it, 13, 1);
+                    /* the styles made in this car's size: some are for SUVs only, most for cars only */
+                    char row[48]; snprintf(row, sizeof row, "%.20s_STYLE%02d_%s", g_dbg.wheel_brands[b], st, shop_cam_is_suv(g_dbg.car_name) ? "24_32" : "18_25");
+                    int level = shop_catalog_part_level(g_gdata, g_glen, shop_hash(row));
+                    if (b ? level < 0 && (g_gdata || st > 8) : st > 1) continue;   /* the first is the car's own set */
+                    if (!b) { snprintf(label, sizeof label, "Stock"); key[0] = 0; }
+                    if (level < 1) level = 1;
+                    ShopItem *it = shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, !b || level == 4 ? 0 :
+                                                  shop_retail(shop_group_price(&g_prices, 13, level), shop_price(SHOP_DO_RIM, 0)));
+                    if (level == 4) shop_unique_locked(it); else shop_lock(it, 13, level);
                     char up[24]; size_t k = 0;
                     for (; brand[k] && k < 5; k++) up[k] = (char)toupper((unsigned char)brand[k]);
                     up[k] = 0;
@@ -7399,7 +7422,8 @@ int main(int argc, char **argv) {
     static const char wheel_brands[][24] = {
         "NFSU",
         "BBS","ENKEI","VOLK","OZ","MOMO","ADVAN","AVUS","KONIG",
-        "LOWENHART","RACINGHART","ROTA","WORK","5ZIGEN","LEXANI"
+        "LOWENHART","RACINGHART","ROTA","WORK","5ZIGEN","LEXANI",
+        "GIANELLE","OASIS","DAVIN","DONZ","FOXX","GIOVANNA","KAIZER","WELDWHEEL"   /* the last six for SUVs; a save keeps the place in this list */
     };
     const int n_wheel_brands = (int)(sizeof wheel_brands / sizeof wheel_brands[0]);
     (void)n_wheel_brands;   /* only read by the ImGui panel (debug builds) */
