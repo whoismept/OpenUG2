@@ -148,9 +148,11 @@ float stage5_drive_step(Stage1Drive*s,float pos[3],float vel[2],float*heading,fl
  int braking=(pedal<0&&forward>.3f)||(pedal>0&&forward<-.3f);
  int opposite=s->reverse?(d->gear>DRV_GEAR_N||d->target_gear>DRV_GEAR_N):
      (d->gear==DRV_GEAR_R||d->target_gear==DRV_GEAR_R);
- DrvInput input={.throttle=braking||opposite?0:fabsf(pedal),.brake=braking?fabsf(pedal):0,.handbrake=hb?1:0,.gear_cmd=s->reverse?DRV_GEAR_R:DRV_CMD_AUTO};
+ DrvInput input={.throttle=braking||opposite?0:fabsf(pedal),.brake=braking?fabsf(pedal):0,.handbrake=hb?1:0,.gear_cmd=stage1_drive_command(s,s->reverse)};
  /* Distribution reads the exported frame snapshot. Shaping/exclusivity occurs
   * once inside drv_frame_begin, before hb/grip, and never in each substep. */
+ const float held[3]={pos[0],pos[1],*heading};
+ if(s->start_hold){s->reverse=0;input=stage1_start_hold_input(d,pedal);}
  if(s->dynamic_body){
   float throttle=input.throttle<=.15f?0:input.throttle;if(throttle>0&&throttle<.5f&&d->gear>DRV_GEAR_N&&d->omega_e*DRV_KR<3000)throttle=.5f;
   body_select(&s->motion,&s->body_car,body_selection(s->state_code,s->inertia_selector));
@@ -187,5 +189,12 @@ float stage5_drive_step(Stage1Drive*s,float pos[3],float vel[2],float*heading,fl
   b->velocity[2]=ride?ride->vz:0;b->momentum[2]=b->mass*b->velocity[2];pose(s,pos,*heading,ride,(step+1)*h);geometry(s,h);sample(s,&env);prepare(s,&env);
  }
  if(s->dynamic_body){dynamic_host_origin(s,pos);*heading=atan2f(s->motion.axes.forward[1],s->motion.axes.forward[0]);}
+ if(s->start_hold&&s->dynamic_body){
+  float yaw=held[2]-*heading,cs=cosf(yaw),sn=sinf(yaw);
+  float *axis[3]={s->motion.axes.forward,s->motion.axes.lateral,s->motion.axes.up};
+  for(int i=0;i<3;i++){float x=axis[i][0],y=axis[i][1];axis[i][0]=cs*x-sn*y;axis[i][1]=sn*x+cs*y;}
+  for(int k=0;k<2;k++){s->motion.position[k]+=held[k]-pos[k];pos[k]=held[k];b->velocity[k]=b->momentum[k]=0;}
+  *heading=held[2];dynamic_pose(s);
+ }
  ct_export(c,&s->contact_pose);s->exported_forward=c->exported_forward;for(int k=0;k<2;k++)vel[k]=b->velocity[k]/PHYS_TICKRATE;*speed=c->exported_forward/PHYS_TICKRATE;return fabsf(vel[0]*sinf(*heading)-vel[1]*cosf(*heading));
 }

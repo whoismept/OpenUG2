@@ -101,6 +101,9 @@ void eng_band_weights(float rpm, float w[3]);
 void eng_gearbox_step(float speed_frac, float throttle, float dt,
                       int *gear, float *shift_t);
 
+/* Apply the active profile levels to the driving and menu buses. */
+void audio_profile_volumes(float master, float engine, float tire, float sfx);
+
 /* Pick an engine bank (0..40) for a car folder name. Deterministic name
  * hash — every car gets a stable, distinct voice. NOT the game's authentic
  * assignment: no car->bank table exists in the data; the real per-car
@@ -112,6 +115,15 @@ int audio_bank_for_car(const char *carname);
  * BEFORE audio_init (no locking). Returns loops decoded (7), 0 = synth. */
 int audio_load_engine_bank(const char *dataroot, int carbank);
 
+/* Optional menu bus. Start after audio_init; stop before closing the device.
+ * Game thread only. gain is master times effects, default 1 until Audio options
+ * are implemented. The engine and music buses have independent ownership. */
+void audio_menu_start(SDL_AudioDeviceID device, const char *root);
+void audio_menu_volume(float gain);
+void audio_menu_stop(void);
+/* Freeze driving audio while menu interaction remains audible. */
+void audio_pause(SDL_AudioDeviceID device, int paused);
+#define AUDIO_HAS_BUS_PAUSE 1
 /* Load the car's native Gnsu20 sweeps: scans SOUND/ENGINE for GIN_*.gin
  * whose filename contains the car folder name (accel) and its _DCL/Decel
  * variant (decel; falls back to the accel sweep if absent). Call BEFORE

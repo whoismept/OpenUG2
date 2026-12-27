@@ -49,7 +49,7 @@ movie-player-test: build/movie_player_test
 
 audio-sink-test: tools/audio_sink_test.c src/audio.c src/audio.h
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/audio_sink_test.c -o build/audio_sink_test $(SDL_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/audio_sink_test.c src/gui_nav.c $(SFX_SRC) -o build/audio_sink_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/audio_sink_test
 
 movie-test: audio-sink-test movie-input-test movie-pcm-test boot-sequence-test movie-path-test vp6-test ea-adpcm-test movie-player-test

@@ -524,12 +524,12 @@ static void test_behaviour(void) {
       CHECK(back.v[ST_GFX_VSYNC] == 1 && back.v[ST_GFX_TEXTURE_FILTERING] == 2, "values round-trip through the store"); }
     fx_close(&f);
 
-    /* no store: nothing persisted, still leaves; input and updates after close are inert */
+    /* no store: the write fails, still leaves; input and updates after close are inert */
     memset(&f, 0, sizeof f);
     st_gfx_defaults(&f.g); st_gfx_caps_full(&f.caps, 1); om_config_default(&f.cfg, OM_CTX_FRONTEND);
     om_open(&f.m, &f.cfg, &f.g, &f.caps, NULL, 0);
     om_input(&f.m, OM_IN_BACK); settle(&f);
-    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 0, "leave without a store");
+    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 1 && f.m.last_write_status == ST_E_IO, "leave reports the missing store");
     om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_NONE, "closed menu ignores input");
 
@@ -874,6 +874,37 @@ static void test_host_rows(void) {   /* Quick Race's option screens */
     CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
 }
 
+/* Credits are offered only by a front-end host with usable data. Existing in-game
+ * entry counts and settings ownership stay the same. */
+static void credits_checks(void) {
+    Fx f; fx_open(&f, OM_CTX_FRONTEND, 0);
+    f.cfg.credits_available = 1;
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES + 1, "credits entry missing");
+    const OmHubEntry *e = om_hub_entry_of(&f.m, OM_HUB_ENTRIES);
+    CHECK(e && e->page == OM_HUB_PAGE_CREDITS, "credits entry identity");
+    press(&f, OM_IN_RIGHT, OM_HUB_ENTRIES);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_CREDITS, "credits must open");
+    const char *package = om_package_name(OM_CTX_FRONTEND, OM_SCREEN_CREDITS);
+    CHECK(package && !strcmp(package, "Credits.fng"), "credits package");
+    om_input(&f.m, OM_IN_START); om_input(&f.m, OM_IN_ACCEPT);
+    CHECK(om_screen(&f.m) == OM_SCREEN_CREDITS, "only Back leaves credits");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_hub_focus(&f.m) == OM_HUB_ENTRIES, "Back remembers credits");
+    CHECK(!f.m.registry_writes && !om_take_apply_request(&f.m), "credits must not change settings");
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES, "in-game hub unchanged");
+    CbBindings bindings; cb_bindings_defaults(&bindings);
+    om_set_controls(&f.m, &bindings, NULL, 1);
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES + 2, "controls and credits coexist");
+    CHECK(om_hub_entry_of(&f.m, OM_HUB_ENTRIES)->page == OM_HUB_PAGE_CONTROLS, "controls order unchanged");
+    e = om_hub_entry_of(&f.m, OM_HUB_ENTRIES + 1);
+    CHECK(e && e->page == OM_HUB_PAGE_CREDITS, "credits follows controls");
+    fx_close(&f);
+}
+
 static void test_window_sizes(void) {
     Fx f; fx_open(&f, OM_CTX_INGAME, 0);
     static const OmText size[3] = { { 0, "640x480" }, { 0, "1920x1080" }, { 0, "2560x1440" } };
@@ -915,16 +946,48 @@ static void test_profile_pages(void) {
     om_input(&f.m, OM_IN_BACK); settle(&f);
     CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
     om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
-    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 5 && !strcmp(om_row_value_text(&f.m, 4, NULL), "Far"), "Player ends with the camera");
-    press(&f, OM_IN_DOWN, 4); om_input(&f.m, OM_IN_LEFT);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 6 && !strcmp(om_row_value_text(&f.m, 5, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 5); om_input(&f.m, OM_IN_LEFT);
     CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
     om_input(&f.m, OM_IN_START); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
     fx_close(&f);
 }
 
+static void test_rear_mirror_setting(void) {
+    for (int ctx = OM_CTX_FRONTEND; ctx <= OM_CTX_INGAME; ctx++) {
+        Fx f; fx_open(&f, (OmContext)ctx, 0);
+        StProfile profile; st_profile_defaults(&profile, 0);
+        StGameplay before = profile.gameplay; StGraphics graphics = f.g;
+        int mouse = 0, camera = 1;
+        f.cfg.profile = &profile; f.cfg.mouse_look = &mouse; f.cfg.camera = &camera;
+        if (ctx == OM_CTX_FRONTEND) om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        press(&f, OM_IN_RIGHT, 3); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER, "Player opens");
+        int row = -1;
+        for (int i = 0; i < om_row_count(&f.m); i++) if (om_row(&f.m, i)->label_key == 0x85A6CE05u) row = i;
+        CHECK(row >= 0, "mirror appears on Player");
+        if (row >= 0) {
+            press(&f, OM_IN_DOWN, row);
+            CHECK(profile.gameplay.rearview_mirror == 1, "mirror defaults on");
+            om_input(&f.m, OM_IN_LEFT); CHECK(!profile.gameplay.rearview_mirror, "left disables mirror");
+            om_input(&f.m, OM_IN_RIGHT); CHECK(profile.gameplay.rearview_mirror, "right enables mirror");
+            om_input(&f.m, OM_IN_ACCEPT); CHECK(!profile.gameplay.rearview_mirror, "accept disables mirror");
+            before.rearview_mirror = 0;
+            CHECK(!memcmp(&profile.gameplay, &before, sizeof before) && !memcmp(&f.g, &graphics, sizeof graphics) && !mouse && camera == 1,
+                  "mirror changes only the profile mirror field");
+            om_input(&f.m, OM_IN_BACK); settle(&f);
+            CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE,
+                  "leaving Player requests one profile save");
+        }
+        fx_close(&f);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
+    credits_checks();
     test_tvg01();
     test_tvg02();
     test_tvg03();
@@ -937,6 +1000,7 @@ int main(int argc, char **argv) {
     test_mouse_look_setting();
     test_host_rows();
     test_profile_pages();
+    test_rear_mirror_setting();
     test_window_sizes();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
