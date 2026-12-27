@@ -28,6 +28,11 @@
 #ifndef OPENUG2_MAIN_MENU_H
 #define OPENUG2_MAIN_MENU_H
 
+/* A track is listed under its mode if it has a name; the few without one are test tracks. */
+static inline int mm_track_eligible(int kind, int mode, const char *name) {
+    return kind == mode && name && name[0];
+}
+
 typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_DELETE };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
@@ -80,8 +85,9 @@ int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */
 void main_menu_close(MainMenu *m);
 void main_menu_key(MainMenu *m, int key);
-/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it.
- * Returns 1 when the menu used the click (under the option screens the rest is theirs). */
+/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button; a click presses
+ * a button or navigates the carousel. Returns 1 when the menu used the click (under the option
+ * screens the rest is theirs). */
 int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
