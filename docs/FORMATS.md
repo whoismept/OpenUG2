@@ -1167,7 +1167,20 @@ their finish in `BRAND_NAME`: `GLOSS` 60 (level 1), `METAL` 60 (level 2), `PEARL
 30 (level 3), `RIM`, `CALIPER`, `HOSE` and `MUFFLER` 60 each over the three levels —
 one page of `UI_Paint.fng` has 60 swatches. Type 49 is vinyl colours (60), 54
 neon (11, and the same 11 pulsing at level 3), 56 headlight bulbs, 65 twelve accent
-colours. A car's `0x34600` record names its two factory paints at `+0x84C` and
+colours. Vinyls are type 50 (899): the low five bits of `+5` are the kind (0 Tear, 1 Tear
+Set, 2 Stripes ... 26 Art Factory, 27 Contest, 28 presets only), in the order of the
+`VINYL_GROUP_*` pictures and of price groups 41 on; `REMAP` and `NUMREMAPCOLOURS`
+say whether and how many colours the player picks, `NUMCOLOURS` is 16 or 64, and
+the name hash is that of the texture without the car's name in front.
+
+In `CARS/<car>/VINYLS.BIN` a design is an 8-bit texture (`+0x3e` of its record
+`0x80` for 16, `0x81` for 64, `0x08` for 256 colours). Its 256 B G R A palette is where the
+record's two file offsets say (`+0x28` minus `+0x24` into the unpacked data), 64 bytes
+after the byte count of the pixels ends. With `REMAP` the palette holds weights, red for
+the first picked colour, green for the second, blue for the third, times alpha.
+`<design>_MASK` is a grey picture of where the design covers the paint.
+
+A car's `0x34600` record names its two factory paints at `+0x84C` and
 `+0x850`: the 350Z's first is a burnt orange, the Supra's white, the RX-8's red.
 
 ### `0x30220` — preset cars (`GLOBALB.BUN`)
