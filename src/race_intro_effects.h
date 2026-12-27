@@ -7,7 +7,7 @@
 enum { INTRO_FX_BURST=1, INTRO_FX_FLAME, INTRO_FX_PURGE, INTRO_FX_BURNOUT, INTRO_FX_ADDITIVE };
 typedef struct { float frame, value; int param; unsigned char car, kind; } IntroFxEvent;
 typedef struct { int count; IntroFxEvent event[INTRO_FX_EVENTS]; } IntroFxTrack;
-typedef struct { float burst, flame, purge, burnout_until, additive; } IntroFxCue;
+typedef struct { float flame, purge, additive; } IntroFxCue;
 /* The event text is owned by the film loader and discarded after parsing. */
 static inline void intro_fx_parse(IntroFxTrack *track, const char *text, size_t size) {
     track->count=0;
@@ -44,26 +44,34 @@ static inline void intro_fx_parse(IntroFxTrack *track, const char *text, size_t 
         at=end<size?end+1:end;
     }
 }
-/* Later rows at the same time win; burst sequences act on their authored tick. */
+/* Expanded rows share the direct-event latches. Later rows win ties. */
+static inline void intro_fx_latch(float when, float value, float now, float *latest, float *out) {
+    if (when<=now && when>=*latest) { *latest=when; *out=value; }
+}
 static inline void intro_fx_sample(const IntroFxTrack *track, int tick, IntroFxCue out[INTRO_HYD_CARS]) {
-    float latest[INTRO_HYD_CARS][5];
+    float latest[INTRO_HYD_CARS][3];
     memset(out,0,sizeof(IntroFxCue)*INTRO_HYD_CARS);
-    for(int c=0;c<INTRO_HYD_CARS;c++) for(int k=0;k<5;k++) latest[c][k]=-1;
+    for(int c=0;c<INTRO_HYD_CARS;c++) for(int k=0;k<3;k++) latest[c][k]=-INFINITY;
     if (!track || tick<0) return;
+    float now=tick*.5f;
     for(int i=0;i<track->count && i<INTRO_FX_EVENTS;i++) {
-        const IntroFxEvent *e=&track->event[i]; int c=e->car,k=e->kind-1;
-        if(c>=INTRO_HYD_CARS || k<0 || k>=5 || !isfinite(e->frame) || !isfinite(e->value) ||
-           e->frame<0 || e->frame>tick*.5f) continue;
+        const IntroFxEvent *e=&track->event[i]; int c=e->car;
+        if(c>=INTRO_HYD_CARS || !isfinite(e->frame) || !isfinite(e->value) || e->frame<0) continue;
         if(e->kind==INTRO_FX_BURST) {
-            if(e->frame*2==tick && e->value>out[c].burst) out[c].burst=e->value;
-            continue;
+            intro_fx_latch(e->frame+2,2*e->value,now,&latest[c][0],&out[c].flame);
+            intro_fx_latch(e->frame+5,0,now,&latest[c][0],&out[c].flame);
+        } else if(e->kind==INTRO_FX_FLAME) {
+            intro_fx_latch(e->frame,e->value,now,&latest[c][0],&out[c].flame);
+        } else if(e->kind==INTRO_FX_PURGE) {
+            intro_fx_latch(e->frame,e->value,now,&latest[c][1],&out[c].purge);
+        } else if(e->kind==INTRO_FX_BURNOUT) {
+            const float offsets[7]={0,3,e->value-20,e->value-15,e->value-10,e->value-5,e->value};
+            const float amounts[7]={5,10,10,8,6,3,0};
+            for(int j=0;j<7;j++)
+                intro_fx_latch(e->frame+offsets[j],amounts[j],now,&latest[c][2],&out[c].additive);
+        } else if(e->kind==INTRO_FX_ADDITIVE) {
+            intro_fx_latch(e->frame,e->value,now,&latest[c][2],&out[c].additive);
         }
-        if(e->frame<latest[c][k]) continue;
-        latest[c][k]=e->frame;
-        if(e->kind==INTRO_FX_FLAME) out[c].flame=e->value;
-        else if(e->kind==INTRO_FX_PURGE) out[c].purge=e->value;
-        else if(e->kind==INTRO_FX_BURNOUT) out[c].burnout_until=e->frame+e->value;
-        else out[c].additive=e->value;
     }
 }
 static inline int intro_fx_purge_enabled(int cinematic, int slot, const IntroFxCue cue[INTRO_HYD_CARS], int fitted) {

@@ -57,13 +57,15 @@ static int intro_fx_actor(IntroFxDraw *d, const IntroFxTrack *track, int path, i
         IntroFxCue cue[INTRO_HYD_CARS]; intro_fx_sample(track,at,cue);
         const IntroFxCue *c=&cue[path];
         if(f->loaded) {
-            float strength=fminf(1.f,fmaxf(0.f,fmaxf(c->burst,c->flame)));
+            float strength=fmaxf(0.f,c->flame);
             NitroFlame effect=f->effect;
             for(int e=0;e<effect.count;e++) effect.emitter[e].def.rate*=strength;
+            if(strength>0) memset(f->state.wait,0,sizeof f->state.wait);
             nitro_flame_step(&f->state,&effect,(const float (*)[3])f->tip,f->have,
                 model,strength>0,1.0f/PHYS_TICKRATE);
         }
-        in.emit[2]=in.emit[3]=(at*.5f<c->burnout_until);
+        /* The additive affects wheel speed; its effect on smoke density is unknown. */
+        in.emit[2]=in.emit[3]=(c->additive>0);
         if(t->loaded && t->texture.id) tyre_fx_step(&t->fx,&in,1,1.0f/PHYS_TICKRATE);
     }
     d->tick[path]=tick;
