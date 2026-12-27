@@ -4,6 +4,7 @@
 #include "nfsu2.h"
 #include "shop.h"
 #include "career.h"
+#include "challenge.h"
 
 static int won(uint32_t hash, void *ctx) {
     char key[24]; snprintf(key, sizeof key, "CEV/%08x", hash);
@@ -24,12 +25,23 @@ int main(int argc, char **argv) {
         snprintf(path, sizeof path, "%s/TRACKS/ROUTES%s/TrackPosMarkersAll.bin", data, region[r]);
         marks[r] = n2_read_file(path, &marks_len[r]);
     }
+    static ChallengeData more;
+    if (!challenge_read(global, len, &more) || more.nsponsor != 20) { printf("career_check: %d sponsors read, not 20 -> FAIL\n", more.nsponsor); return 1; }
+    int failed = 0;
+    for (int choice = 0; choice < 5; choice++) {   /* signing with the first sponsor of every stage, the second ... */
     career_new(&career);
     int wins = 0, stage = 0, bad = 0;
+    ShopProgress g; memset(&g, 0, sizeof g);
     for (;;) {
-        ShopProgress g; memset(&g, 0, sizeof g);
         shop_progress(&c, won, &career, &g);
-        if (g.stage != stage) { stage = g.stage; printf("stage %d after %d races\n", stage, wins); }
+        if (g.stage != stage) {
+            stage = g.stage;
+            if (!choice) printf("stage %d after %d races\n", stage, wins);
+            for (int i = 0, k = 0; i < more.nsponsor; i++) if (more.sponsor[i].stage == stage && k++ == choice) {
+                g.signed_on[stage] = shop_sponsor_events(&c, stage, more.sponsor[i].mode, g.sponsor_ev[stage]);
+                if (!g.signed_on[stage]) { printf("%s asks for races stage %d does not have\n", more.sponsor[i].name, stage); bad++; }
+            }
+        }
         int offer[64];
         if (!shop_career_offers(&c, &g, won, &career, offer, 64)) break;
         const ShopCareerEvent *x = &c.ev[offer[0]];
@@ -46,9 +58,11 @@ int main(int argc, char **argv) {
     }
     int left = 0;
     for (int i = 0; i < c.nev; i++)
-        if (c.ev[i].stage && c.ev[i].mode != 3 && !won(c.ev[i].hash, &career)) { printf("%s was never offered\n", c.ev[i].name); left++; }
+        if (c.ev[i].stage && c.ev[i].mode != 3 && (c.ev[i].kind != SHOP_RACE_SPONSOR || i == g.sponsor_ev[c.ev[i].stage][0] || i == g.sponsor_ev[c.ev[i].stage][1] || i == g.sponsor_ev[c.ev[i].stage][2]) && !won(c.ev[i].hash, &career)) { printf("%s was never offered\n", c.ev[i].name); left++; }
     int last = c.last[5] == 0 || won(c.last[5], &career);
-    printf("career_check: %d races won, stage %d%s, %d never offered, %d without a place or line -> %s\n",
-           wins, stage, last ? " finished" : "", left, bad, stage == 5 && last && !left && !bad ? "PASS" : "FAIL");
-    return !(stage == 5 && last && !left && !bad);
+    printf("career_check: sponsors %d: %d races won, stage %d%s, %d never offered, %d without a place or line -> %s\n",
+           choice + 1, wins, stage, last ? " finished" : "", left, bad, stage == 5 && last && !left && !bad ? "PASS" : "FAIL");
+    failed |= !(stage == 5 && last && !left && !bad);
+    }
+    return failed;
 }
