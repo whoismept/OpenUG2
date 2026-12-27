@@ -8,6 +8,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct { void (*fill)(void *, int16_t *, int); void *user; } AudioCallbackSlot;
+static AudioCallbackSlot audio_source, audio_music, audio_menu;
+static int engine_paused;
+
+
 /* band center RPMs (idle / powerband / scream) */
 static const float ENG_CENTER[3] = { 1500.0f, 4000.0f, 7000.0f };
 /* 4-cyl 4-stroke: 2 firing events per rev -> fundamental = rpm/60*2 */
@@ -48,6 +53,14 @@ void eng_band_weights(float rpm, float w[3]) {
         float t = (rpm - ENG_CENTER[1]) / (ENG_CENTER[2] - ENG_CENTER[1]);
         w[1] = 1.0f - t; w[2] = t;
     } else                         w[2] = 1.0f;
+}
+
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    audio_source.fill = sink ? sink->fill : NULL;
+    audio_source.user = sink ? sink->user : NULL;
+    SDL_UnlockAudioDevice(device);
 }
 
 /* 6-speed gearbox: rpm-per-speed ratios (index 1..6; [0] unused). Scaled so
@@ -389,20 +402,8 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
-static AudioSink movie_sink;
-
-void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
-    if (!device) return;
-    SDL_LockAudioDevice(device);
-    movie_sink = sink ? *sink : (AudioSink){0};
-    SDL_UnlockAudioDevice(device);
-}
-
-static void audio_cb(void *ud, Uint8 *stream, int len) {
-    if (movie_sink.fill) {
-        movie_sink.fill(movie_sink.user, (int16_t *)stream, len / 2);
-        return;
-    }
+static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
+    if (engine_paused) { memset(stream, 0, (size_t)len); return; }
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
     int16_t *out = (int16_t *)stream;
@@ -579,6 +580,16 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+#ifdef AUDIO_RACE_SOUNDS
+    sfg_render(race_sounds, &effects, out, n);
+#endif
+}
+
+static void audio_cb(void *ud, Uint8 *stream, int len) {
+    if (audio_source.fill) { audio_source.fill(audio_source.user, (int16_t *)stream, len / 2); return; }
+    driving_audio_cb(ud, stream, len);
+    if (audio_music.fill) audio_music.fill(audio_music.user, (int16_t *)stream, len / 2);
+    if (audio_menu.fill) audio_menu.fill(audio_menu.user, (int16_t *)stream, len / 2);
 }
 
 /* asserts the crossfade math: pure bands at the centers, 50/50 at the

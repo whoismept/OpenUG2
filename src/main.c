@@ -51,7 +51,6 @@
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
-#include "boot_sequence.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
@@ -71,6 +70,7 @@ static int g_fit_pending; static GarageFit g_fit_restore;
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
 static int g_customizing;        /* a shop is open from Customize */
 enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
+#include "boot_sequence.h"
 static int g_fit_setup;          /* what the loaded car wears */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;

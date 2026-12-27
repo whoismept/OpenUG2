@@ -75,6 +75,14 @@ typedef struct {
     volatile float master_volume;   /* main thread writes */
 } EngineSynthState;
 
+/* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
+ * Detach before freeing user data; attach/detach wait for an active callback. */
+typedef struct AudioSink {
+    void (*fill)(void *user, int16_t *out, int frames);
+    void *user;
+} AudioSink;
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
+
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
@@ -109,14 +117,6 @@ int audio_load_engine_bank(const char *dataroot, int carbank);
  * variant (decel; falls back to the accel sweep if absent). Call BEFORE
  * audio_init. Returns sweeps loaded (1-2), 0 = none (use the .abk bank). */
 int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
-
-/* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
- * Detach before freeing user data; attach/detach wait for an active callback. */
-typedef struct AudioSink {
-    void (*fill)(void *user, int16_t *out, int frames);
-    void *user;
-} AudioSink;
-void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
