@@ -114,6 +114,7 @@ struct ShopUi {
     int pick;                     /* chosen item, delivered by update */
     char price_only[16];
     char cash[32], price[48], total_text[32], notice[64], header[48];
+    char sponsor_line[40][40], sponsor_text[2][128], sponsor_sum[3][16]; int sponsor_top;
     char caption[GC_MAX][72];     /* screens without a price field: label and price in the caption */
     char pc_name[4][64], pc_price[4][16];   /* a performance package's contents */
     char status[256];
@@ -126,7 +127,7 @@ static int generic_browser(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat) return 0;
     const ShopCategory *c = &u->menu->cat[u->cat];
     const ShopItem *first = c->count ? &u->menu->item[c->first] : NULL;
-    return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
+    return first && first->action != SHOP_DO_SPONSOR && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
            first->action != SHOP_DO_ENGINE && first->action != SHOP_DO_GEARBOX && !specialty_screen(u);
 }
 #define N_LOT_LOGO    0xB05DD708u    /* UI_CareerCarLot: 256x64 car logo box */
@@ -144,6 +145,10 @@ static int generic_browser(const ShopUi *u) {
 #define N_POOL_MASTER 0xEF8BB088u
 #define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
 
+static int sponsors(const ShopUi *u) { return u->menu && u->menu->nitem && u->menu->item[0].action == SHOP_DO_SPONSOR; }
+#define N_SPONSOR_NAME 0xF13F76B4u    /* UI_RewardsSponsor: the sponsor's name, its logo's box and the five OPTION_n icons */
+#define N_SPONSOR_BOX  0xDF422345u
+static const uint32_t sponsor_option[5] = { 0x4B4E3888u, 0x4B4E3889u, 0x4B4E388Au, 0x4B4E388Bu, 0x4B4E388Cu };
 static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
 /* Car Specialties: neon colours in the custom neon screen, trunk audio in the ICE shop screen. */
 static const char *specialty_screen(const ShopUi *u) {
@@ -174,6 +179,7 @@ static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ENGAGE && u->mail) return u->mail_read ? "UI_EngageMessageDialog.fng" : "UI_SMS_Mailbox.fng";
     if (s == SU_DYNO) return "UI_PerformanceDyno_Chart.fng";
     if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
+    if (s == SU_ITEMS && sponsors(u)) return "UI_RewardsSponsor.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
     if (s == SU_ITEMS && perf_packages(u)) return "UI_ChoosePerformancePackage.fng";
@@ -350,6 +356,13 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
             gv_set_text(&u->scr, N_PAINT_NAME, u->notice);
             gv_set_text(&u->scr, N_PAINT_CASH, u->price);
         }
+    } else if (ok && s == SU_ITEMS && sponsors(u)) {            /* one contract at a time */
+        u->total = entry_count(u, s); u->lot = focus < u->total ? focus : 0; u->sponsor_top = 0;
+        for (int k = 1; k < 5; k++) gv_set_hidden(&u->scr, sponsor_option[k], 1);
+        int logo = ug_scene_find_name(&u->scr.scene, sponsor_option[0]);
+        if (logo >= 0) ug_scene_start_script(&u->scr.scene, logo, S_FADE_IN);
+        static const uint32_t bar[5] = { 0x5BA12CE1u, 0xF985DFDEu, 0u, 0u, 0u };   /* the terms' scroll bar; its arrows stay */
+        for (int k = 0; bar[k]; k++) gv_set_hidden(&u->scr, bar[k], 1);
     } else if (ok && s == SU_ITEMS && car_lot(u)) {             /* one car at a time between the two arrows */
         u->total = entry_count(u, s);
         u->lot = focus < u->total ? focus : 0;
@@ -567,7 +580,7 @@ static SuScreen first_screen(const ShopUi *u) {
     return SU_CATEGORY;
 }
 
-static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u)) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
+static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u) || sponsors(u)) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
 
 void shop_ui_key(ShopUi *u, int key) {
     if (!shop_ui_is_open(u)) return;
@@ -607,8 +620,8 @@ void shop_ui_key(ShopUi *u, int key) {
     if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) {
         int dir = key == SHOP_UI_RIGHT ? 1 : -1;
         u->notice[0] = 0;
-        if (car_lot(u) && u->shown == SU_ITEMS) {
-            if (u->lot + dir >= 0 && u->lot + dir < u->total) u->lot += dir;
+        if ((car_lot(u) || sponsors(u)) && u->shown == SU_ITEMS) {
+            if (u->lot + dir >= 0 && u->lot + dir < u->total) { u->lot += dir; u->sponsor_top = 0; }
             return;
         }
         if (swatches(u) && u->shown == SU_ITEMS) {
@@ -622,6 +635,10 @@ void shop_ui_key(ShopUi *u, int key) {
             else return;
         }
         u->move_serial++; u->move_dir = dir;
+        return;
+    }
+    if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && sponsors(u) && u->shown == SU_ITEMS) {
+        u->sponsor_top += key == SHOP_UI_DOWN ? 1 : u->sponsor_top > 0 ? -1 : 0;   /* held to the end by the update */
         return;
     }
     if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && swatches(u) && u->shown == SU_ITEMS) {
@@ -756,6 +773,43 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         return pick;
     }
     if (u->shown == SU_DYNO) return pick;
+    if (u->shown == SU_ITEMS && sponsors(u)) {   /* 1 the terms, 2 the bonuses, 3 the races asked for */
+        const ShopItem *it = &u->menu->item[u->menu->cat[u->cat].first + focused(u)];
+        static const uint32_t line[10] = { 0xFCC58DDAu, 0xFCC58DDBu, 0xFCC58DDCu, 0xFCC58DDDu, 0xFCC58DDEu, 0xFCC58DDFu, 0xFCC58DE0u, 0xFCC58DE1u, 0xFCC58DE2u, 0x9577494Au };
+        static const uint32_t sum[3] = { 0xF25B6BBAu, 0x7D8E1791u, 0x195D8D22u };   /* signing bonus, each URL win, race purse */
+        /* the terms, broken into the package's own ten lines; Up and Down move through them */
+        const char *t = gv_text(&u->assets, it->part_name[0], ""); int nl = 0;
+        while (*t && nl < 40) {
+            int n = 0, cut = 0;
+            while (t[n] && t[n] != '^' && n < 33) { if (t[n] == ' ') cut = n; n++; }
+            if (t[n] && t[n] != '^' && cut) n = cut;
+            snprintf(u->sponsor_line[nl++], sizeof u->sponsor_line[0], "%.*s", n, t);
+            t += n; if (*t == '^' || *t == ' ') t++;
+        }
+        if (u->sponsor_top > nl - 10) u->sponsor_top = nl > 10 ? nl - 10 : 0;
+        for (int k = 0; k < 10; k++) {
+            int l = u->sponsor_top + k;
+            gv_set_hidden(&u->scr, line[k], l >= nl || !u->sponsor_line[l][0]);
+            if (l < nl) gv_set_text(&u->scr, line[k], u->sponsor_line[l]);
+        }
+        gv_set_hidden(&u->scr, 0x3760818Du, u->sponsor_top == 0); gv_set_hidden(&u->scr, 0x3760818Eu, u->sponsor_top + 10 >= nl);
+        const char *races = gv_text(&u->assets, it->part_name[1], ""); while (*races == '^') races++;
+        snprintf(u->sponsor_text[1], sizeof u->sponsor_text[1], "%s", races);
+        gv_set_text(&u->scr, 0xF13CEF3Fu, u->sponsor_text[1]);
+        for (int k = 0; k < 3; k++) { snprintf(u->sponsor_sum[k], sizeof u->sponsor_sum[k], "$%d", it->part_price[k]); gv_set_text(&u->scr, sum[k], u->sponsor_sum[k]); }
+        gv_set_text(&u->scr, N_SPONSOR_NAME, it->label);
+        gv_set_text(&u->scr, H_HEADER_NAME, u->menu->cat[u->cat].title);
+        int logo = ug_scene_find_name(&u->scr.scene, sponsor_option[0]), box = ug_scene_find_name(&u->scr.scene, N_SPONSOR_BOX);
+        if (logo >= 0 && box >= 0) {
+            u->scr.scene.nodes[logo].tex_override = item_texture(u, it, NULL);
+            ug_scene_app_set_world_pos(&u->scr.scene, logo, u->scr.scene.nodes[box].we, u->scr.scene.nodes[box].wf);
+        }
+        int la = ug_scene_find_name(&u->scr.scene, 0x444969FDu), ra = ug_scene_find_name(&u->scr.scene, 0x444969FEu);
+        if (la >= 0) u->scr.scene.nodes[la].app_hidden = u->lot == 0;
+        if (ra >= 0) u->scr.scene.nodes[ra].app_hidden = u->lot >= u->total - 1;
+        ug_scene_relayout(&u->scr.scene);
+        return pick;
+    }
     gc_update(&u->car, seconds);
     GvEntry e[GC_MAX];
     int n = u->total - u->off < GC_MAX ? u->total - u->off : GC_MAX;

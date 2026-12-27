@@ -77,7 +77,7 @@ race-caption-test: tools/race_caption_test.c src/world.h
 .PHONY: race-caption-test
 
 # needs the game data: make career-check DATA=/path/to/game
-career-check: tools/career_check.c src/shop.h src/career.h src/save_replace.h src/nfsu2.h
+career-check: tools/career_check.c src/shop.h src/challenge.h src/career.h src/save_replace.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_check.c -o build/career_check -lz -lm
 	./build/career_check $(DATA)

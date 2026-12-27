@@ -260,7 +260,8 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 /* What buying an item does; main.c applies it. */
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
        SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL,
-       SHOP_DO_VINYLCOL,   /* a: which of the vinyl's colours, b: the catalogue colour */
+       SHOP_DO_VINYLCOL,     /* a: which of the vinyl's colours, b: the catalogue colour */
+       SHOP_DO_SPONSOR,      /* a: the career sponsor; part_name the terms' and races' texts, part_price signing, per URL win, purse */
        SHOP_DO_PERFORMANCE, SHOP_DO_DYNO };
 
 /* An owned car can be on show without being the chosen one, so accepting it always counts. */
@@ -610,7 +611,10 @@ typedef struct {
 } ShopCareer;
 /* What the player has done: per stage and race kind the events won, the stage reached, and for
    each shop type the highest stage at which one was entered (-1 never). */
-typedef struct { int wins[8][SHOP_RACE_KINDS]; int stage; int found[8]; } ShopProgress;
+typedef struct {
+    int wins[8][SHOP_RACE_KINDS]; int stage; int found[8];
+    int signed_on[8], sponsor_ev[8][3];   /* a sponsor signed in that stage, and the three events it asks for */
+} ShopProgress;
 
 static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
     memset(c, 0, sizeof *c);
@@ -669,9 +673,28 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
     return 0;
 }
 
+/* The events a sponsor asks for: for each of its three modes the first sponsor race of the stage in that mode not
+   taken yet. Returns 1 when all three were found. */
+static int shop_sponsor_events(const ShopCareer *c, int stage, const int mode[3], int out[3]) {
+    int found = 0;
+    for (int k = 0; k < 3; k++) {
+        out[k] = -1;
+        for (int i = 0; i < c->nev && out[k] < 0; i++) {
+            const ShopCareerEvent *x = &c->ev[i];
+            if (x->stage != stage || x->kind != SHOP_RACE_SPONSOR || x->mode != mode[k]) continue;
+            int taken = 0; for (int j = 0; j < k; j++) taken |= out[j] == i;
+            if (!taken) { out[k] = i; found++; }
+        }
+    }
+    return found == 3;
+}
 /* Has an event opened? Stage 0 (the opening GPS errands, not in OpenUG2) counts as done. */
 static int shop_event_open(const ShopCareer *c, const ShopCareerEvent *x, const ShopProgress *g, int (*won)(uint32_t, void *), void *ctx) {
     if (x->stage > g->stage) return 0;
+    if (x->kind == SHOP_RACE_SPONSOR && x->stage < 8) {   /* only the three races one's own sponsor asks for (CAR-12) */
+        const int *ev = g->sponsor_ev[x->stage]; int i = (int)(x - c->ev);
+        return g->signed_on[x->stage] && (i == ev[0] || i == ev[1] || i == ev[2]);
+    }
     const unsigned char *p = x->param;
     switch (x->cond) {
     case 0: {
@@ -704,8 +727,9 @@ static int shop_career_event_for(const ShopCareer *c, const ShopProgress *g, int
    event, or, for a stage without one, by its region message's count of wins (stage 1: five ordinary
    wins). */
 static void shop_progress(const ShopCareer *c, int (*won)(uint32_t, void *), void *ctx, ShopProgress *g) {
-    int found[8]; memcpy(found, g->found, sizeof found);
-    memset(g, 0, sizeof *g); memcpy(g->found, found, sizeof found);
+    ShopProgress was = *g;   /* the shops found and the sponsors signed are the caller's */
+    memset(g, 0, sizeof *g); memcpy(g->found, was.found, sizeof was.found);
+    memcpy(g->signed_on, was.signed_on, sizeof was.signed_on); memcpy(g->sponsor_ev, was.sponsor_ev, sizeof was.sponsor_ev);
     for (int i = 0; c && i < c->nev; i++)
         if (won && won(c->ev[i].hash, ctx)) g->wins[c->ev[i].stage & 7][c->ev[i].kind]++;
     g->stage = 1;
