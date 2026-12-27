@@ -355,7 +355,7 @@ traffic-heatmap-test: tools/traffic_heatmap_test.c src/traffic_heatmap.h
 	./build/traffic_heatmap_test
 
 ai-drive-test: tools/ai_drive_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build
+	@mkdir -p build/scratch
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/ai_drive_test.c src/ai.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/ai_drive_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
 	./build/ai_drive_test
 
