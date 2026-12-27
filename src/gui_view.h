@@ -84,6 +84,9 @@ int gv_screen_ready(const GvScreen *s);
 /* Draws into the canvas (centred coordinates). Returns 1 when the canvas stayed complete; on failure
  * the screen's geometry is dropped and draw_ok is cleared. */
 int gv_screen_draw(GvScreen *s, UgCtx *ctx, UgCanvas *cv);
+/* Hits an image's evaluated quad in centred 640x480 coordinates, using the same transform and size
+ * as drawing. Hidden, transparent, missing-art and degenerate nodes cannot be hit. */
+int gv_image_hit(const GvScreen *s, int node, float x, float y);
 
 /* Application text / visibility for every object named `name_hash` (a shared name may repeat). The
  * scene keeps the text pointer: it must outlive the screen. Returns the number of objects written. */
@@ -105,6 +108,7 @@ typedef struct GvCarousel {
     int last_alpha[GC_MAX];
     unsigned seen_move;
     int bound;
+    unsigned enter_applied;      /* slots whose steady alpha was written after entry */
 } GvCarousel;
 
 /* Binds the carousel objects by name. The OPTION_MASTER centre is the anchor cached when the screen
