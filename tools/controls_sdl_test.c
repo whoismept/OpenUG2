@@ -245,6 +245,10 @@ int main(void) {
     CHECK(cx_key_bound(c, SDL_SCANCODE_K) && cx_key_bound(c, SDL_SCANCODE_PERIOD) && !cx_key_bound(c, SDL_SCANCODE_G), "developer keys: K and . are bound, G is not");
     CHECK(cx_joy_button_is(c, SDL_JoystickInstanceID(j), 1, CB_ACT_THROTTLE) && !cx_joy_button_is(c, SDL_JoystickInstanceID(j), 1, CB_ACT_PAUSE), "button event lookup");
 
+    CHECK(c->profile->player[0].transmission==0,"transmission defaults to automatic");
+    c->profile->player[0].transmission=1;
+    CHECK(cx_save(c)==0,"save manual transmission with existing profile format");
+
     /* rebind, save, restart */
     cb_kb_capture(&c->b.kb, CB_ACT_NITROUS, 0, SDL_SCANCODE_N);
     cb_pad_assign_control(&c->b.pad[vp].dev, CB_ACT_NITROUS, 0, 9);
@@ -256,6 +260,7 @@ int main(void) {
     vp = find_virtual(c);
     CHECK(vp >= 0, "the pad is found again");
     if (vp < 0) vp = 0;
+    CHECK(c->profile->player[0].transmission==1,"manual transmission survives controls save and restart");
     CHECK(cx_key_is(c, SDL_SCANCODE_N, CB_ACT_NITROUS) && !cx_key_is(c, SDL_SCANCODE_LALT, CB_ACT_NITROUS), "keyboard binding survives a restart");
     CHECK(c->b.pad[vp].present && c->b.pad[vp].dev.binding[9] == CB_ACT_NITROUS && c->b.pad[vp].dev.binding[8] == CB_ACT_HYD_PRESSURE, "pad record survives a restart");
 
@@ -292,6 +297,8 @@ int main(void) {
     }
     cx_init(c);
     CHECK(!c->profile_writable, "a corrupt profile is not writable");
+    c->profile->player[0].transmission=1;
+    CHECK(cx_save(c)!=0,"transmission save preserves a corrupt profile");
     cb_kb_capture(&c->b.kb, CB_ACT_HUD, 0, SDL_SCANCODE_U);
     CHECK(cx_save(c) != 0, "pad bindings could not be saved");
     {

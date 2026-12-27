@@ -1,6 +1,7 @@
 /* gui_dialog.c -- see gui_dialog.h. Rules and data: SPEC_GUI_ART 2.4 (pause confirmation texts and
  * messages) and 6 (generic two-button dialog), SPEC_GUI 6 (Default Settings). */
 #include "gui_dialog.h"
+#include "gui_nav.h"
 
 #include <string.h>
 
@@ -103,6 +104,7 @@ void gd_open(GuiDialog *d, const GdSpec *spec) {
 }
 
 static void choose(GuiDialog *d, GdResult r) {
+    gui_nav_notify(r == GD_RES_SECOND ? GUI_NAV_BACK : GUI_NAV_ACCEPT);
     d->closing = 1;
     d->exit_left_ms = GD_EXIT_MS;
     d->pending = r;
@@ -115,8 +117,8 @@ void gd_input(GuiDialog *d, GdInput in) {
         return;
     }
     switch (in) {
-    case GD_IN_LEFT: d->focus = 0; break;                    /* authored responses: no wrap (6) */
-    case GD_IN_RIGHT: d->focus = 1; break;
+    case GD_IN_LEFT: if (d->focus != 0) gui_nav_notify(GUI_NAV_MOVE); d->focus = 0; break;                    /* authored responses: no wrap (6) */
+    case GD_IN_RIGHT: if (d->focus != 1) gui_nav_notify(GUI_NAV_MOVE); d->focus = 1; break;
     case GD_IN_ACCEPT: choose(d, d->focus ? GD_RES_SECOND : GD_RES_FIRST); break;
     case GD_IN_BACK: choose(d, GD_RES_SECOND); break;        /* Back posts the cancel message */
     default: break;                                          /* Up/Down/Start: nothing */

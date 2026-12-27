@@ -53,6 +53,7 @@ typedef struct {
     int   race_event_id;      /* positive for an authored event, 0 otherwise */
     float drift_score,drift_chain,engine_heat;
     int shift_ready,engine_failed;
+    int lap_knockout,knocked_out; /* Circuit variant; eliminated result persists independently of notices */
     int   racing;             /* 0 = free roam, 1 = in an event */
     int   circuit;            /* race only: 1 = laps, 0 = sprint (progress) */
     int   lap, laps;          /* circuit only */
@@ -153,6 +154,8 @@ void hud_free(Hud **h);
 #ifdef HUD_TEST_HOOKS
 /* Test only: a HUD with one white image node shown as the career widget backing; needs a GL context, no game data. */
 Hud *hud_test_white_widget(void);
+/* Test only: resolve a synthetic pack through the normal texture lookup. */
+Hud *hud_test_texture_widget(const unsigned char *data,size_t len,uint32_t key,const unsigned char tint[4]);
 #endif
 
 /* One frame. Restores every GL state and uniform it touches. */

@@ -222,6 +222,10 @@ static int assets_open(UgAssets *a, const char *dir, const char *language, char 
         /* free roam's own bundle: the engage dialogs' phone and carrier icons (Engage_Phone_Icon, Engage_Cingular_Icon) */
         static const char *FREEROAM[] = {"GLOBAL/InGameFreeRoam.lzc", "GLOBAL/InGameFreeRoam.bun"};
         if (load_first(a, FREEROAM, 2, "GLOBAL/InGameFreeRoam", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        if (ingame == 2) {
+            static const char *RACE[] = {"GLOBAL/InGameRace.lzc", "GLOBAL/InGameRace.bun"};
+            if (load_first(a, RACE, 2, "GLOBAL/InGameRace", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        }
     }
 
     ug_texlib_index(&a->tex);
@@ -254,6 +258,10 @@ int ug_assets_open(UgAssets *a, const char *dir, const char *language, char *msg
 
 int ug_assets_open_ingame(UgAssets *a, const char *dir, const char *language, char *msg, size_t msglen) {
     return assets_open(a, dir, language, msg, msglen, 1);
+}
+
+int ug_assets_open_postrace(UgAssets *a, const char *dir, const char *language, char *msg, size_t msglen) {
+    return assets_open(a, dir, language, msg, msglen, 2);
 }
 
 static int visit_textures(void *u, const UgChunkRef *c) {
@@ -379,4 +387,17 @@ int ug_assets_textures_with_prefix(const UgAssets *a, const char *prefix, int *o
         out[j + 1] = v;
     }
     return n;
+}
+
+int ug_assets_load_tuning(UgAssets *a) {
+    static const char *paths[] = {"GLOBAL/InGamePerformanceTuning.bun", "GLOBAL/InGamePerformanceTuning.lzc"};
+    char used[64]; UgBuf b;
+    if (!a) return 0;
+    if (ug_assets_package(a, "UI_PerformanceDyno_Chart.fng")) return 1;
+    if (!load_first(a, paths, 2, paths[0], &b, used, sizeof used)) return 0;
+    int before = a->npk;
+    walk_file(a, &b, used, 0);
+    ug_texlib_index(&a->tex);
+    if (a->npk > 1) qsort(a->pk, (size_t)a->npk, sizeof(UgAssetPackage), cmp_pkg);
+    return a->npk > before && ug_assets_package(a, "UI_PerformanceDyno_Chart.fng") != NULL;
 }
