@@ -41,6 +41,8 @@ layout(set = 0, binding = 0, std140) uniform UG2Params {
     /* Sampler-unit ints: kept here to preserve std140 offsets, never read. */
     int uTex_unit, uEnvCube_unit, uReflectionColor_unit, uReflectionDepth_unit;
     int uHeadShadowMap0_unit, uHeadShadowMap1_unit;
+    float uPoolOn; int uHeadPool_unit;
+    vec4 uPoolOrigin, uPoolFwd, uPoolRight, uPoolShape, uPoolColor;
 } u;
 
 void main() {

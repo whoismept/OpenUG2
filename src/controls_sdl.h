@@ -23,11 +23,14 @@ typedef struct CxInput {
     SDL_GameController *gc[CB_MAX_PADS];   /* mapped axes and platform names */
     StProfile *profile;                /* carries the joystick device records (heap) */
     char profile_root[512];
+    char config_path[512];             /* empty: legacy machine keyboard store */
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
+    int keyboard_writable;
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
     Uint8 vbtn_prev[CB_MAX_PADS][CB_VBTN_COUNT];
     int ready;
+    uint32_t drive_sources;            /* session-only routing; zero keeps all existing sources */
 } CxInput;
 
 /* Opens the joysticks, applies the defaults, then the persisted keyboard table and device records. The SDL
@@ -36,10 +39,26 @@ void cx_init(CxInput *c);
 void cx_shutdown(CxInput *c);
 /* Writes the keyboard table (INI store) and the device records (profile OPENUG2). 0 on success. */
 int cx_save(CxInput *c);
+/* directory NULL uses legacy paths. Validate first; apply=0 only checks files. */
+int cx_profile(CxInput *c, const char *directory, int apply);
 /* Platform names for the screen (decision D2). */
 void cx_platform(CxInput *c, CmPlatform *out);
 /* One frame of pad `i` for the capture. */
 void cx_sample(const CxInput *c, int i, CbPadSample *out);
+
+/* Session input sources. Split keyboards use fixed, disjoint driving keys; the
+ * stored bindings remain untouched. Pad indices are the opened joystick slots. */
+#define CX_SRC_KEYBOARD (1u << 0)
+#define CX_SRC_PAD(i) (1u << (1 + (i)))
+#define CX_SRC_TOUCH (1u << 29)
+#define CX_SRC_ALL (CX_SRC_KEYBOARD | CX_SRC_TOUCH | ((1u << (1 + CB_MAX_PADS)) - 2u))
+#define CX_SRC_LEFT_KEYS (1u << 30)
+#define CX_SRC_RIGHT_KEYS (1u << 31)
+int cx_split_key(int scancode, int right);
+uint32_t cx_event_source(const CxInput *c, const SDL_Event *event);
+int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask);
+float cx_throttle_src(const CxInput *c, const Uint8 *keys, uint32_t mask);
+float cx_steer_src(const CxInput *c, const Uint8 *keys, uint32_t mask);
 
 /* ---- driving queries ---- */
 /* The action is held on the keyboard (`keys` = SDL_GetKeyboardState) or any pad (a bound button or POV). */

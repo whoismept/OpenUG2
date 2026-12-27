@@ -98,6 +98,9 @@ typedef struct {
     float ride_y;        /* hub-centre height (measured from the car's tyre mesh) */
     float hub_body_z;    /* source hub height above the body origin; ride_y without source */
     float visual_radius_scale[4], visual_width_scale[4]; /* geometry only; source size / mesh size */
+    float outer_shift[2]; /* outer face beyond the source half-track */
+    float wheel_face, wheel_brake; /* fitted wheel's face and brake origin */
+    int outer_valid;
 } VehicleWheelConfig;
 
 typedef struct {
@@ -255,9 +258,9 @@ typedef struct {
     int   ndist;                         /* fused districts (area codes) */
     char  dist_tok[8][4];                /* their 2-letter codes, for the legend */
     char  dist_name[8][24];              /* canonical UI names (external truth) */
-    /* GPS: panel writes gps_want_x/y on right-click, main.c solves and fills
-       gps_path/gps_n/gps_dist/gps_ms for the panel to draw. */
+    /* Destination mailbox and borrowed route view, owned by the guide. */
     float gps_want_x, gps_want_y; int gps_request;
+    const float *gps_xy; /* route coordinates; NULL uses nav */
     const int *gps_path; int gps_n; float gps_dist; int gps_ms;
     float navbb[4];                      /* x0,x1,y0,y1 */
 

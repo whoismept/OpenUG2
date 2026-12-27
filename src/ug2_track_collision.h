@@ -46,6 +46,8 @@ static int ug2_track_groups_read(const unsigned char *bytes,size_t size,UG2Track
 
 #define UG2_TC_POLYGON_SIZE 32      /* fixed driving-collision polygon record */
 #define UG2_TC_ATTRIBUTE_OFFSET 2   /* S5-11 one-byte surface attribute */
+#define UG2_TC_ANY_HEIGHT 4         /* flag in byte +3: no height of its own */
+#define UG2_TC_HEIGHT_LIMIT 2048.f  /* what such a barrier reaches, up and down */
 typedef struct {
     float corners[4][3];
     uint32_t section;
@@ -212,6 +214,10 @@ static int ug2_tc_group(const unsigned char *bytes,long begin,long end,UG2TCRead
             for(int k=0;k<3;k++)if(q[k]<low[k]-.001f || q[k]>high[k]+.001f)return 0;
             x0=fminf(x0,q[0]);x1=fmaxf(x1,q[0]);y0=fminf(y0,q[1]);y1=fmaxf(y1,q[1]);
         }
+        /* Flag 4 of byte +3: a barrier without a height of its own. It is stored as -127..127, but roads
+           lie up to several hundred units high, so it stands for one that reaches past any road. */
+        if(poly.metadata[3]&UG2_TC_ANY_HEIGHT)for(int v=0;v<4;v++)
+            poly.corners[v][2]=poly.corners[v][2]<0?-UG2_TC_HEIGHT_LIMIT:UG2_TC_HEIGHT_LIMIT;
         if(read->bounds && (x1<read->bounds[0] || y1<read->bounds[1] || x0>read->bounds[2] || y0>read->bounds[3]))continue;
         if(read->result.count==read->capacity) {
             size_t cap=read->capacity?read->capacity*2:256;
