@@ -1,5 +1,5 @@
-#ifndef OPENUG2_RACE_RULES_H
-#define OPENUG2_RACE_RULES_H
+#ifndef OPENUG2_DRAG_SHIFT_RULES_H
+#define OPENUG2_DRAG_SHIFT_RULES_H
 #include <math.h>
 #include <stddef.h>
 

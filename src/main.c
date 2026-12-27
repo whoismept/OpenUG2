@@ -30,7 +30,7 @@
 #include "render.h"
 #include "rhi.h"
 #include "physics.h"
-#include "race_rules.h"
+#include "drag_shift_rules.h"
 #include "drive_stage1.h"
 #include "drive_trace.h"
 #include "player_motion.h"
@@ -54,6 +54,8 @@
 #include "main_menu.h"
 #include "lap_records.h"
 #include "shop_cam.h"
+#include "host_finish_policy.h"
+#include "host_return_policy.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
 #include "camera.h"
@@ -7456,6 +7458,8 @@ int main(int argc, char **argv) {
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
     uint32_t t0 = SDL_GetTicks();   /* --shot prints avg ms/frame at exit */
+    HostFinishPolicy finish_policy={0}; HostReturnPolicy return_policy={0};
+    (void)finish_policy; (void)return_policy;
     /* tyre skid marks: a ring buffer of oriented ground SEGMENTS (ax,ay,az,
        bx,by,bz, life) — life starts at 1 and decays so marks fade over time.
        bx,by,bz) forming continuous ribbons; plus drift smoke particles. */
@@ -9532,6 +9536,7 @@ int main(int argc, char **argv) {
         for(int sim_tick=0;sim_tick<sim_steps;sim_tick++) {
         int pose_nai=draw_nai;
         pose_before=pose_now;dynamic_before=dynamic_now;shake_before=landing_offset;
+        int drag_failure_checked=0;
         for(int k=0;k<draw_nai;k++) {
             ai_pose_before[k]=ai_pose_now[k];
             ai_pose_present[k]=ai_actor_present(k,ai_race,nai,traffic_routes);
@@ -10589,11 +10594,12 @@ int main(int argc, char **argv) {
         hud_race_clock_step(&hud_race_clock,
             world.city.race.active?world.city.race.ev:ai_race?world.city.nev:-1,
             race_prepare_pending?0:race_state,1.0/PHYS_TICKRATE);
-        int drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
-        if(drag_active && race_state==1 && drag_failure) {
-            world.city.race.failed=drag_failure;world.city.race.finished=1;
+        int early_drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        if(drag_active && race_state==1 && early_drag_failure) {
+            world.city.race.failed=early_drag_failure;world.city.race.finished=1;
             race_state=2;finish_place=nai+1;
         }
+        drag_failure_checked=1;
         {   /* the player's lap records; drifting is scored instead */
             const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
@@ -10608,6 +10614,12 @@ int main(int argc, char **argv) {
         if (race_state == 0 && !race_prepare_pending && racetimer >= COUNTDOWN) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
+        }
+        host_finish_step(&finish_policy);
+        int drag_failure=drag_failure_checked ? 0 : race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        if(drag_active && race_state==1 && drag_failure) {
+            world.city.race.failed=drag_failure;world.city.race.finished=1;
+            race_state=2;finish_place=nai+1;
         }
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished) {
             finish_place=1;

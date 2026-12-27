@@ -1,6 +1,6 @@
 #include "hud_race.h"
 #include "race.h"
-#include "race_rules.h"
+#include "drag_shift_rules.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>

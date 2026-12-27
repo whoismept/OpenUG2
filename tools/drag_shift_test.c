@@ -1,6 +1,6 @@
 /* Synthetic cars and local feedback policy; no original timing claim. */
 #include "physics.h"
-#include "race_rules.h"
+#include "drag_shift_rules.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>

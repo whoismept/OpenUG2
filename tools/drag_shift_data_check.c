@@ -1,5 +1,5 @@
 /* Optional installed-data counts. Never writes to the supplied directory. */
-#include "race_rules.h"
+#include "drag_shift_rules.h"
 #include "hud_race.h"
 #include "race.h"
 #include "asset_chunks.h"

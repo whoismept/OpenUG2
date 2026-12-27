@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "physics.h"
-#include "race_rules.h"
+#include "drag_shift_rules.h"
 #include "ai.h"
 
 /* handbrake: rear grip lets go, the lateral velocity survives → drift */
