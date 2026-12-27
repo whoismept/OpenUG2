@@ -1242,6 +1242,7 @@ typedef struct {
     CarShadow shadow;
     float body_floor; /* car_body_floor of scene: immutable after load */
     RhiTexture vinyl; /* an opponent's design, 0 none */
+    N2Scene rims; GpuMesh *rim_gpu; int nrim, rim_mode; RhiTexture rim_tex; /* an opponent's bought wheels, 0 the car's own */
 } CarSwitchCandidate;
 
 static int car_body_metrics(const N2Scene *car, float bb[6], float bloom[4][4]);
@@ -1254,6 +1255,8 @@ static void car_switch_release(CarSwitchCandidate *candidate) {
     for (int i = 0; i < candidate->ntextures; i++)
         if (candidate->textures[i].id) rhi_texture_destroy(candidate->textures[i]);
     if (candidate->vinyl.id) rhi_texture_destroy(candidate->vinyl);
+    if (candidate->rim_tex.id) rhi_texture_destroy(candidate->rim_tex);
+    free_scene_gpu(candidate->rim_gpu, candidate->nrim); n2_free_scene(&candidate->rims);
     free(candidate->data); free(candidate->texdata);
     free(candidate->globaltpk.blk); free(candidate->globaldata);
     memset(candidate, 0, sizeof *candidate);
@@ -1271,6 +1274,8 @@ static void car_texture_map_clear(RhiTexture *textures, int count,
     }
 }
 
+/* Parts to load a car with instead of its stock ones, for a rival's preset; NULL otherwise. */
+static const int *g_visual_parts;
 static int prepare_car_switch(CarSwitchCandidate *candidate,
                               const char *dataroot, const char *name) {
     memset(candidate, 0, sizeof *candidate);
@@ -1290,6 +1295,7 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
         candidate->nkeys+=n2_tpk_keys(candidate->globaldata,candidate->globaltpk,
                                       candidate->keys+candidate->nkeys,2048-candidate->nkeys);
     candidate->config.body_kit = 0;
+    if (g_visual_parts) for (int p = 0; p < N2_PART_SPOILER; p++) candidate->config.parts[p] = g_visual_parts[p];
     n2_car_skin_use(name, candidate->texdata, candidate->texlen);
     if (!candidate->data || candidate->len <= 0 ||
         n2_load_car_colored(candidate->data, candidate->len, &candidate->scene,
@@ -1299,6 +1305,8 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
         !car_body_metrics(&candidate->scene, candidate->bb, candidate->bloom)) {
         car_switch_release(candidate); return 0;
     }
+    if (g_visual_parts && g_visual_parts[N2_PART_SPOILER])   /* after the measurements: a wing is no part of the body's size */
+        n2_mod_attach(dataroot, candidate->data, candidate->len, N2_PART_SPOILER, g_visual_parts[N2_PART_SPOILER], &candidate->scene);
     candidate->nmesh = candidate->scene.count;
     candidate->stock_wheel = n2_car_prepare_wheels(&candidate->scene);
     candidate->gpu = upload_scene(&candidate->scene);
@@ -2932,7 +2940,29 @@ static int vinyl_texture(const unsigned char *data,long len,const char *name,uin
 
 /* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40, then the name hashes of the parts
    fitted), by the hash of their name: Rachel's DDAY_PLAYER_CAR, and the rivals CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35 ... */
-typedef struct { char car[33]; uint32_t paint, vinyl, colour[3]; } PresetCar;
+typedef struct { char car[33]; uint32_t paint, vinyl, colour[3]; int parts[N2_PART_COUNT]; char rim[24]; int rim_style; } PresetCar;
+/* Its body parts and rims, from the names the hashes can only be of: <car>_KITnn_..., <car>_STYLEnn_...,
+   SPOILER_STYLEnn, <brand>_STYLEnn_<inch>_<width>. Wide bodies, exhausts and roof scoops are left out. */
+static void preset_parts(const unsigned char *slot,PresetCar *out) {
+    static const struct { int slot,part,kind; const char *form; } part[]={
+        {2,N2_PART_FRONT,1,"%s_KIT%02d_FRONT_BUMPER"},{3,N2_PART_REAR,1,"%s_KIT%02d_REAR_BUMPER"},{12,N2_PART_SKIRT,1,"%s_KIT%02d_SKIRT"},
+        {10,N2_PART_HOOD,2,"%s_STYLE%02d_HOOD"},{10,N2_PART_HOOD,2,"%s_STYLE%02d_HOOD_CF"},{15,N2_PART_HEADLIGHT,2,"%s_STYLE%02d_HEADLIGHT"},
+        {16,N2_PART_TAILLIGHT,2,"%s_STYLE%02d_BRAKELIGHT"},{13,N2_PART_SPOILER,3,""} };
+    char name[64];
+    for(int p=0;p<(int)(sizeof part/sizeof *part);p++)for(int n=1;n<60;n++) {
+        if(part[p].kind==3)snprintf(name,sizeof name,"SPOILER_STYLE%02d",n);else snprintf(name,sizeof name,part[p].form,out->car,n);
+        if(shop_hash(name)!=n2_u32(slot+4*part[p].slot))continue;
+        out->parts[part[p].part]=part[p].kind==3?1000+n:(part[p].kind-1)*100+n+1;break;
+    }
+    static const char *const brand[]={"5ZIGEN","ADVAN","AVUS","BBS","DAVIN","DONZ","ENKEI","FOXX","GIANELLE","GIOVANNA","KAIZER","KONIG","LEXANI",
+        "LOWENHART","MOMO","NFSU","OASIS","OZ","RACINGHART","ROTA","SPINNER","VOLK","WELDWHEEL","WORK"};
+    uint32_t want=n2_u32(slot+4*30);
+    for(int b=0;b<(int)(sizeof brand/sizeof *brand) && !out->rim[0];b++)for(int n=1;n<=10 && !out->rim[0];n++)
+        for(int inch=15;inch<25 && !out->rim[0];inch++)for(int width=20;width<33;width++) {
+            snprintf(name,sizeof name,"%s_STYLE%02d_%d_%d",brand[b],n,inch,width);
+            if(shop_hash(name)==want){snprintf(out->rim,sizeof out->rim,"%s",brand[b]);out->rim_style=n;break;}
+        }
+}
 static int preset_car(uint32_t hash,PresetCar *out) {
     for(long p=0;g_gdata && p+8<=g_glen;) {
         uint32_t tag=n2_u32(g_gdata+p),size=n2_u32(g_gdata+p+4);
@@ -2943,6 +2973,7 @@ static int preset_car(uint32_t hash,PresetCar *out) {
             memset(out,0,sizeof *out);memcpy(out->car,g_gdata+r+8,32);
             out->paint=n2_u32(g_gdata+r+328);out->vinyl=n2_u32(g_gdata+r+332);
             for(int c=0;c<3;c++)out->colour[c]=n2_u32(g_gdata+r+384+4*c);
+            preset_parts(g_gdata+r+72,out);
             return out->car[0]!=0;
         }
         p+=8+(long)size;
@@ -2967,6 +2998,19 @@ static int shop_vinyl_remap(uint32_t hash) {
     if(n<0)n=shop_catalog_vinyls(g_gdata,g_glen,known,1024);
     for(int k=0;k<n;k++)if(known[k].hash==hash)return known[k].remap;
     return 0;
+}
+
+/* The wheels of a rival's preset, in the size of the car they go on. */
+static void load_preset_rims(const char *dataroot,const PresetCar *preset,CarSwitchCandidate *v) {
+    if(!preset->rim_style)return;
+    char path[1024];long len=0,tlen=0;static uint32_t keys[512];
+    snprintf(path,sizeof path,"%s/CARS/WHEELS/GEOMETRY_%s.BIN",dataroot,preset->rim);
+    unsigned char *data=n2_read_file(path,&len);
+    snprintf(path,sizeof path,"%s/CARS/WHEELS/TEXTURES.BIN",dataroot);
+    unsigned char *tex=n2_read_file(path,&tlen);
+    int n=tex?n2_car_tex_keys(tex,tlen,keys,512):0;
+    load_rim_style(data,len,keys,n,preset->rim_style,&v->rims,&v->rim_gpu,&v->nrim,tex,tlen,&v->rim_tex,&v->rim_mode,v->profile.wheel_r);
+    free(data);free(tex);
 }
 
 /* One model per opponent of the event about to start. Rivals the event names a car for drive it; the others take
@@ -3000,18 +3044,19 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
                 }
             }
         }
-        if(!strcmp(loaded[k],want)) {
-            if(visual[k].vinyl.id && !(named && preset.vinyl)){rhi_texture_destroy(visual[k].vinyl);visual[k].vinyl=(RhiTexture){0};}
-            if(!(named && preset.vinyl) || visual[k].vinyl.id)continue;
-        }
+        char fit[64];snprintf(fit,sizeof fit,"%.40s %08x",want,named?event->driver[k].preset_hash:0u);   /* a rival's car is not the stock one */
+        if(want[0] && !strcmp(loaded[k],fit))continue;
         car_switch_release(visual+k);loaded[k][0]=0;
         if(wheels[k].vbo.id) {
             rhi_buffer_destroy(wheels[k].vbo);rhi_buffer_destroy(wheels[k].nbo);rhi_buffer_destroy(wheels[k].ibo);
             memset(wheels+k,0,sizeof wheels[k]);
         }
         if(!want[0])continue;
+        g_visual_parts=named?preset.parts:NULL;
         load_traffic_visuals(dataroot,&want,1,visual+k,wheels+k,1,"opponent");
-        if(visual[k].gpu)snprintf(loaded[k],64,"%s",want);
+        g_visual_parts=NULL;
+        if(visual[k].gpu)snprintf(loaded[k],64,"%s",fit);
+        if(visual[k].gpu && named)load_preset_rims(dataroot,&preset,visual+k);
         if(visual[k].gpu && named && preset.vinyl) {   /* the design it wears */
             char path[1024],design[32];snprintf(path,sizeof path,"%s/CARS/%s/VINYLS.BIN",dataroot,want);
             long len=0;unsigned char *data=n2_read_file(path,&len);uint32_t key=0;N2Tex tex={0};
@@ -3029,7 +3074,7 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
     }
 }
 
-/* Rachel's 350Z as its preset has it: green, with her design and tint. Its body parts and rims are not fitted yet. */
+/* Rachel's 350Z as its preset has it: green, with her design, tint, parts and rims; its wide body is not fitted. */
 static void loan_car_look(const char *dataroot,Garage *g) {
     PresetCar preset;ShopColour paint;GarageFit *f;
     shop_prices_load(dataroot);
@@ -3044,6 +3089,9 @@ static void loan_car_look(const char *dataroot,Garage *g) {
     int place=vinyl_find(data,len,preset.car,preset.vinyl,design,&key);free(data);
     if(place)f->vinyl=place;
     f->spec[SPEC_TINT]=3;   /* Medium Black */
+    for(int p=0;p<N2_PART_COUNT && p<GARAGE_PARTS;p++)if(preset.parts[p])f->parts[p]=preset.parts[p];
+    for(int b=0;g_dbg.wheel_brands && b<g_dbg.wheel_brand_n;b++)
+        if(preset.rim_style && !strcmp(g_dbg.wheel_brands[b],preset.rim)){f->wheel_brand=b;f->wheel_style=preset.rim_style;}
     printf("Career: the borrowed %s in %s with %s\n",preset.car,paint.name,place?design:"no design");
 }
 
@@ -12508,7 +12556,7 @@ int main(int argc, char **argv) {
                 if(world_ground_hit(&scene,render_ais[k].pos[0],render_ais[k].pos[1],render_ais[k].pos[2],&shadow_ground)!=WSURF_NONE) {
                     float gp[3]={render_ais[k].pos[0],render_ais[k].pos[1],shadow_ground.z};
                     CarShadow *cache=tv?&traffic[visual].shadow:&opponent_shadow;
-                    int casts=render_car_shadow(&rp,cache,draw_scene,draw_gpu,draw_stock_wheel,NULL,NULL,
+                    int casts=render_car_shadow(&rp,cache,draw_scene,draw_gpu,draw_stock_wheel,tv&&tv->nrim?&tv->rims:NULL,tv?tv->rim_gpu:NULL,
                         AIModel,(const float (*)[16])aiWheelWorld,MVP,gp,shadow_ground.normal,g_dbg.car_shadow_quality);
                     if(casts>0)g_dbg.drawn+=casts;
                 }
@@ -12588,7 +12636,19 @@ int main(int argc, char **argv) {
                 }
                 if(g_dbg.show_tires){
                     rp.p->uVColor = 0.0f;
-                    int authored=draw_stock_wheel>=0;
+                    int nrim=tv?tv->nrim:0,authored=!nrim&&draw_stock_wheel>=0;
+                    if(nrim) {   /* bought wheels: complete, with their own tyres; seen through when their sheet says so */
+                        float wmvp[4][16];int order[4*nrim];
+                        for(int w=0;w<4;w++)mat_mul(AIWheelMVP,aiWheelT[w],wmvp[w]);
+                        for(int i=0;i<4*nrim;i++)order[i]=i;
+                        if(tv->rim_mode==N2_DRAW_BLEND)render_wheel_order(&tv->rims,wmvp,order);
+                        rp.p->uUseTex = 1.0f;rp.p->uEnv = 0.0f;rp.p->uSpec = .85f;ug2_vec3(rp.p->uColor, 1, 1, 1);
+                        rhi_cmd_bind_texture(0, tv->rim_tex);
+                        for(int j=0;j<4*nrim;j++) {
+                            int w=order[j]/nrim;ug2_copy(rp.p->uMVP, wmvp[w], 16);render_model(&rp,aiWheelWorld[w]);
+                            render_wheel_mesh(&rp,&tv->rim_gpu[order[j]%nrim],tv->rim_tex,tv->rim_mode);g_dbg.drawn++;
+                        }
+                    }
                     for(int i=0;authored&&i<draw_nmesh;i++){
                         if(draw_scene->meshes[i].car_mount!=N2_MOUNT_WHEEL||
                            draw_scene->meshes[i].tierid!=draw_scene->meshes[draw_stock_wheel].tierid)continue;
@@ -12600,7 +12660,7 @@ int main(int argc, char **argv) {
                             ug2_copy(rp.p->uMVP, MW, 16);render_model(&rp,aiWheelWorld[w]);
                             render_wheel_mesh(&rp,&draw_gpu[i],tex,mode);g_dbg.drawn++;}
                     }
-                    if(!authored&&have_wheel){
+                    if(!authored&&!nrim&&have_wheel){
                         rp.p->uUseTex = 1.0f;rhi_cmd_bind_texture(0, texWheel);
                         for(int w=0;w<4;w++){float MW[16];mat_mul(AIWheelMVP,aiWheelT[w],MW);
                             ug2_copy(rp.p->uMVP, MW, 16);render_model(&rp,aiWheelWorld[w]);
