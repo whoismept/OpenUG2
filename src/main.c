@@ -36,6 +36,7 @@
 #include "drive_presentation.h"
 #include "tire_marks.h"
 #include "tire_marks_drive.h"
+#include "host_career_start.h"
 #include "ai.h"
 #include "audio.h"
 #include "resource.h"
@@ -48,7 +49,6 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
-#include "career_messages.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
@@ -205,6 +205,13 @@ static void shop_lock(ShopItem *it, int group, int level) {
     if (career_owns(g_shop_career, it->key)) return;   /* bought before: stays yours */
     ShopProgress g = shop_progress_of(g_shop_career);
     if (!shop_unlocked(&g_prices.group[group][level - 1], &g_career_data, &g, it->why, sizeof it->why)) it->locked = 1;
+}
+#include "career_messages.h"
+static void career_messages_prepare(const void *user, Career *career) {
+    const char *dataroot=user;
+    shop_prices_load(dataroot);
+    ShopProgress progress=shop_progress_of(career);
+    career_messages_deliver(career,&g_career_data,&progress,1);
 }
 static void shop_part_category(ShopMenu *m, int p, const char *car) {
     if (!g_dbg.mod_parts || g_dbg.mod_parts[p].count < 2) return;
@@ -7570,6 +7577,7 @@ int main(int argc, char **argv) {
         }
         rda_prev_pos[0] = carpos[0]; rda_prev_pos[1] = carpos[1]; rda_prev_pos[2] = carpos[2];
     }
+    HostCareerStart career_start={0};
     WResidentJob *resident_job = NULL;
     unsigned resident_wait_frames = 0;
     long pf_frame = 0;
@@ -7584,6 +7592,7 @@ int main(int argc, char **argv) {
     AiCar ai_pose_before[N_WORLD_AI]={0},ai_pose_now[N_WORLD_AI]={0};
     int pose_ready=0,ai_pose_present[N_WORLD_AI]={0};
     unsigned ai_pose_generation[N_WORLD_AI]={0};
+    career_start.prepare=career_messages_prepare; career_start.prepare_user=dataroot;
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
@@ -7766,11 +7775,11 @@ int main(int argc, char **argv) {
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
                     pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
-                    pause_menu_set_messages(pause_menu, career_on && !quick_ev ? &career : NULL,
-                        g_career_data_ok ? &g_career_data : NULL, career_writable ? career_file : NULL);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
+                    pause_menu_set_messages(pause_menu, career_on && !quick_ev ? &career : NULL,
+                        g_career_data_ok ? &g_career_data : NULL, career_writable ? career_file : NULL);
                     SDL_SetRelativeMouseMode(SDL_FALSE); mlook = 0;
                     if (adev) SDL_PauseAudioDevice(adev, 1);
                     printf("pause: opened at (%.3f %.3f %.3f), speed %.3f\n",
@@ -9006,6 +9015,7 @@ int main(int argc, char **argv) {
         }
         heat_running=heat_active;
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
+        int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
@@ -9021,6 +9031,7 @@ int main(int argc, char **argv) {
             printf("drivetrain: %s\n",stage1_active?"Stage 1/2/3/4/5 + dynamic body (supplied c=1, p=1; ordinary session lifecycle)":"legacy race-mode physics (drag/drift outside Stage 1)");
             stage1_previous=stage1_active;presentation_snap=1;
         }
+        starting_car_missing = !career_has_nonmessage_ownership(&career);
         int pf_spawns=0;
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
@@ -9096,7 +9107,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career_has_nonmessage_ownership(&career)) {   /* the car you start with is yours */
+        if (career_on && starting_car_ready && g_dbg.car_name[0] && starting_car_missing) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9370,10 +9381,7 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
-                shop_prices_load(dataroot);
-                ShopProgress message_progress = shop_progress_of(&career);
-                career_messages_deliver(&career, &g_career_data, &message_progress, 1);
-                if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
+                host_career_start(&career_start,&career,career_file,career_on,career_writable,&career_saved);
                 if (g_garage_on) { garage_new(&g_garage);
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }

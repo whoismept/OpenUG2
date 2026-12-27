@@ -257,6 +257,8 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 
 /* ---- menu ------------------------------------------------------------------ */
 
+#define SHOP_CAREER_SMS 192
+typedef struct { char name[40]; uint32_t hash, sender, arg; int trigger, kind; int64_t reward; } ShopSms;
 /* What buying an item does; main.c applies it. */
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
        SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL };
@@ -497,8 +499,6 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
  * 6 unlocked from the start. */
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
-#define SHOP_CAREER_SMS 192
-typedef struct { char name[40]; uint32_t hash, sender, arg; int trigger, kind; } ShopSms;
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
 typedef struct {
     uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
@@ -508,10 +508,11 @@ typedef struct {
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
-    int nev, nshop, nsms;
-    ShopSms sms[SHOP_CAREER_SMS];
+    int nev, nshop;
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
+    int nsms;
+    ShopSms sms[SHOP_CAREER_SMS];
     uint32_t last[8];                 /* each stage's last event (0 none) */
     int cap[8][5];                    /* 0x34A18 +48..+52: races shown at once per stage: circuit, drag, street X, drift, sprint */
     int region_kind[8], region_count[8];   /* a stage with no last event ends on its region message: wins of a kind */
@@ -575,6 +576,8 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 memcpy(m->name, pool + o, (size_t)(end - (pool + o)));
                 m->hash = shop_hash(m->name); m->sender = shop_rd_u32(b + 16);
                 m->arg = shop_rd_u32(b + 8); m->trigger = b[2]; m->kind = b[5];
+                uint32_t reward = shop_rd_u32(b + 12);
+                m->reward = (reward & 0x80000000u) ? (int64_t)reward - 0x100000000LL : reward;
             }
             for (long r = 0; sms && r + 20 <= nsms; r += 20) {
                 const unsigned char *b = sms + r; long o = b[0] | b[1] << 8;
