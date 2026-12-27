@@ -9,6 +9,9 @@
  *         +40, place trigger hash +44, u8 +52 (3 magazine, 4 DVD), float stars needed +60 (DVD).
  * 0x34A17, 20 bytes each: name offset +0, condition kind +2, u8 class +3, four parameter bytes +8, sender
  *         language key +16. The texts are the language entries <name>_SUBJECT and <name>_BODY.
+ * 0x34A19, 16 bytes each: a sponsor's name offset +0, u16 bank for each URL win +2, three race modes it asks for
+ *         +4 (1 circuit, 2 drift, 3 drag, 4 sprint, 5 street X: they match the SPONSOR_INFO texts), name hash +8,
+ *         u16 signing bonus +12, u16 +14 not decoded. A stage's five sponsors: hashes at +8..+24 of its 0x34A18 record.
  * 0x34A18 (stages, 80 bytes): u8 stage +0, i16 +2 read here as the bank an outrun is worth.
  *
  * The run itself, from the game's own texts: a message says there is a star on the map, at the star a call
@@ -23,6 +26,7 @@ enum { SMS_FIRST_WINS = 1, SMS_AFTER = 2, SMS_SECONDS = 3, SMS_OUTRUN_INTRO = 4,
        SMS_SPONSOR = 9, SMS_URL = 10, SMS_WINS = 12, SMS_CHALLENGE = 13 };
 #define CHALLENGES 48
 #define CAREER_MESSAGES 192
+#define CAREER_SPONSORS 32
 
 typedef struct {
     char name[28];
@@ -31,8 +35,10 @@ typedef struct {
     uint32_t title, place; int pay;      /* a showcase's magazine; the trigger to reach; a showcase's bank */
 } Challenge;
 typedef struct { char name[36]; uint32_t hash, from, after; int kind, count, stage; } CareerMessage;
+typedef struct { char name[24]; uint32_t hash; int stage, mode[3], per_win, bonus; } CareerSponsor;
 typedef struct {
-    int n, nsms;
+    int n, nsms, nsponsor;
+    CareerSponsor sponsor[CAREER_SPONSORS];
     Challenge c[CHALLENGES];
     CareerMessage sms[CAREER_MESSAGES];
     int outrun_bank[8];
@@ -50,8 +56,8 @@ static int challenge_read(const unsigned char *d, long len, ChallengeData *out) 
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
         if (tag == 0x80034A10u) {
-            const unsigned char *pool = NULL, *run = NULL, *show = NULL, *sms = NULL, *stage = NULL, *shop = NULL;
-            long npool = 0, nrun = 0, nshow = 0, nsms = 0, nstage = 0, nshop = 0;
+            const unsigned char *pool = NULL, *run = NULL, *show = NULL, *sms = NULL, *stage = NULL, *shop = NULL, *spon = NULL;
+            long npool = 0, nrun = 0, nshow = 0, nsms = 0, nstage = 0, nshop = 0, nspon = 0;
             for (long q = s; q + 8 <= e;) {
                 uint32_t t = shop_rd_u32(d + q); long z = (long)shop_rd_u32(d + q + 4);
                 const unsigned char *b = d + q + 8;
@@ -61,6 +67,7 @@ static int challenge_read(const unsigned char *d, long len, ChallengeData *out) 
                 if (t == 0x34A12u) { shop = b; nshop = z; }
                 if (t == 0x34A16u) { show = b; nshow = z; }
                 if (t == 0x34A17u) { sms = b; nsms = z; }
+                if (t == 0x34A19u) { spon = b; nspon = z; }
                 if (t == 0x34A18u) { stage = b; nstage = z; }
                 q += 8 + z;
             }
@@ -92,6 +99,15 @@ static int challenge_read(const unsigned char *d, long len, ChallengeData *out) 
             }
             for (long r = 0; r + 80 <= nstage; r += 80)
                 if (stage[r] < 8) out->outrun_bank[stage[r]] = (short)(stage[r + 2] | stage[r + 3] << 8);
+            for (long r = 0; r + 16 <= nspon && out->nsponsor < CAREER_SPONSORS; r += 16) {
+                static const int mode[6] = { -1, 0, 5, 4, 1, 2 };   /* theirs to an event's */
+                const unsigned char *b = spon + r; CareerSponsor *x = &out->sponsor[out->nsponsor]; int ok = 1;
+                challenge_name(pool, npool, b[0] | b[1] << 8, x->name, sizeof x->name);
+                x->per_win = b[2] | b[3] << 8; x->hash = shop_rd_u32(b + 8); x->bonus = b[12] | b[13] << 8; x->stage = 0;
+                for (int k = 0; k < 3; k++) { ok &= b[4 + k] >= 1 && b[4 + k] <= 5; x->mode[k] = ok ? mode[b[4 + k]] : -1; }
+                for (long q = 0; q + 80 <= nstage; q += 80) for (int k = 0; k < 5; k++) if (stage[q] < 8 && shop_rd_u32(stage + q + 8 + 4 * k) == x->hash) x->stage = stage[q];
+                if (ok && x->name[0] && x->stage) out->nsponsor++;
+            }
             return out->n > 0;
         }
         p = e;
