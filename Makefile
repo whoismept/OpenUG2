@@ -44,10 +44,10 @@ UGUI_CFLAGS := $(shell pkg-config --cflags libpng libcrypto)
 UGUI_IMAGE_LIBS := $(shell pkg-config --libs libpng libcrypto)
 override CFLAGS += $(UGUI_CFLAGS)
 # engine modules: orchestrator + Renderer/Physics/AI/Audio/Resources/World
-GAME_UI_SRC := src/save_notice.c $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
+GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
 SRC  := src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
 HDRS := src/race_ai_source.h src/world_collision_rules.h src/world_collision.h src/race_log.h src/race.h src/traffic_heatmap.h src/asset_chunks.h src/car_config.h src/car_mod.h src/nfsu2.h src/render.h src/physics.h src/ai.h src/audio.h src/resource.h src/debug.h src/world.h src/world_instance.h src/world_resident.h src/world_mesh.h src/world_capture_policy.h src/world_group_reader.h src/world_scenery.h src/ground_motion.h src/hud.h src/hud_asset.h src/hud_texture.h src/hud_baseline.h src/hud_host.h src/rhi_gl_state.h src/rhi.h src/rhi_gl.h src/render_params.h src/camera.h src/tex_override.h
-HDRS += src/save_notice.h src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
+HDRS += src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
 
 # Pure (GL-free, SDL-free) building blocks of the authored-art screens, shared by the game and the tests.
 GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/pause_screen.c src/controls_bind.c src/controls_menu.c
@@ -58,6 +58,8 @@ HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -395,6 +397,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
 
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
+
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
 	@mkdir -p build
@@ -722,6 +731,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
 
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
+
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
 	@mkdir -p build
@@ -939,14 +958,6 @@ data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
 
-# Headless save notices use the player's locale and authored dialog resources.
-save-notice-test:
-	@mkdir -p build/scratch
-	$(CC) $(CFLAGS) -O0 $(SDL_CFLAGS) -Isrc tools/save_notice_test.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/scratch/save_notice_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
-	$(CC) $(CFLAGS) -O0 $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/save_notice_host_test.c src/save_notice.c src/camera.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -Wl,--gc-sections -o build/scratch/save_notice_host_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lz -lm
-	./build/scratch/save_notice_test "$(OPENUG2_DATA)" build/scratch
-	./build/scratch/save_notice_host_test build/scratch
-.PHONY: save-notice-test
 data-path-test: tools/data_path_test.c src/resource.c src/data_path.h
 	@mkdir -p build/scratch
 	$(CC) $(CFLAGS) -D_GNU_SOURCE -Isrc tools/data_path_test.c src/resource.c -o build/scratch/data_path_test -lz -lm
