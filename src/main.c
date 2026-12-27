@@ -9393,6 +9393,9 @@ int main(int argc, char **argv) {
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop+g_dbg.wheel.hub_body_z);
+        /* The dynamic body's origin is the model's: its hubs already stand hub_body_z above it. Only what the fit
+           adds beyond that lowers the drawn body. */
+        float dynamic_body_drop=fminf(0,car_body_ride-car_ride+g_dbg.wheel.hub_body_z);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
         if (strcmp(shop_track, trackname)) {
@@ -11507,7 +11510,7 @@ int main(int argc, char **argv) {
         if(render_player.ride_ready && !showroom && (follow_roam_ai || (!sstatic && !capture_policy.freeze_motion)))
             phys_ride_body_up(&render_player.ride,render_player.head,body_up);
         mat_car(render_player.pos,render_player.head,body_up,car_body_ride,lamp_model);
-        if(render_dynamic_body){memcpy(body_up,dynamic_render.axes.up,sizeof body_up);drive_presentation_model(&dynamic_render,car_body_ride-car_ride,lamp_model);}
+        if(render_dynamic_body){memcpy(body_up,dynamic_render.axes.up,sizeof body_up);drive_presentation_model(&dynamic_render,dynamic_body_drop,lamp_model);}
         int long_beam=beam_high || beam_flash;
         float beam_gain = ncar && !follow_roam_ai && race_state!=3 && g_dbg.show_lights && headlights_on
                           ? g_dbg.headlight_gain*light_variant_gain(carcfg.parts[N2_PART_HEADLIGHT]) : 0.0f;
@@ -12140,7 +12143,7 @@ int main(int argc, char **argv) {
                 ride += 0.05f * (float)g_dbg.spec[SPEC_HYDRAULICS] * fabsf(sinf(weather_time * 2.2f));
             float bodypos[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2] };
             mat_car(bodypos, render_player.head, body_up, ride, Model);
-            if(render_dynamic_body)drive_presentation_model(&dynamic_render,car_body_ride-car_ride,Model);
+            if(render_dynamic_body)drive_presentation_model(&dynamic_render,dynamic_body_drop,Model);
             mat_mul(MVP, Model, MVPc);
             /* Wheels never inherit the body spring/drop: their hub stays one
                scaled tyre radius above the displayed contact plane. */
