@@ -38,8 +38,6 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
-#include "music_player.h"
-#include "music_chyron.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -61,6 +59,8 @@
 #include "camera.h"
 
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
+#include "music_mode.h"
+#include "music_player.h"
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
@@ -84,6 +84,7 @@ static void shop_key_text(char *out, size_t cap, const char *s) {   /* career ke
                            *s == '-' || *s == '.') ? *s : '_');
     out[n] = 0;
 }
+#include "music_chyron.h"
 static ShopItem *shop_colour_item(ShopMenu *m, const char *label, const char *keyfmt, int action,
                                   int a, float r, float g, float b, int price) {
     char key[48] = "";
@@ -7598,22 +7599,14 @@ int main(int argc, char **argv) {
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
+    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
+        ? music_player_create(dataroot, 44100) : NULL;
+    audio_set_music(adev, music);
+    int music_trax = 0;
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
     int camera_history_mode=-1;
-    int heat_ticks=0,heat_running=0;
-    char heat_context[160]={0};
-    RaceLog race_log={0};g_dbg.race_log=&race_log;
-    unsigned log_serial=0;int log_event=-1;
-    PauseMenu *pause_menu = NULL;
-    int pause_cursor = SDL_ENABLE;
-    /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
-     * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
-    StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
-    MusicPlayer *music = adev && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path
-        ? music_player_create(dataroot, 44100) : NULL;
-    audio_set_music(adev, music);
     UgAssets *chyron_assets = music ? calloc(1, sizeof *chyron_assets) : NULL;
     MusicChyron *chyron = music ? calloc(1, sizeof *chyron) : NULL;
     UgGL *chyron_gl = NULL;
@@ -7627,6 +7620,15 @@ int main(int argc, char **argv) {
             if (chyron_gl) ug_gl_set_texlib(chyron_gl, &chyron_assets->tex);
         }
     }
+    int heat_ticks=0,heat_running=0;
+    char heat_context[160]={0};
+    RaceLog race_log={0};g_dbg.race_log=&race_log;
+    unsigned log_serial=0;int log_event=-1;
+    PauseMenu *pause_menu = NULL;
+    int pause_cursor = SDL_ENABLE;
+    /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
+     * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
+    StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
     while (running) {
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
@@ -8134,6 +8136,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "options: lighting, car reflection/shadow and road reflection updated\n");
             }
         }
+        music_trax = pause_menu_trax_open(pause_menu);
         if (pause_action != FE_ACTION_NONE && main_menu_is_open(main_menu)) {   /* the front end's option screens closed */
             main_menu_options_done(main_menu);
             sim_reset = 1;
@@ -8161,13 +8164,14 @@ int main(int argc, char **argv) {
              * anyway the game resumes. */
             else if (pause_action != FE_ACTION_RESUME)
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
+            audio_pause(adev, 0);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            audio_pause(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
         }
+        music_player_pause(music, music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         if (pause_frame) frame_scale = 0;
 
 #ifdef OPENUG2_MENU
@@ -8198,7 +8202,6 @@ int main(int argc, char **argv) {
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
-        music_player_pause(music, music_held(pause_frame, pause_menu_trax_open(pause_menu), pending_car >= 0 || pending_track >= 0));
         if (pending_car >= 0) {
             sim_reset=1;
             int requested = pending_car;
@@ -9037,6 +9040,7 @@ int main(int argc, char **argv) {
         }
         heat_running=heat_active;
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
+        int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
@@ -9053,10 +9057,13 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
+        starting_car_ready = !g_profile_changed;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop+g_dbg.wheel.hub_body_z);
+        frame_policy.garage_ready &= !g_profile_changed || !strcmp(g_dbg.car_name, carname);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
         if (strcmp(shop_track, trackname)) {
@@ -9081,10 +9088,10 @@ int main(int argc, char **argv) {
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         int front_car = quick_previewing || quick_ev || g_customizing;
-        if ((g_garage_on || front_car) && g_dbg.car_name[0] && (!g_profile_changed || !strcmp(g_dbg.car_name, carname))) {
+        if (frame_policy.garage_ready && (g_garage_on || front_car || frame_policy.front_car) && g_dbg.car_name[0]) {
             static int start_done; static char loaded_car[32];
             int profile_load = g_profile_changed;
-            if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; }
+            if (g_profile_changed) { start_done = 1; strcpy(loaded_car, "*"); g_profile_changed = 0; starting_car_ready = 1; }
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
@@ -9129,7 +9136,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && !g_profile_changed && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
+        if (career_on && starting_car_ready && g_dbg.car_name[0] && starting_car_missing) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9305,10 +9312,10 @@ int main(int argc, char **argv) {
                         if (best > 0) hud_race_time(best, text);
                         snprintf(quick_track[k/2].best[k & 1], sizeof quick_track[0].best[0], "%.15s", text);
                     }
+                    main_menu_set_profiles(main_menu, profiles_on ? &profiles : NULL);
                     quick_car_flags(quick_car, nquick_car, &career, career_on);
                     main_menu_set_quick_race(main_menu, quick_track, nquick_track, quick_car, nquick_car, first_car);
                     main_menu_set_race(main_menu, &quick_race);
-                    main_menu_set_profiles(main_menu, profiles_on ? &profiles : NULL);
                     main_menu_open(main_menu, (MmScreen)first, career_on && (career_saved || career.nevents > 0));
                     menu_screen_opt = -1;
                     printf("main menu: open\n");
@@ -9349,18 +9356,6 @@ int main(int argc, char **argv) {
                 if (garage_remove(&g_custom, name) && g_custom_on && !garage_save(&g_custom, g_custom_file)) fprintf(stderr, "Garage: could not write %s\n", g_custom_file);
                 printf("Customize: %s deleted\n", name);
             }
-            static int owned_seen = -1, custom_seen = -1;   /* the starting car is granted after the menu has opened */
-            if (main_menu_is_open(main_menu) && (career.nowned != owned_seen || g_custom.n != custom_seen)) {
-                owned_seen = career.nowned; custom_seen = g_custom.n;
-                quick_car_flags(quick_car, nquick_car, &career, career_on);
-                main_menu_cars_changed(main_menu);
-            }
-            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
-            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
-                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
-                else SDL_ShowCursor(menu_cursor_before);
-                menu_cursor_shown = want_cursor;
-            }
             if (act == MM_PROFILE_LOAD || act == MM_PROFILE_CREATE || act == MM_PROFILE_DELETE) {
                 const char *name = main_menu_profile_name(main_menu);
                 if (profiles_on && act == MM_PROFILE_CREATE) cam_mkdir_parents(career_file);
@@ -9390,6 +9385,18 @@ int main(int argc, char **argv) {
                     }
                 }
                 main_menu_profile_result(main_menu, ok, career_saved);
+            }
+            static int owned_seen = -1, custom_seen = -1;   /* the starting car is granted after the menu has opened */
+            if (main_menu_is_open(main_menu) && (career.nowned != owned_seen || g_custom.n != custom_seen)) {
+                owned_seen = career.nowned; custom_seen = g_custom.n;
+                quick_car_flags(quick_car, nquick_car, &career, career_on);
+                main_menu_cars_changed(main_menu);
+            }
+            int want_cursor = main_menu_is_open(main_menu) || act == MM_CUSTOMIZE || g_customizing;
+            if (want_cursor != menu_cursor_shown) {   /* the pointer is shown while the front end is up */
+                if (want_cursor) { menu_cursor_before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); SDL_SetRelativeMouseMode(SDL_FALSE); }
+                else SDL_ShowCursor(menu_cursor_before);
+                menu_cursor_shown = want_cursor;
             }
             if (act == MM_QUIT) { printf("main menu: Quit Game confirmed\n"); running = 0; }
             else if (act == MM_OPEN_OPTIONS) {   /* the pause menu's option screens, from the front-end hub */
@@ -9559,23 +9566,23 @@ int main(int argc, char **argv) {
             }
             g_offer_dirty = 1;
         }
-        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
-#ifdef OPENUG2_MENU
-            || frontend_open
-#endif
-        , music_held(pause_frame, pause_menu_trax_open(pause_menu), pending_car >= 0 || pending_track >= 0));
-        music_player_play(music, pause_menu_take_song(pause_menu));
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
 #endif
+        music_player_update(music, g_cx.profile, main_menu_is_open(main_menu) || menu_reopen >= 0
+#ifdef OPENUG2_MENU
+            || frontend_open
+#endif
+        , music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0));
         int beam_high=g_dbg.headlight_mode==1 || (beam_keys && ks[SDL_SCANCODE_L] && !cx_key_bound(&g_cx,SDL_SCANCODE_L));
         int beam_flash=beam_keys && ks[SDL_SCANCODE_J] && !cx_key_bound(&g_cx,SDL_SCANCODE_J);
         int headlights_on=(g_dbg.night_mode && (g_dbg.headlight_mode!=2 || beam_high)) || beam_flash;
         int race_nos_allowed = !world.city.race.active || world.city.race.ev<0 ||
             (world.city.ev[world.city.race.ev].info.kind!=N2_RACE_STREETX &&
              world.city.ev[world.city.race.ev].info.kind!=N2_RACE_DRIFT);
+        music_player_play(music, pause_menu_take_song(pause_menu));
         /* Gameplay camera: per-car record, event set-up and look-back (held). */
         gamecam_load_car(&gc,dataroot,carname);
         int gc_drift=world.city.race.active && world.city.race.kind==N2_RACE_DRIFT;
@@ -14364,7 +14371,7 @@ int main(int argc, char **argv) {
             front = front || frontend_open;
 #endif
             chyron_update(chyron, music_player_song(music), music_player_serial(music), front,
-                          music_held(pause_frame, pause_menu_trax_open(pause_menu), pending_car >= 0 || pending_track >= 0) ? 0 : (float)frame_seconds);
+                          music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0) ? 0 : (float)frame_seconds);
             ug_cv_clear(&chyron_canvas);
             chyron_draw(chyron, &chyron_ctx, &chyron_canvas);
             if (ug_cv_visual_status(&chyron_canvas) == UG_VIS_OK) {

@@ -89,25 +89,26 @@ static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HU
 #define HUB_PAGE_DISPLAY 1
 #define HUB_PAGE_TRAX 5
 static const OmHubEntry k_hub_trax = { 0xC52CCBF6u, 0xDCFB6B36u, "EA GAMES\xE2\x84\xA2 TRAX", HUB_PAGE_TRAX };
+#define OM_HAS_TRAX 1
 
 /* ---- packages (SPEC_GUI 1.2) ------------------------------------------------------------------- */
 
 static int profile_page(OmScreen s) { return s == OM_SCREEN_GAMEPLAY || s == OM_SCREEN_AUDIO || s == OM_SCREEN_PLAYER; }
 const char *om_package_name(OmContext ctx, OmScreen screen) {
-    if (screen == OM_SCREEN_TRAX) return "EA_Trax_Jukebox.fng";
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
     if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
+    if (screen == OM_SCREEN_TRAX) return "EA_Trax_Jukebox.fng";
     if (screen == OM_SCREEN_CONTROLS) return "UI_Options_PC_Controller.fng";
     if (screen == OM_SCREEN_QR_MODE) return "UI_QRModeOptions.fng";
     if (screen == OM_SCREEN_QR_TRACK) return "UI_QRTrackOptions.fng";
     return NULL;
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
-    if (screen == OM_SCREEN_TRAX) return 0xD8F5EDF7u;
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
     if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
+    if (screen == OM_SCREEN_TRAX) return 0xD8F5EDF7u;
     if (screen == OM_SCREEN_CONTROLS) return 0xE0EE65E6u;
     if (screen == OM_SCREEN_QR_MODE) return 0xCC35F1D9u;
     if (screen == OM_SCREEN_QR_TRACK) return 0xA419E049u;
@@ -242,7 +243,8 @@ static void build_customize(OptionsMenu *m) {
 }
 
 static void build_hub(OptionsMenu *m) {
-    m->hub_count = OM_HUB_ENTRIES + (m->controls_ok && m->bindings ? 1 : 0) + (m->cfg.profile != NULL);
+    m->hub_count = 0;
+    while (m->hub_count < OM_HUB_MAX && om_hub_entry_of(m, m->hub_count)) m->hub_count++;
     int first = m->hub_remembered >= 1 && m->hub_remembered <= m->hub_count ? m->hub_remembered - 1 : 0;
     gc_init(&m->hub, GC_RAIL_HUB);
     gc_set_entries(&m->hub, m->hub_count, NULL);
@@ -473,8 +475,17 @@ uint32_t om_dialog_button_key(int i) { return i == 0 ? OM_KEY_YES : OM_KEY_NO; }
 const OmHubEntry *om_hub_entry(int i) { return i >= 0 && i < OM_HUB_ENTRIES ? &k_hub[i] : NULL; }
 int om_hub_count(const OptionsMenu *m) { return m->hub_count ? m->hub_count : OM_HUB_ENTRIES; }
 const OmHubEntry *om_hub_entry_of(const OptionsMenu *m, int i) {
-    if (i == OM_HUB_ENTRIES && m->controls_ok && m->bindings) return &k_hub_controls;
-    if (i == OM_HUB_ENTRIES + !!(m->controls_ok && m->bindings) && m->cfg.profile) return &k_hub_trax;
+    const OmHubEntry *extra[2] = {NULL, NULL};
+#ifdef OM_HAS_TRAX
+    extra[0] = m->cfg.profile ? &k_hub_trax : NULL;
+#endif
+#ifdef OM_HAS_CREDITS
+    extra[1] = credits_available(m) ? &k_hub_credits : NULL;
+#endif
+    int controls = m->controls_ok && m->bindings;
+    if (i == OM_HUB_ENTRIES && controls) return &k_hub_controls;
+    for (int k = 0, j = OM_HUB_ENTRIES + controls; k < 2; k++)
+        if (extra[k] && i == j++) return extra[k];
     return om_hub_entry(i);
 }
 int om_hub_focus(const OptionsMenu *m) { return m->hub.cur; }
@@ -627,11 +638,11 @@ static void hub_activate(OptionsMenu *m) {
     int page = e ? e->page : -1;
     m->page = page;
     if (page == HUB_PAGE_DISPLAY) begin_exit(m, OM_EXIT_TO_DISPLAY);
+    else if (page == HUB_PAGE_TRAX && m->cfg.profile) begin_exit(m, OM_EXIT_TO_TRAX);
     else if (page == 0 && m->cfg.profile) begin_exit(m, OM_EXIT_TO_AUDIO);
     else if (page == 3 && (m->cfg.profile || m->cfg.camera)) begin_exit(m, OM_EXIT_TO_PLAYER);
     else if(page==2 && (m->cfg.mouse_look || m->cfg.profile))begin_exit(m,OM_EXIT_TO_GAMEPLAY);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
-    else if (page == HUB_PAGE_TRAX && m->cfg.profile) begin_exit(m, OM_EXIT_TO_TRAX);
     else { gui_nav_notify(GUI_NAV_REFUSED); return; }
     gui_nav_notify(GUI_NAV_ACCEPT);
 }
@@ -702,13 +713,13 @@ int om_controls_capturing(const OptionsMenu *m) {
 void om_input(OptionsMenu *m, OmInput in) {
     if (!om_is_open(m) || m->exiting) return;
     if (m->dialog.open) { gd_input(&m->dialog, dialog_input_of(in)); return; }
-    if (m->screen == OM_SCREEN_CONTROLS) { cm_input(&m->cm, cm_input_of(in)); controls_pump(m); return; }
-    if (m->screen == OM_SCREEN_HUB) { hub_input(m, in); return; }
     if (m->screen == OM_SCREEN_TRAX) {
         if (in == OM_IN_BACK) begin_exit(m, OM_EXIT_LEAVE_GAMEPLAY);
         else if (in == OM_IN_START && m->cfg.ctx == OM_CTX_INGAME) begin_exit(m, OM_EXIT_RESUME);
         return;
     }
+    if (m->screen == OM_SCREEN_CONTROLS) { cm_input(&m->cm, cm_input_of(in)); controls_pump(m); return; }
+    if (m->screen == OM_SCREEN_HUB) { hub_input(m, in); return; }
     if (m->nrows == 0) return;
     if ((m->screen == OM_SCREEN_QR_MODE || m->screen == OM_SCREEN_QR_TRACK) && in != OM_IN_UP && in != OM_IN_DOWN && in != OM_IN_LEFT && in != OM_IN_RIGHT) return;
     switch (in) {

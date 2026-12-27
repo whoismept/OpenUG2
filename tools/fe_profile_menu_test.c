@@ -18,6 +18,9 @@ int main(void) {
     MainMenu *m = main_menu_create(root); assert(m);
     assert(!main_menu_available(m)); main_menu_set_profiles(m, &p);
     main_menu_open(m, MM_MAIN, 0);
+#ifdef MM_HAS_FREE_RUN
+    main_menu_key(m, MM_RIGHT);
+#endif
     main_menu_key(m, MM_RIGHT); main_menu_key(m, MM_ACCEPT);
     assert(main_menu_screen(m) == MM_PROFILE);
     main_menu_key(m, MM_ACCEPT); assert(main_menu_screen(m) == MM_PROFILE_NAME);
@@ -45,7 +48,11 @@ int main(void) {
     assert(main_menu_screen(m) == MM_PROFILE_PICK);
     main_menu_key(m, MM_BACK); main_menu_key(m, MM_BACK); assert(main_menu_screen(m) == MM_MAIN);
     /* Closing name entry releases text input; a later screen owns no keyboard nodes. */
-    main_menu_open(m, MM_MAIN, 0); main_menu_key(m, MM_RIGHT); main_menu_key(m, MM_ACCEPT);
+    main_menu_open(m, MM_MAIN, 0);
+#ifdef MM_HAS_FREE_RUN
+    main_menu_key(m, MM_RIGHT);
+#endif
+    main_menu_key(m, MM_RIGHT); main_menu_key(m, MM_ACCEPT);
     main_menu_key(m, MM_ACCEPT); assert(main_menu_screen(m) == MM_PROFILE_NAME);
     main_menu_key(m, MM_BACK); assert(main_menu_screen(m) == MM_PROFILE);
     main_menu_pointer(m, 320, 240, 1);
@@ -67,6 +74,9 @@ int main(void) {
     main_menu_key(m, MM_ACCEPT); main_menu_key(m, MM_LEFT); main_menu_key(m, MM_ACCEPT);
     assert(tick(m) == MM_NONE && tick(m) == MM_NEW_CAREER && tick(m) == MM_NONE);
     main_menu_open(m, MM_MAIN, 0);
+#ifdef MM_HAS_FREE_RUN
+    main_menu_key(m, MM_RIGHT);
+#endif
     main_menu_key(m, MM_RIGHT); main_menu_key(m, MM_ACCEPT); assert(tick(m) == MM_OPEN_OPTIONS);
     main_menu_options_done(m); assert(main_menu_screen(m) == MM_MAIN);
     main_menu_destroy(m);

@@ -41,10 +41,11 @@ The game thread locks the SDL device for event publication and volume changes;
 the callback owns rendering. Pause freezes driving audio while the callback continues menu playback.
 Clips remain alive until the callback no longer has access to them. The menu bus is independent of any music mixer.
 
-Menu sounds follow the active profile’s Master and Sound Effects levels,
-including changes made on the Audio options page. `audio_menu_volume` provides
-an additional gain, clamped to 0..1. Muting drains the queue and stops active
-voices.
+Menu sounds follow the active profile’s Master and Sound Effects levels.
+Where enabled, collision and shift sounds follow those levels; skid and road
+sounds follow Master and Tire. `audio_menu_volume`
+provides an additional menu gain, clamped to 0..1. Muting drains the menu queue
+and stops active voices.
 
 Origin: the bank layout, PT fields and mono decoder derive from observations
 of sound data and the existing engine decoder. Menu indices derive from

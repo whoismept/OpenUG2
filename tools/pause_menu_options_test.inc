@@ -62,7 +62,7 @@ static void trax_view_checks(void) {
     PauseMenu *page = calloc(1, sizeof *page); assert(page);
     page->open = 1; page->view = PM_TRAX; page->options.screen = OM_SCREEN_TRAX;
     page->trax = t; page->trax.grabbed = 0;
-    assert(!pause_pills_visible(page));
+    assert(pause_pills_visible(page));
     pause_pointer_press(page, 100, 305);
     assert(page->trax.focus == 2 && !page->options.exiting);
     free(page);
@@ -199,7 +199,7 @@ static void options_checks(void) {
     OptionsMenu *om = pause_menu_options(p);
     assert(om_hub_focus(om) == 0 && !strcmp(pause_menu_caption(p), "Audio"));
     assert(!strcmp(p->scr.scene.nodes[p->car_v.header].text_override, "PAUSE OPTIONS"));
-    assert(!pause_pills_visible(p));
+    assert(pause_pills_visible(p));
     key(p, SDLK_UP); key(p, SDLK_DOWN);
     assert(om_hub_focus(om) == 0);                                                       /* Up/Down ignored */
     key(p, SDLK_RIGHT);
@@ -232,7 +232,8 @@ static void options_checks(void) {
     settle_ms(p, 330);
     assert(om_screen(om) == OM_SCREEN_CUSTOMIZE && !strcmp(view_name(p), "UI_PC_Customize_Options.fng") && om_row_count(om) == 22);
     assert(!strcmp(p->scr.scene.nodes[p->list_v.header].text_override, "Customize Display Settings"));
-    key(p, SDLK_ESCAPE);
+    UgRect back = pause_button_bounds(p, PAUSE_BACK);
+    pause_pointer_press(p, back.x + back.w/2, back.y + back.h/2);
     assert(om->exiting && om_exit_ms(OM_CTX_INGAME, OM_SCREEN_CUSTOMIZE) == 140);
     settle_ms(p, 90);
     assert(om_screen(om) == OM_SCREEN_CUSTOMIZE);

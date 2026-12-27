@@ -31,6 +31,7 @@
 #ifndef OPENUG2_MAIN_MENU_H
 #define OPENUG2_MAIN_MENU_H
 #include "fe_profile.h"
+#define MM_HAS_PROFILES 1
 
 /* A track is listed under its mode if it has a name; the few without one are test tracks. */
 static inline int mm_track_eligible(int kind, int mode, const char *name) {
@@ -42,7 +43,7 @@ enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_DELETE, MM_TEXT
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
                MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
 typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE, MM_DELETE_CAR,
-               MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE } MmAction;
+               MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE, MM_FREE_RUN } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
 typedef struct {
@@ -95,13 +96,13 @@ int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */
 void main_menu_close(MainMenu *m);
 void main_menu_key(MainMenu *m, int key);
-/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button, a click presses it.
- * Returns 1 when the menu used the click (under the option screens the rest is theirs). */
+/* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button; a click presses
+ * a button or navigates the carousel. Returns 1 when the menu used the click (under the option
+ * screens the rest is theirs). */
 int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
-/* Advances the screens; returns what the player chose. The menu has closed for every action except the
- * option, customized-car deletion and profile actions: these host requests keep the menu open. */
+/* Advances the screens; option, customized-car deletion, profile and Free Run host requests keep the menu open. */
 MmAction main_menu_update(MainMenu *m, float seconds);
 void main_menu_draw(MainMenu *m, int width, int height);
 const char *main_menu_status(const MainMenu *m);

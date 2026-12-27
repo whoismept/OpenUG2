@@ -24,7 +24,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS, PM_TRAX } PmView;
+typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS, PM_MAP, PM_SMS, PM_CREDITS, PM_TRAX } PmView;
 typedef enum { PMK_NONE = 0, PMK_LEFT, PMK_RIGHT, PMK_UP, PMK_DOWN, PMK_ACCEPT, PMK_BACK, PMK_START, PMK_RESET } PmKey;
 
 #define PAUSE_HEADING_KEY 0x6C839FBEu      /* "Pause" */
@@ -177,6 +177,7 @@ static void pause_entries_to_view(PauseMenu *p, GvEntry out[PE_MAX]) {
 static void pause_views_update(PauseMenu *p, float ms) {
     PmView want = !om_is_open(&p->options) ? PM_PAUSE : om_screen(&p->options) == OM_SCREEN_HUB ? PM_HUB :
                   om_screen(&p->options) == OM_SCREEN_CONTROLS ? PM_CONTROLS :
+                  om_screen(&p->options) == OM_SCREEN_CREDITS ? PM_CREDITS :
                   om_screen(&p->options) == OM_SCREEN_TRAX ? PM_TRAX : PM_LIST;
     OmScreen scr = want == PM_PAUSE ? OM_SCREEN_CLOSED : om_screen(&p->options);
     if (want != p->view || scr != p->view_screen) {
@@ -458,12 +459,22 @@ static void pause_key(PauseMenu *p, PmKey k) {
 /* Pointer input in top-left virtual units (640x480). The PC Back/Continue pills act on press; the
  * carousel arrows step on press and the selection slot activates on release only when the press began
  * on it (SPEC_GUI_ART 4.6 style). Option screens take a complete click on press. */
+static UgRect pause_button_bounds(const PauseMenu *p, int region) {
+    UgRect r = pause_menu_bounds(region);
+    if (p->view != PM_PAUSE) r.y = 448;
+    return r;
+}
 static int pause_pills_visible(const PauseMenu *p) {
-    return p->view == PM_PAUSE && !om_is_open(&p->options) && !p->ps.dialog.open;
+    return !p->front && (p->view == PM_PAUSE || om_is_open(&p->options)) && !pause_menu_dialog_open(p);
 }
 static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (!p->open) return;
     p->press_pill = 0;
+    if (om_is_open(&p->options) && pause_pills_visible(p) && ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) {
+        if (om_controls_capturing(&p->options)) om_key_down(&p->options, SDL_SCANCODE_ESCAPE);
+        else pause_key(p, PMK_BACK);
+        p->press_pill = 1; return;
+    }
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
     if (om_is_open(&p->options)) {
         if (p->options.screen == OM_SCREEN_TRAX && !p->options.exiting) {
@@ -498,8 +509,8 @@ void pause_menu_pointer(PauseMenu *p, float px, float py, int w, int h) {
 static void pause_pill_hover(PauseMenu *p, float x, float y) {
     int hover = -1;
     if (pause_pills_visible(p)) {
-        if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) hover = 0;
-        else if (ug_rect_hit(pause_menu_bounds(PAUSE_CONTINUE), x, y)) hover = 1;
+        if (ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) hover = 0;
+        else if (p->view == PM_PAUSE && ug_rect_hit(pause_button_bounds(p, PAUSE_CONTINUE), x, y)) hover = 1;
     }
     if (hover == p->pill_hover) return;
     p->pill_hover = hover;
@@ -681,13 +692,15 @@ static void native_text(PauseMenu *p, const char *s, UgRect region, float max_sc
 }
 static void pause_draw_pills(PauseMenu *p) {
     if (!pause_pills_visible(p) || !p->scr.loaded) return;
-    float alpha = p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
+    float alpha = p->view == PM_PAUSE && p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
     for (int k = 0; k < 2; k++) {
-        UgRect r = pause_menu_bounds(k ? PAUSE_CONTINUE : PAUSE_BACK);
+        if (k && p->view != PM_PAUSE) continue;
+        UgRect r = pause_button_bounds(p, k ? PAUSE_CONTINUE : PAUSE_BACK);
         UgColor tint = k == p->pill_hover ? ug_anim_color(&p->pill_pulse) : UG_RGBA(255, 255, 255, 150);
         if (k == p->pill_hover) ug_kit_pill_glow(&p->canvas, r, ug_color_alpha(ug_anim_color(&p->pill_glow), alpha));
         ug_kit_pill_pc(&p->canvas, r, ug_color_alpha(tint, alpha));
-        native_text(p, k ? "Continue" : "Back", pause_menu_label_ink(k), .45f,
+        UgRect label = p->view == PM_PAUSE ? pause_menu_label_ink(k) : (UgRect){r.x+8,r.y+4,r.w-16,r.h-8};
+        native_text(p, k ? "Continue" : "Back", label, .45f,
                     ug_color_alpha(k == p->pill_hover ? UG_ACCENT : UG_WHITE, alpha), UG_J_CENTER);
     }
 }
