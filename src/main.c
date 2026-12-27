@@ -155,6 +155,8 @@ static ShopProgress shop_progress_of(const Career *career) {
     for (int i = 0; career && i < career->nowned; i++) {
         int type, stage;
         unsigned hash;
+        if (sscanf(career->owned[i], "SHOP/%8x", &hash) == 1)
+            for (int k = 0; k < g_career_data.nshop; k++) if (g_career_data.shop[k].hash == hash) g.shops |= 1u << k;
         if (sscanf(career->owned[i], "SPONSOR/%d/%8x", &stage, &hash) == 2 && stage >= 0 && stage < 8)
             for (int k = 0; k < g_chal.nsponsor; k++) if (g_chal.sponsor[k].hash == hash && g_chal.sponsor[k].stage == stage)
                 g.signed_on[stage] = shop_sponsor_events(&g_career_data, stage, g_chal.sponsor[k].mode, g.sponsor_ev[stage]);
@@ -162,6 +164,22 @@ static ShopProgress shop_progress_of(const Career *career) {
     }
     shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
     return g;
+}
+/* the retail shop type of each of our shop kinds */
+static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
+static unsigned char *g_place_data; static long g_place_len;   /* the city's PathsFreeRoam.bin: its triggers */
+/* Entering a shop finds that one (SHOP-03): SHOP/<name hash>. Without the city's triggers, as in careers saved before
+   27 Dec 2026, FOUND/<type>/<stage> counts for every shop of the type up to that stage. */
+static int career_find_shop(Career *career, const ShopSite *site) {
+    char key[24]; float at[3], road[2];
+    for (int i = 0; i < g_career_data.nshop; i++)
+        if (shop_trigger_place(g_place_data, g_place_len, 14, g_career_data.shop[i].place, at, road) && hypotf(at[0] - site->pos[0], at[1] - site->pos[1]) < 40.0f) {
+            snprintf(key, sizeof key, "SHOP/%08x", g_career_data.shop[i].hash);
+            return career_grant(career, key);
+        }
+    ShopProgress g = shop_progress_of(career);
+    snprintf(key, sizeof key, "FOUND/%d/%d", shop_retail_type[site->kind], g.stage);
+    return career_grant(career, key);
 }
 /* Career races offered in free roam (SHOP-11): open, not won, by the stage's caps. */
 #define CAREER_OFFERS 64
@@ -175,7 +193,6 @@ static int g_career_beside;   /* a race of this city is on: afterwards back besi
 static float g_career_return_pos[3], g_career_return_heading;
 static char g_career_home[64];
 static float g_offer_pos[CAREER_OFFERS][3], g_offer_road[CAREER_OFFERS][2];   /* the marker, and the road beside it */
-static unsigned char *g_place_data; static long g_place_len;   /* the city's PathsFreeRoam.bin: its triggers */
 static int g_career_race_ev = -1;   /* the career event being raced, or -1 */
 static Tournament g_tour;           /* its standings when it runs over several races (URL) */
 static char g_tour_notice[64];
@@ -453,8 +470,6 @@ static const char *career_mode_icon(const ShopCareerEvent *x) {
     static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
     return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
-/* the retail shop type of each of our shop kinds */
-static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
 /* Lock an item whose retail group level the career has not opened. */
 static void shop_lock(ShopItem *it, int group, int level) {
     if (!it || g_unlock_all || !g_shop_career || !g_career_data_ok || !it->key[0] || !it->price) return;
@@ -8336,10 +8351,8 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
-                if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
-                    ShopProgress g = shop_progress_of(&career); char fk[24];
-                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                if (career_on && g_career_data_ok) {   /* entering a shop finds it (SHOP-03) */
+                    if (career_find_shop(&career, &shop_sites[shop_near]) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
@@ -9849,10 +9862,8 @@ int main(int argc, char **argv) {
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                 spec_tint_load(dataroot); shop_prices_load(dataroot);
                 g_shop_career = career_on ? &career : NULL;
-                if (career_on && g_career_data_ok) {   /* entering a shop finds it, for its type, up to this stage (SHOP-03) */
-                    ShopProgress g = shop_progress_of(&career); char fk[24];
-                    snprintf(fk, sizeof fk, "FOUND/%d/%d", shop_retail_type[shop_sites[shop_near].kind], g.stage);
-                    if (career_grant(&career, fk) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                if (career_on && g_career_data_ok) {   /* entering a shop finds it (SHOP-03) */
+                    if (career_find_shop(&career, &shop_sites[shop_near]) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                 }
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
