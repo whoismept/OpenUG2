@@ -15349,6 +15349,7 @@ int main(int argc, char **argv) {
                in free-roam dress during a perfectly real armed event. */
             const WRace *wr = &world.city.race;
             int event_race = wr->active;
+            hs.style_enabled = event_race && ai_race && !g_net.on && wr->kind != N2_RACE_DRIFT;
             int outrun=-1;
             if(!event_race && !ai_race && outrun_slot>=0 && outrun_slot<nai &&
                traffic_routes[outrun_slot].racer) { /* a fallen rival is no longer present */

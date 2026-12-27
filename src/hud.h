@@ -49,6 +49,7 @@ typedef struct {
     float car_heading;        /* radians, world +X = 0, CCW */
 
     /* --- mode --- */
+    int   style_enabled;      /* local event scoring */
     int   race_kind;
     int   race_event_id;      /* positive for an authored event, 0 otherwise */
     float drift_score,drift_chain,engine_heat;
