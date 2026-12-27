@@ -78,6 +78,7 @@ typedef struct {
     int   route_next;         /* index of the armed gate, -1 = none */
 
     /* --- navigation --- */
+    int   nav_marker_3d;      /* the host already drew the solid direction arrow */
     int   nav_active;         /* a destination is set AND a route was solved */
     float nav_target_x, nav_target_y;
     float nav_bearing;        /* radians, world bearing to the next route node */
@@ -154,6 +155,8 @@ void hud_free(Hud **h);
 #ifdef HUD_TEST_HOOKS
 /* Test only: a HUD with one white image node shown as the career widget backing; needs a GL context, no game data. */
 Hud *hud_test_white_widget(void);
+/* Test only: resolve a synthetic pack through the normal texture lookup. */
+Hud *hud_test_texture_widget(const unsigned char *data,size_t len,uint32_t key,const unsigned char tint[4]);
 #endif
 
 /* One frame. Restores every GL state and uniform it touches. */

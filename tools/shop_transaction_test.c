@@ -30,6 +30,7 @@ static int rewards;
 static void challenge_reward_taken(ShopMenu *m, const ShopItem *it, Career *c, int writable, const char *file) {
     (void)m; (void)it; (void)c; (void)writable; (void)file; rewards++;
 }
+static void save_notice_report(int ok, int progress) { (void)ok; (void)progress; }
 #include "shop_transaction_impl.inc"
 
 static int failed, checks;

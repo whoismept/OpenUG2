@@ -48,16 +48,18 @@ static const CustRow k_customize[] = {
 #define N_CUSTOMIZE ((int)(sizeof k_customize / sizeof k_customize[0]))
 
 /* The profile's options, SPEC 5.2-5.4 (their label keys, fields and domains). Only those the engine carries out
- * have a row: no music or speech is mixed, there is no mirror, jump camera, split time, leaderboard or force
+ * have a row: no music or speech is mixed, there is no jump camera, split time, leaderboard or force
  * feedback yet, and the mixer is mono. */
 typedef struct OmField { OmScreen page; uint32_t key; const char *label; size_t at; const OmText *text; int n; } OmField;
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
+static const OmText t_transmission[2] = { { 0x61CB0720u, "Auto" }, { 0x1B3A2485u, "Manual" } };
 static const OmText t_units[2] = { { 0x8569AB44u, "MPH" }, { 0x8569A25Fu, "KM/H" } };
 static const OmText t_map[3] = { { OM_KEY_OFF, "Off" }, { 0xF75595F2u, "Static" }, { 0xF4B00E99u, "Rotate" } };
 /* Super Far is left out: only drift events use it, and they always do */
 static const OmText t_camera[4] = { { 0xC3E9AE58u, "Bumper" }, { 0x414F19D7u, "Hood" }, { 0x5AE3441Fu, "Close" }, { 0x1EA4CEC2u, "Far" } };
 #define VOLUME_STEPS 21          /* 0.0 .. 1.0 in steps of 0.05 */
 static const OmField k_field[] = {
+    { OM_SCREEN_PLAYER, 0xD31407E7u, "Transmission", offsetof(StProfile, player[0].transmission), t_transmission, 2 },
     { OM_SCREEN_AUDIO, 0x26782C3Eu, "Master Volume", offsetof(StProfile, audio.master), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xFD487543u, "Sound Effects Volume", offsetof(StProfile, audio.sfx), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xA2B1F888u, "Engine Volume", offsetof(StProfile, audio.engine), NULL, VOLUME_STEPS },
@@ -65,6 +67,7 @@ static const OmField k_field[] = {
     { OM_SCREEN_GAMEPLAY, 0xF86A6272u, "Speedometer Units", offsetof(StProfile, gameplay.speedo_units), t_units, 2 },
     { OM_SCREEN_GAMEPLAY, 0x9FA5EC9Eu, "Race Map Mode", offsetof(StProfile, gameplay.race_map_mode), t_map, 3 },
     { OM_SCREEN_GAMEPLAY, 0xC6269082u, "Explore Map Mode", offsetof(StProfile, gameplay.explore_map_mode), t_map, 3 },
+    { OM_SCREEN_PLAYER, 0x85A6CE05u, "Rearview Mirror", offsetof(StProfile, gameplay.rearview_mirror), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0xAC148579u, "Gauges", offsetof(StProfile, player[0].gauges), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },
@@ -518,8 +521,7 @@ static void begin_exit(OptionsMenu *m, OmExit kind) {
 static void finish_exit(OptionsMenu *m);
 
 static void write_registry(OptionsMenu *m) {
-    if (!m->store) return;
-    m->last_write_status = st_gfx_save(m->store, m->gfx);
+    m->last_write_status = m->store ? st_gfx_save(m->store, m->gfx) : ST_E_IO;
     m->registry_writes++;
 }
 

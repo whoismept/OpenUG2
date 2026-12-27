@@ -126,7 +126,9 @@ is never replaced: move `career.sav` and `garage.sav` away first. Use the option
 ## More controls
 
 The [README](../README.md#controls) lists the driving basics. In drag races,
-`E` shifts up and `Q` shifts down. Hold the right mouse button to look around.
+`E` shifts up and `Q` shifts down. The Player options also offer Manual transmission
+for ordinary driving; use the configured Shift Up and Shift Down controls. Hold the
+right mouse button to look around.
 `L` toggles high beam and `J` flashes the headlights.
 
 In the pause menu, use the arrow keys and Enter. On a controller, Start
