@@ -58,8 +58,6 @@ HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
-# Sources, headers and tests of single features live in mk/, one file each.
-include $(sort $(wildcard mk/*.mk))
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -123,6 +121,9 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 check-gl:
 	@sh tools/check_gl.sh src
 .PHONY: check-gl
+
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
 # Auto-embed the F3 debug shaders so world_mesh.c has a CWD-independent fallback
 # with no hand-maintained string copy. Relative input paths give stable array
