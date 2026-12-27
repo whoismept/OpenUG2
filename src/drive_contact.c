@@ -148,7 +148,7 @@ float stage5_drive_step(Stage1Drive*s,float pos[3],float vel[2],float*heading,fl
  int braking=(pedal<0&&forward>.3f)||(pedal>0&&forward<-.3f);
  int opposite=s->reverse?(d->gear>DRV_GEAR_N||d->target_gear>DRV_GEAR_N):
      (d->gear==DRV_GEAR_R||d->target_gear==DRV_GEAR_R);
- DrvInput input={.throttle=braking||opposite?0:fabsf(pedal),.brake=braking?fabsf(pedal):0,.handbrake=hb?1:0,.gear_cmd=s->reverse?DRV_GEAR_R:DRV_CMD_AUTO};
+ DrvInput input={.throttle=braking||opposite?0:fabsf(pedal),.brake=braking?fabsf(pedal):0,.handbrake=hb?1:0,.gear_cmd=stage1_drive_command(s,s->reverse)};
  /* Distribution reads the exported frame snapshot. Shaping/exclusivity occurs
   * once inside drv_frame_begin, before hb/grip, and never in each substep. */
  if(s->dynamic_body){

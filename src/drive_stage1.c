@@ -112,6 +112,25 @@ int stage3_drive_brakes(Stage1Drive *s,const BrkCar *car,unsigned locks,int reli
     s->initial_lock_mask=locks;
     return 0;
 }
+void stage1_drive_controls(Stage1Drive *s,int manual,int up,int down,int enabled) {
+    if(!s || !s->ready)return;
+    int held=(up?1:0)|(down?2:0),pressed=held&~s->shift_previous;
+    s->shift_previous=held;manual=manual==1;
+    if(manual!=s->transmission_manual) {
+        s->transmission_manual=manual;
+        s->manual_gear=s->drivetrain.gear>DRV_GEAR_N?s->drivetrain.gear:2;
+        return;
+    }
+    if(!manual || !enabled || s->reverse || held==3)return;
+    if((pressed&1) && s->manual_gear<s->drivetrain.car.gear_count+1)s->manual_gear++;
+    if((pressed&2) && s->manual_gear>2)s->manual_gear--;
+}
+int stage1_drive_command(Stage1Drive *s,int reverse) {
+    if(!s->transmission_manual)return reverse?DRV_GEAR_R:DRV_CMD_AUTO;
+    if(reverse){s->manual_gear=DRV_GEAR_R;return DRV_GEAR_R;}
+    if(s->manual_gear<2)s->manual_gear=2;
+    return s->manual_gear;
+}
 int stage1_drive_init(Stage1Drive *s,const DrvCar *car,const ResCar *resistance,float reduction) {
     if(!s || !valid_car(car) || !resistance || !isfinite(reduction)||reduction<0||reduction>1)return -1;
     const float fields[]={resistance->drag,resistance->front,resistance->rear,resistance->limit_mph};
@@ -123,7 +142,7 @@ int stage1_drive_init(Stage1Drive *s,const DrvCar *car,const ResCar *resistance,
     fresh.resistance_input=(ResInput){.scale=1,.reduction=reduction,.enable=1,.surface=1,.stabilize=1};
     for(int k=0;k<4;k++)fresh.body_surface[k]=fresh.rolling_surface[k]=1;
     fresh.body.mass=car->mass;res_post(&fresh.body,0);
-    fresh.ready=1;*s=fresh;return 0;
+    fresh.manual_gear=2;fresh.ready=1;*s=fresh;return 0;
 }
 void stage1_drive_reset(Stage1Drive *s,const float velocity[2],float heading) {
     if(!s || !s->ready)return;
@@ -141,6 +160,8 @@ void stage1_drive_reset(Stage1Drive *s,const float velocity[2],float heading) {
         stage5_drive_body(s,&previous.body_car,previous.inertia_selector,previous.body_race,previous.impulses_suppressed);
         s->session=previous.session;s->body_gravity=previous.body_gravity;s->body_observe=previous.body_observe;s->body_observe_user=previous.body_observe_user;
     }
+    s->transmission_manual=previous.transmission_manual;s->manual_gear=2;
+    s->shift_previous=previous.shift_previous;
     s->resistance_input=previous.resistance_input;
     memcpy(s->body_surface,previous.body_surface,sizeof s->body_surface);
     memcpy(s->rolling_surface,previous.rolling_surface,sizeof s->rolling_surface);
@@ -246,7 +267,7 @@ float stage1_drive_step(Stage1Drive *s,float pos[3],float vel[2],float *heading,
     int braking=(pedal<0 && !s->reverse)||(pedal>0 && s->reverse);
     DrvInput input={.throttle=braking||handbrake?0:fabsf(pedal),
         .brake=braking?fabsf(pedal):0,.handbrake=handbrake?1:0,
-        .gear_cmd=s->reverse?DRV_GEAR_R:DRV_CMD_AUTO};
+        .gear_cmd=stage1_drive_command(s,s->reverse)};
     unsigned mask=ride?ride->contact_mask:0;
     ResInput *r=&s->resistance_input;
     res_frame_inputs(r,s->state_code,s->alternate_movement,s->disable_stabilize,mask,s->body_surface);

@@ -21,6 +21,7 @@ typedef struct Stage1Drive {
     CtPose contact_pose;float contact_force[4][3],contact_moment[4][3];
     float contact_event,contact_v0,contact_s0; /* explicit U5-3 supplied host channels */
     int ready,reverse,prepared;
+    int transmission_manual,manual_gear,shift_previous;
     ResCar resistance_car;
     ResInput resistance_input;
     ResBody body;
@@ -73,13 +74,19 @@ int stage1_drive_init(Stage1Drive *state,const DrvCar *car,const ResCar *resista
  * seed wheel rolling speed from host velocity (metres per 60 Hz tick). */
 void stage1_drive_reset(Stage1Drive *state,const float velocity[2],float heading);
 /* One host 60 Hz tick, subdivided per S1-2.2. Pedal: W=+1, S=-1.
- * S brakes forward then selects reverse at rest; W brakes reverse then auto.
+ * S brakes forward then selects reverse at rest; W brakes reverse then forward.
  * Stage5 configuration selects geometric loads and handbrake/grip; body
  * configuration adds dynamic 3D response. The original
  * lower-stage supplied-load adapter remains for its independent fixtures. */
 float stage1_drive_step(Stage1Drive *state,float position[3],float velocity[2],
     float *heading,float *speed,float pedal,float steer,int handbrake,
     const PhysSurface *surface,const PhysVehicle *vehicle,const PhysRideState *ride);
+/* Local driver policy: one gear per press, first..top, simultaneous presses
+ * cancel. Sample levels even while input is disabled to consume menu presses.
+ * Changing to Manual adopts the current forward gear (otherwise first).
+ * Reset starts in first; reverse remains the existing pedal policy. */
+void stage1_drive_controls(Stage1Drive *state,int manual,int up,int down,int enabled);
+int stage1_drive_command(Stage1Drive *state,int reverse);
 float stage1_drive_rpm(const Stage1Drive *state);
 int stage1_drive_gear(const Stage1Drive *state); /* HUD: R=-1,N=0,forward=1..6 */
 #endif

@@ -52,12 +52,14 @@ static const CustRow k_customize[] = {
  * feedback yet, and the mixer is mono. */
 typedef struct OmField { OmScreen page; uint32_t key; const char *label; size_t at; const OmText *text; int n; } OmField;
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
+static const OmText t_transmission[2] = { { 0x61CB0720u, "Auto" }, { 0x1B3A2485u, "Manual" } };
 static const OmText t_units[2] = { { 0x8569AB44u, "MPH" }, { 0x8569A25Fu, "KM/H" } };
 static const OmText t_map[3] = { { OM_KEY_OFF, "Off" }, { 0xF75595F2u, "Static" }, { 0xF4B00E99u, "Rotate" } };
 /* Super Far is left out: only drift events use it, and they always do */
 static const OmText t_camera[4] = { { 0xC3E9AE58u, "Bumper" }, { 0x414F19D7u, "Hood" }, { 0x5AE3441Fu, "Close" }, { 0x1EA4CEC2u, "Far" } };
 #define VOLUME_STEPS 21          /* 0.0 .. 1.0 in steps of 0.05 */
 static const OmField k_field[] = {
+    { OM_SCREEN_PLAYER, 0xD31407E7u, "Transmission", offsetof(StProfile, player[0].transmission), t_transmission, 2 },
     { OM_SCREEN_AUDIO, 0x26782C3Eu, "Master Volume", offsetof(StProfile, audio.master), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xFD487543u, "Sound Effects Volume", offsetof(StProfile, audio.sfx), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xA2B1F888u, "Engine Volume", offsetof(StProfile, audio.engine), NULL, VOLUME_STEPS },
