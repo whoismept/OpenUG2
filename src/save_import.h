@@ -7,6 +7,7 @@
 #ifndef OPENUG2_SAVE_IMPORT_H
 #define OPENUG2_SAVE_IMPORT_H
 
+#include <errno.h>
 #include "career.h"
 #include "garage.h"
 #include "settings.h"
@@ -55,10 +56,12 @@ static int save_import_parse(const uint8_t *d, size_t n, SaveImport *out) {
     return 1;
 }
 
+/* 0 only when there is certainly no such file: one that cannot be opened may still hold a career. */
 static int save_import_exists(const char *path) {
+    errno = 0;
     FILE *f = fopen(path, "rb");
-    if (f) fclose(f);
-    return f != NULL;
+    if (f) { fclose(f); return 1; }
+    return errno != ENOENT;
 }
 
 /* Writes new career and garage files. NULL when done, else the reason; then nothing was written.
@@ -86,8 +89,10 @@ static const char *save_import_run(const char *save, const char *career_file, co
         if (!g.current[0]) snprintf(g.current, sizeof g.current, "%.31s", cars[k]);
     }
     if (!c.nowned) return "none of its cars is installed";
-    if (!garage_save(&g, garage_file)) return "the garage cannot be written";
-    if (!career_save(&c, career_file)) { remove(garage_file); return "the career cannot be written"; }
+    /* The career first: it holds the money and the cars. If the import is cut off before the garage is
+     * written, everything imported is there and only the choice of the first car is missing. */
+    if (!career_save(&c, career_file)) return "the career cannot be written";
+    if (!garage_save(&g, garage_file)) { remove(career_file); return "the garage cannot be written"; }
     return NULL;
 }
 
