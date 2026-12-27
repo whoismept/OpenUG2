@@ -95,6 +95,9 @@ void eng_band_weights(float rpm, float w[3]);
 void eng_gearbox_step(float speed_frac, float throttle, float dt,
                       int *gear, float *shift_t);
 
+/* Apply the active profile levels to the driving and menu buses. */
+void audio_profile_volumes(float master, float engine, float tire, float sfx);
+
 /* Pick an engine bank (0..40) for a car folder name. Deterministic name
  * hash — every car gets a stable, distinct voice. NOT the game's authentic
  * assignment: no car->bank table exists in the data; the real per-car
