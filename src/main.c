@@ -48,12 +48,9 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
-#include "career_movie.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
-#include "boot_sequence.h"
-#include "movie_screen.h"
 #include "lap_records.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
@@ -64,15 +61,18 @@
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
+#include "frame_hooks.h"
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
 static int g_fit_pending; static GarageFit g_fit_restore;
 /* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
    reaches the career's cars. */
+#include "movie_screen.h"
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
 static int g_customizing;        /* a shop is open from Customize */
 enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
+#include "boot_sequence.h"
 static int g_fit_setup;          /* what the loaded car wears */
 /* A kit or part bought in a shop, waiting for the engine to install it (result 1) or refuse (-1). */
 static int g_shop_txn, g_shop_txn_buy, g_shop_txn_result; static ShopItem g_shop_txn_item;
@@ -3098,6 +3098,24 @@ static int event_reversible(const char *troot, const char *region, int id, int k
 }
 
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
+#include "career_movie.h"
+typedef struct CareerMovieFrame {
+    Career *career;
+    const char *root, *file;
+    char *pending;
+    SDL_AudioDeviceID device;
+    Uint64 *sim_counter;
+    int *running, *writable;
+} CareerMovieFrame;
+static int career_movie_frame(void *user) {
+    CareerMovieFrame *f = user;
+    if (f->pending[0]) {
+        *f->running = career_movie_play(f->career, f->root, f->pending, f->device, *f->writable ? f->file : NULL);
+        f->pending[0] = 0;
+        *f->sim_counter = SDL_GetPerformanceCounter();
+    }
+    return *f->running;
+}
 static void movie_input_event(void *user, const SDL_Event *event) {
     if (event) (void)cx_joy_edges((CxInput *)user, event);
 }
@@ -4913,13 +4931,13 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks() && !controller; i++)
         if (SDL_IsGameController(i)) controller = SDL_GameControllerOpen(i);
     cx_init(&g_cx);                                      /* bindings: retail defaults, then the persisted ones */
-    ms_set_event_handler(movie_input_event, &g_cx);
     if (perf_csv) pf_open(perf_csv);
     /* S3TC lets car/rim TPK textures upload their DXT blocks directly
        (glCompressedTexImage2D) instead of the CPU-decoded RGBA. */
     g_tex_s3tc = caps->tex_bc1;
     printf("texture path: %s\n", g_tex_s3tc ? "S3TC direct (glCompressedTexImage2D)"
                                             : "CPU DXT decode (no s3tc extension)");
+    ms_set_event_handler(movie_input_event, &g_cx);
     /* Texture detail, set before any texture is uploaded so the first upload
        already gets the requested filter. */
     { g_tex_aniso_max = caps->max_anisotropy > 1.0f ? (int)caps->max_anisotropy : 1;
@@ -7584,6 +7602,12 @@ int main(int argc, char **argv) {
     PhysClock sim_clock={0};
     Uint64 sim_counter=SDL_GetPerformanceCounter();
     const double sim_frequency=(double)SDL_GetPerformanceFrequency();
+    char career_movie_pending[24] = "";
+    int career_movies_enabled = !shot && !sshot && !raudit && !daudit && !resident_route_audit &&
+        !resident_drive_audit && !pause_shot && !drive_trace_path && !menu_keys_opt && menu_screen_opt < 0;
+    CareerMovieFrame movie_frame = {&career, dataroot, career_file,
+                                    career_movie_pending, adev, &sim_counter, &running, &career_writable};
+    host_frame_hook_set(1, career_movie_frame, &movie_frame);
     const int deterministic_sim=shot || raudit || daudit || resident_route_audit || resident_drive_audit;
     float throttle=0,player_wheel_angle=0;int handbrake=0,nitro_active=0;
     /* One-tick display delay: interpolate only copies, never gameplay state. */
@@ -7607,17 +7631,8 @@ int main(int argc, char **argv) {
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
      * Display. The renderer does not read them yet: see the re-init hook after pause_menu_update. */
     StGraphics opt_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
-    char career_movie_pending[24] = "";
-    int career_movies_enabled = !shot && !sshot && !raudit && !daudit && !resident_route_audit &&
-        !resident_drive_audit && !pause_shot && !drive_trace_path && !menu_keys_opt && menu_screen_opt < 0;
     while (running) {
-        if (career_movie_pending[0]) {
-            running = career_movie_play(&career, dataroot, career_movie_pending, adev,
-                                         career_writable ? career_file : NULL);
-            career_movie_pending[0] = 0;
-            sim_counter = SDL_GetPerformanceCounter();
-            if (!running) break;
-        }
+        if (!host_frame_hooks_run()) break;
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
@@ -9022,6 +9037,7 @@ int main(int argc, char **argv) {
         }
         heat_running=heat_active;
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
+        int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
@@ -9044,6 +9060,7 @@ int main(int argc, char **argv) {
         float car_body_ride=body_ride_height(car_ride,car_floor,g_dbg.body_drop+carprof.fender_drop+g_dbg.wheel.hub_body_z);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
+        starting_car_missing = !career_has_car(&career);
         if (strcmp(shop_track, trackname)) {
             snprintf(shop_track, sizeof shop_track, "%s", trackname);
             char path[1024]; long length = 0;
@@ -9112,7 +9129,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && g_dbg.car_name[0] && !career_has_car(&career)) {   /* the car you start with is yours */
+        if (career_on && starting_car_ready && g_dbg.car_name[0] && starting_car_missing) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9383,6 +9400,8 @@ int main(int argc, char **argv) {
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
                 career_new(&career);
+                if (career_on && career_movies_enabled)
+                    snprintf(career_movie_pending, sizeof career_movie_pending, "%s", CAREER_OPENING_MOVIE);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
@@ -9400,8 +9419,6 @@ int main(int argc, char **argv) {
                     memcpy(carpos, boot_pos, sizeof carpos); heading = boot_heading; g_ride_ready = 0;
                     vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
                 }
-                if (career_on && career_movies_enabled)
-                    snprintf(career_movie_pending, sizeof career_movie_pending, "%s", CAREER_OPENING_MOVIE);
                 printf("main menu: Start New Career\n");
             }
             if (menu_stock_pending) {   /* a new career's car: its own stock look, rims, parts and performance */
@@ -14399,12 +14416,12 @@ int main(int argc, char **argv) {
     world_props_reset();
     free(aipath.xy);
     free(ai_drive_path.xy);
+    ms_set_event_handler(NULL, NULL);
     rhi_shader_destroy(dbgshader);
     if (adev) SDL_CloseAudioDevice(adev);
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif
-    ms_set_event_handler(NULL, NULL);
     cx_shutdown(&g_cx);
     if (controller) SDL_GameControllerClose(controller);
     world_texture_cache_clear();
