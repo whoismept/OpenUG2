@@ -214,7 +214,7 @@ RhiTexture rhi_texture_create(const RhiTextureDesc *desc);
  * compressed levels need data and its size in bytes. */
 RhiResult  rhi_texture_upload(RhiTexture tex, int32_t face, int32_t level,
                               const void *data, size_t size);
-/* Fills levels 1.. from level 0 (RGB8/RGBA8 2D textures). */
+/* Fills levels 1.. from level 0 (RGB8/RGBA8 2D textures; cubes on GL only, elsewhere RHI_ERR_INVALID). */
 RhiResult  rhi_texture_generate_mips(RhiTexture tex);
 /* Releases the texture; {0} is ignored. The handle becomes invalid. */
 void       rhi_texture_destroy(RhiTexture tex);

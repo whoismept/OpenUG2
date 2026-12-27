@@ -717,10 +717,10 @@ RhiResult rhi_texture_upload(RhiTexture tex, int32_t face, int32_t level,
 
 RhiResult rhi_texture_generate_mips(RhiTexture tex) {
     RhiGlTexture *t = texture_lookup(tex, "texture_generate_mips");
-    if (!t || t->target != GL_TEXTURE_2D ||
+    if (!t || (t->target != GL_TEXTURE_2D && t->target != GL_TEXTURE_CUBE_MAP) ||
         (t->format != RHI_FORMAT_RGB8 && t->format != RHI_FORMAT_RGBA8)) return RHI_ERR_INVALID;
-    GLint active = work_unit_bind(GL_TEXTURE_2D, t->name);
-    glGenerateMipmap(GL_TEXTURE_2D);
+    GLint active = work_unit_bind(t->target, t->name);
+    glGenerateMipmap(t->target);
     work_unit_done(active);
     return gl_result();
 }

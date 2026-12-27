@@ -377,6 +377,9 @@ int main(int argc, char **argv) {
         CHECK(shop_catalog_colours(d, (long)sizeof d, SHOP_CAT_NEON, NULL, c, 4) == 0, "a list running past its end has no colour");
         CHECK(shop_catalog_find_colour(d, (long)sizeof d, 0x501u, &one) && one.hash == 0x501u && !shop_catalog_find_colour(d, (long)sizeof d, 0x503u, &one) &&
               !shop_catalog_find_colour(d, (long)sizeof d, 0, &one), "paints by their name hash");
+        CHECK(c[0].material == 0, "a paint without a light material");
+        w = SHOP_ATTR_MATERIAL; memcpy(pairs + 8 * 3, &w, 4); w = 0x77u; memcpy(pairs + 8 * 3 + 4, &w, 4);
+        CHECK(shop_catalog_find_colour(d, (long)sizeof d, 0x500u, &one) && one.material == 0x77u, "the light material a paint names");
         rows[4] = SHOP_CAT_VINYL; rows[5] = 3 << 5 | 26;   /* the first row as a design: its list has no REMAP */
         ShopVinyl v[4];
         CHECK(shop_catalog_vinyls(d, (long)sizeof d, v, 4) == 1 && v[0].kind == 26 && v[0].level == 3 && v[0].remap == 0 && v[0].hash == 0x500u &&
@@ -465,7 +468,7 @@ int main(int argc, char **argv) {
         mf->parts[0] = 5; mf->parts[7] = 3;
         garage_set_kit(mf, 2);
         CHECK(mf->kit == 2 && mf->parts[0] == 0 && mf->parts[7] == 3, "a kit resets its slots, audio kept");
-        mf->paint_on = 1; mf->paint[0] = .7f; mf->paint[1] = .05f; mf->paint[2] = .05f; mf->engine = 2;
+        mf->paint_on = 1; mf->paint[0] = .7f; mf->paint[1] = .05f; mf->paint[2] = .05f; mf->paint_name = -5; mf->engine = 2;
         CHECK(garage_fit(&gg, "MIATA") == mf && !garage_fit(&gg, "BAD NAME"), "one record per car; names have no spaces");
         snprintf(gg.current, sizeof gg.current, "MIATA");
         char gp[512]; snprintf(gp, sizeof gp, "%s/garage_test.sav", dir);
@@ -474,6 +477,7 @@ int main(int argc, char **argv) {
         CHECK(bf && bf->kit == 2 && bf->parts[0] == 0 && bf->parts[7] == 3 && bf->engine == 2 &&
               fabsf(bf->paint[0] - .7f) < 1e-3f && bf->paint_on == 1 && bf->neon_on == -1 && !strcmp(back2.current, "MIATA"),
               "every field comes back");
+        CHECK(bf && bf->paint_name == -5, "the paint's name too: a gloss and a metallic may share one colour");
         FILE *gf = fopen(gp, "w");
         if (gf) { fprintf(gf, "%s\ncar MIATA kit 2 parts 1 2 3\n", GARAGE_FILE_MAGIC); fclose(gf); }
         CHECK(garage_load(&back2, gp) == -1 && back2.n == 0, "a short record marks the file damaged");

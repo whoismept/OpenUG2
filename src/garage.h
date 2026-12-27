@@ -26,6 +26,7 @@ typedef struct {
     int parts[GARAGE_PARTS];     /* -1 unchanged */
     int wheel_brand, wheel_style;
     int paint_on; float paint[3];   /* paint_on -1 unchanged, 0 stock, 1 custom */
+    int paint_name;              /* its name hash in the catalogue: a gloss and a metallic may share one colour; 0 not known */
     int neon_on; float neon[3];
     int rim_on; float rim[3];
     int vinyl;                   /* -1 unchanged, 0 none, n catalogue entry */
@@ -111,6 +112,7 @@ static int garage_save(const Garage *g, const char *path) {
         fprintf(f, " vcol %d %d %d wide %d", x->vcol[0], x->vcol[1], x->vcol[2], x->parts[GARAGE_PARTS_LISTED]);
         fprintf(f, " performance");
         for (int c = 0; c < 10; c++) fprintf(f, " %d", x->performance[c]);
+        if (x->paint_name) fprintf(f, " finish %d", x->paint_name);
         fputc('\n', f);
     }
     return save_replace(f, tmp, path);
@@ -173,6 +175,7 @@ static int garage_load(Garage *g, const char *path) {
             ok = save_word(&p, "performance");
             for (int k = 0; k < 10 && ok; k++) ok = save_int(&p, &x.performance[k]) && x.performance[k] >= 0 && x.performance[k] <= 3;
         }
+        if (ok && !save_end(p)) ok = save_word(&p, "finish") && save_int(&p, &x.paint_name);
         ok = ok && save_end(p) && x.kit >= -1 && x.wheel_brand >= -1 && x.wheel_style >= -1 &&
              x.vinyl >= -1 && x.engine >= -1 && x.engine <= 3 && x.gearbox >= -1 && x.gearbox <= 3;
         if (ok) g->fit[g->n++] = x;

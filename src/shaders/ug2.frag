@@ -30,6 +30,7 @@ uniform vec3 uHeadForward, uHeadRight, uHeadUp;
 uniform vec4 uHeadShape;  /* horizontal/vertical spread, downward slope, range */
 uniform float uHeadGain, uHeadLow;
 uniform float uHeadShadow;
+uniform vec4 uMatDiffuse[2],uMatSpecular[2],uMatReflect[2];  /* light material: [0] seen edge-on, [1] head-on */
 uniform float uPoolOn; uniform vec4 uPoolOrigin, uPoolFwd, uPoolRight, uPoolShape, uPoolColor;
 uniform sampler2D uHeadPool;
 uniform sampler2D uHeadShadowMap0, uHeadShadowMap1;
@@ -240,7 +241,16 @@ void main(){
    falloff reached far onto flat panels and fought the fresnel edge
    brightening below, which is what flattened the paint into matte clay.
    It now only bites in the last few degrees, i.e. actual creases. */
-  if(uSpec>0.001){
+/* The game's own light material, where the caller gives one: what the paint
+   shows, how it catches a lamp and what it mirrors all go from an edge-on to
+   a head-on value. It replaces the guessed edge terms of the plain path. */
+  bool material=uMatDiffuse[0].w>0.5;
+  float facing=clamp(dot(N,V),0.0,1.0);
+  vec3 catches=vec3(1.0);
+  if(material){
+    base*=mix(uMatDiffuse[0].rgb,uMatDiffuse[1].rgb,facing);
+    catches=mix(uMatSpecular[0].rgb,uMatSpecular[1].rgb,facing);
+  }else if(uSpec>0.001){
     float edge=pow(1.0-clamp(dot(N,V),0.0,1.0), 6.0);
     base *= mix(1.0, 0.78, edge);
   }
@@ -259,7 +269,8 @@ void main(){
 /* The city capture supplies the clear-coat shape; the night key light
    must not clip the hood to white and hide those reflected buildings. */
   if(uEnvReady>0.5 && uClearcoat>0.001){sp*=0.30;rim*=0.25;}
-  vec3 lit = base*d*1.35 + sp + rim;
+  if(material)rim=0.0;
+  vec3 lit = base*d*1.35 + sp*catches + rim;
 /* World prelight uses MODULATE2X (0.5 neutral); textureless vehicle assets
    use the same byte slot as direct diffuse color for windows and trim. */
   if(uVColor>1.5) lit *= vColor.rgb;
@@ -299,7 +310,7 @@ void main(){
    determine a moving paint highlight in this same material draw. */
       if(uPaintLights*uClearcoat>0.001){
         float glint=0.3*uSpec*pow(reflected,max(uGloss,24.0))+0.65*uClearcoat*pow(reflected,96.0);
-        lit+=radiance*glint*uPaintLights*max(dot(N,toLight),0.0);
+        lit+=radiance*catches*glint*uPaintLights*max(dot(N,toLight),0.0);
       }
     }
   }
@@ -331,8 +342,11 @@ void main(){
     float up = clamp(R.z*0.5+0.5, 0.0, 1.0);
     vec3 env = mix(vec3(0.025,0.025,0.035), vec3(0.10,0.14,0.24), up);
     float local=uEnvReady*(1.0-smoothstep(35.0,100.0,length(vPos-uEnvOrigin)));
-    env=mix(env,textureCube(uEnvCube,R).rgb,local);
-    lit=mix(lit,env,clamp(uEnv*fres,0.0,0.85));
+    env=mix(env,textureCube(uEnvCube,R,0.5).rgb,local);
+/* A mirror image is added to the paint, not blended over it: chrome has no
+   colour of its own and reflects more than it receives. */
+    if(material)lit+=env*uEnv*mix(uMatReflect[0].rgb,uMatReflect[1].rgb,pow(facing,uMatReflect[0].w));
+    else lit=mix(lit,env,clamp(uEnv*fres,0.0,0.85));
   }
 /* lit alpha = uAlpha (1 everywhere but the blended glass pass), so
    translucent glass keeps its specular highlight. M135-R: authored

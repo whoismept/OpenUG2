@@ -43,6 +43,7 @@ layout(set = 0, binding = 0, std140) uniform UG2Params {
     int uHeadShadowMap0_unit, uHeadShadowMap1_unit;
     float uPoolOn; int uHeadPool_unit;
     vec4 uPoolOrigin, uPoolFwd, uPoolRight, uPoolShape, uPoolColor;
+    vec4 uMatDiffuse[2], uMatSpecular[2], uMatReflect[2];
 } u;
 
 void main() {

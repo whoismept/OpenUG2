@@ -503,10 +503,11 @@ int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world
                                        quality>=2,quality<=0?0:quality==1?2:3);
 }
 
-int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
-                                const N2Batch *sky,int nsky,const float pos[3],int detail,int rate) {
+static int car_environment_capture(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                                   const N2Batch *sky,int nsky,const float pos[3],int detail,int rate,
+                                   CarEnvironmentDraw extra,void *user) {
     r->p->uEnvReady = 0;
-    if(rate<=0 || count<=0 || s->failed)return 0;
+    if(rate<=0 || (count<=0 && !extra) || s->failed)return 0;
     int size=detail?128:64,draws=0;
     /* Rate 3 captures a face every frame, 2 every other frame, 1 every third. */
     int interval=rate>=3?1:4-rate;
@@ -548,7 +549,7 @@ int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *
     const float *fog_rgb=r->p->uFogColor;
     if(rhi_cmd_begin_pass(&(RhiPassDesc){{s->cube[1-s->front],s->face},{s->depth,0},
                                          RHI_LOAD_CLEAR,RHI_LOAD_CLEAR,
-                                         {fog_rgb[0],fog_rgb[1],fog_rgb[2],1},1.0f})!=RHI_OK) {
+                                         {count>0?fog_rgb[0]:0,count>0?fog_rgb[1]:0,count>0?fog_rgb[2]:0,1},1.0f})!=RHI_OK) {
         free_car_environment(s);s->failed=1;draws=-1;goto restore;
     }
     rhi_cmd_bind_texture(5,s->cube[s->front]);
@@ -589,7 +590,16 @@ int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *
         rhi_cmd_bind_pipeline(b->drawmode==N2_DRAW_ADD?s->add:s->opaque);
         rhi_cmd_bind_texture(0,b->tex);render_draw_batch(b);draws++;
     }
+    if(extra) {   /* what only the caller can draw, with the caller's program */
+        UG2Params before=*r->p;
+        ug2_copy(r->p->uCamPos, s->origin, 3);
+        draws+=extra(r,matrix,user);
+        *r->p=before;
+    }
     rhi_cmd_end_pass();
+    if(s->face==5 && rhi_texture_generate_mips(s->cube[1-s->front])==RHI_OK)   /* a curved panel squeezes much of the scene into few pixels */
+        rhi_texture_set_sampler(s->cube[1-s->front],rhi_sampler_create(&(RhiSamplerDesc){RHI_FILTER_LINEAR,RHI_FILTER_LINEAR,
+            RHI_MIP_LINEAR,RHI_WRAP_CLAMP,RHI_WRAP_CLAMP,1.0f}));
     if(++s->face==6){s->face=0;s->front=1-s->front;s->ready=1;memcpy(s->published,s->origin,sizeof s->published);}
 restore:
     /* The published cube is this helper's output (unit 5 for the car shader);
@@ -597,6 +607,24 @@ restore:
     if(s->cube[s->front].id)rhi_cmd_bind_texture(5,s->cube[s->front]);
     rhi_cmd_restore_state(&saved);
     r->p->uEnvReady = s->ready?1:0;ug2_copy(r->p->uEnvOrigin, s->published, 3);
+    return draws;
+}
+
+int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                                const N2Batch *sky,int nsky,const float pos[3],int detail,int rate) {
+    return car_environment_capture(r,s,world,count,sky,nsky,pos,detail,rate,NULL,NULL);
+}
+int render_street_environment(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                              const N2Batch *sky,int nsky,const float pos[3],int detail,int rate,
+                              CarEnvironmentDraw lamps,void *user) {
+    return count>0?car_environment_capture(r,s,world,count,sky,nsky,pos,detail,rate,lamps,user):
+                   car_environment_capture(r,s,NULL,0,NULL,0,pos,detail,0,NULL,NULL);
+}
+int render_room_environment(const RProg *r,CarEnvironment *s,const float pos[3],int detail,int rate,
+                            CarEnvironmentDraw room,void *user) {
+    int draws=0,first=!s->ready;
+    do draws+=car_environment_capture(r,s,NULL,0,NULL,0,pos,detail,rate,room,user);
+    while(first && rate>0 && !s->ready && !s->failed);
     return draws;
 }
 

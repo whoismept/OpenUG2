@@ -170,6 +170,7 @@ typedef struct {
     int   paint_shine;           /* authored streetlight highlights on painted panels */
     int   paint_override;        /* 1 = use paint[] below instead of the per-car hash */
     float paint[3];
+    int   paint_name;            /* the worn paint's name hash in the catalogue, 0 when only its colour is known */
     int   show_body, show_glass, show_lights, show_tires, show_misc, show_track;
 
     /* --- readouts (engine writes, panel displays) --- */

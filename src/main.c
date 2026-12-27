@@ -38,6 +38,7 @@
 #include "speed_blur.h"
 #include "rhi.h"
 #include "platform_ios.h"
+#include "light_material.h"
 #include "platform_android.h"
 static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 1; }
 #include "touch_controls.h"
@@ -149,12 +150,15 @@ static ShopItem *shop_colour_item(ShopMenu *m, const char *label, const char *ke
 static unsigned char *load_global_car_data(const char *root, long *len);
 /* The career price tables and part catalogue of GLOBALB (PROVENANCE SHOP-02), read once. */
 static ShopPriceBook g_prices; static unsigned char *g_gdata; static long g_glen; static int g_prices_tried;
+/* The game's light materials (PROVENANCE REN-MAT) and which of them each opponent model is painted with. */
+static int g_no_materials; static LightMaterials g_materials; static uint32_t g_visual_paint[N_CAR_VISUALS];
 static ShopCareer g_career_data; static int g_career_data_ok; static int g_unlock_all;
 static void shop_prices_load(const char *dataroot) {
     if (g_prices_tried) return;
     g_prices_tried = 1;
     g_gdata = load_global_car_data(dataroot, &g_glen);
     int n = g_gdata ? shop_price_book(g_gdata, g_glen, &g_prices) : 0;
+    printf("car paint: %d light materials\n", light_materials_read(&g_materials, g_gdata, g_glen));
     g_career_data_ok = g_gdata && shop_career_read(g_gdata, g_glen, &g_career_data);
     printf("shop: career data %s (%d events, %d shops)\n", g_career_data_ok ? "read" : "unavailable", g_career_data.nev, g_career_data.nshop);
     for (int s = 1; g_career_data_ok && s <= 5; s++) {
@@ -165,6 +169,33 @@ static void shop_prices_load(const char *dataroot) {
     }
     printf("shop: retail prices %s (performance %s, groups %s)\n", n ? "read" : "unavailable, using OpenUG2's",
            g_prices.have_perf ? "yes" : "no", g_prices.have_groups ? "yes" : "no");
+}
+static void ug2_material(UG2Params *p, const LightMaterial *m) {
+    p->uMatDiffuse[0][3] = m != NULL;
+    if (!m) return;
+    p->uMatReflect[0][3] = fmaxf(m->reflect_power, .01f);
+    for (int side = 0; side < 2; side++) {
+        memcpy(p->uMatDiffuse[side], m->diffuse[side], 3 * sizeof(float));
+        memcpy(p->uMatSpecular[side], m->specular[side], 3 * sizeof(float));
+        memcpy(p->uMatReflect[side], m->reflect[side], 3 * sizeof(float));
+    }
+}
+/* The material of a car's unpainted metal and plastic. Bright metal is all reflection: without a cube to mirror it
+   keeps its plain shading. */
+static const LightMaterial *car_trim_material(const UG2Params *p, uint32_t name) {
+    return g_no_materials || (n2_car_metal_trim(name) && p->uEnvReady < .5f) ? NULL : light_material_find(&g_materials, name);
+}
+/* The material of a paint: by its name, else by a catalogue paint of the same colour, else the plain grey's. */
+static const LightMaterial *paint_material(int name, const float rgb[3]) {
+    static ShopColour paint[512]; static int paints = -1;
+    if (paints < 0) paints = shop_catalog_colours(g_gdata, g_glen, SHOP_CAT_PAINT, NULL, paint, 512);
+    const LightMaterial *m = NULL;
+    for (int i = 0; name && i < paints && !m; i++) if (paint[i].hash == (uint32_t)name) m = light_material_find(&g_materials, paint[i].material);
+    for (int i = 0; rgb && i < paints && !m; i++) {
+        int same = 1; for (int c = 0; c < 3; c++) same &= fabsf(rgb[c] - (float)paint[i].rgb[c] / 255.0f) < .002f;
+        if (same) m = light_material_find(&g_materials, paint[i].material);
+    }
+    return m ? m : light_material_find(&g_materials, shop_hash("REGPAINTGRAY"));
 }
 static int shop_retail(int price, int fallback) { return price >= 0 ? price : fallback; }
 /* A group's level-1 price: the body pieces' own styles are not tied to retail levels yet (SHOP-02). */
@@ -177,10 +208,10 @@ static void vinyl_colours_reset(void) { g_dbg.vinyl_col[0]=1;g_dbg.vinyl_col[1]=
 static void vinyl_colours_load(void) {
     if(!g_vinyl_colours)g_vinyl_colours=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_VINYLCOLOUR,NULL,g_vinyl_colour,60);
 }
-/* Catalogue paints over 255 come out too dark: a white Peugeot in the PC game's Car Specialties shop measures 205 on
-   its body where ours, in the catalogue's whitest metallic (240), measured 150. 1.37 would match that paint and 1.7
-   the whitest gloss (190); which one the frame shows is not known. */
-#define PAINT_GAIN 1.5f
+/* Catalogue paints over 255, as they are: with the paint's light material and the room mirrored in it, a white Peugeot's
+   hatch measures 255 and its flank 236 in the Car Specialties shop, where the PC game's measures 254 and 238. (It was 1.5
+   while the paint had neither, to make up for both.) */
+#define PAINT_GAIN 1.0f
 /* The paint a car leaves the factory in: the first of the two paint names of its 0x34600 record (+0x84C, +0x850). */
 static int car_factory_colour(const char *car, ShopColour *out) {
     long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
@@ -766,7 +797,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 snprintf(key, sizeof key, "PAINT/%s", colour[i].name[0] ? colour[i].name : label);
                 for (char *q = key; *q; q++) if (*q == ' ') *q = '_';
                 int price = stock ? 0 : shop_retail(shop_group_price(&g_prices, finish[f].group, colour[i].level), shop_price(SHOP_DO_PAINT, 0));
-                ShopItem *it = shop_menu_item(m, label, stock ? "" : key, SHOP_DO_PAINT, stock ? 0 : i + 1, 0, price);
+                ShopItem *it = shop_menu_item(m, label, stock ? "" : key, SHOP_DO_PAINT, stock ? 0 : i + 1, (int)colour[i].hash, price);
                 if (it) for (int k = 0; k < 3; k++) it->rgb[k] = (float)colour[i].rgb[k] / 255.0f;
                 shop_lock(it, finish[f].group, colour[i].level);
             }
@@ -966,7 +997,8 @@ static int shop_item_fitted(const ShopItem *it) {
     case SHOP_DO_PART:     return g_dbg.mod_current.parts[it->a] == it->b;
     case SHOP_DO_RIM:      return it->a == g_dbg.wheel_brand && it->b == g_dbg.wheel_style;
     case SHOP_DO_NEON:     return it->a ? g_dbg.neon_on && shop_rgb_is(it->rgb, g_dbg.neon_col) : !g_dbg.neon_on;
-    case SHOP_DO_PAINT:    return it->a ? g_dbg.paint_override && shop_rgb_is(it->rgb, g_dbg.paint) : !g_dbg.paint_override;
+    case SHOP_DO_PAINT:    return it->a ? g_dbg.paint_override && shop_rgb_is(it->rgb, g_dbg.paint) &&
+                                  (!it->b || !g_dbg.paint_name || it->b == g_dbg.paint_name) : !g_dbg.paint_override;
     case SHOP_DO_VINYL:    return it->a == g_dbg.vinyl_current;
     case SHOP_DO_VINYLCOL: return it->a >= 0 && it->a < 3 && g_dbg.vinyl_col[it->a] == it->b;
     case SHOP_DO_RIMPAINT: return it->a ? g_dbg.rim_paint && shop_rgb_is(it->rgb, g_dbg.rim_color) : !g_dbg.rim_paint;
@@ -1103,6 +1135,78 @@ static int shop_platform_load(ShopPlatform *p, const char *dataroot, int kind) {
     return p->ready;
 }
 
+/* The shop interior round the car on its turntable (DISC01, centre 0,5.4); also what the car's paint mirrors. */
+typedef struct { const ShopPlatform *room; const UG2CarPipelines *pipes; float pos[3], head, view; int mirror; } ShopRoomDraw;
+static int shop_room_draw(const RProg *rp, const float MVP[16], void *user) {
+    const ShopRoomDraw *d = user; const ShopPlatform *room = d->room; int draws = 0;
+    /* the turntables turn with the car (platform +y = car front); the room stays square to the
+       camera, its display end (+y) ahead of it, as the presets turn the car (SHOP-12) */
+    float c = cosf(d->head - 1.5707963f), sn = sinf(d->head - 1.5707963f);
+    float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+    M[12] = d->pos[0] + sn*SHOP_TURNTABLE_Y;
+    M[13] = d->pos[1] - c*SHOP_TURNTABLE_Y;
+    M[14] = d->pos[2] - SHOP_TURNTABLE_TOP;
+    float room_a = d->view - 1.5707963f;
+    float cr = cosf(room_a), sr = sinf(room_a);
+    /* the room where its own data puts it, round the turntable the car stands on */
+    float Mr[16] = { cr, sr, 0, 0,  -sr, cr, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
+    Mr[12] = d->pos[0] + sr*SHOP_TURNTABLE_Y;
+    Mr[13] = d->pos[1] - cr*SHOP_TURNTABLE_Y;
+    Mr[14] = M[14];
+    float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
+    UG2Params saved = *rp->p;
+    rp->p->uUnlit = 0; rp->p->uSpec = 0; rp->p->uEnv = 0; rp->p->uClearcoat = 0; rp->p->uEmissiveTex = 0;
+    rp->p->uAmbient = 2.0f/1.35f; rp->p->uDiffuse = 0; rp->p->uHeadGain = 0; rp->p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
+    /* blended layers back to front from the floor up: floor, then the turntable tops */
+    int order[256], no = 0;
+    for (int i = 0; i < room->scene.count && no < 256; i++) order[no++] = i;
+    for (int a = 1; a < no; a++) for (int b = a; b > 0; b--) {
+        const N2Mesh *x = &room->scene.meshes[order[b-1]], *y = &room->scene.meshes[order[b]];
+        int xf = !strncmp(x->sname, "BACKDROP_FLOOR", 14), yf = !strncmp(y->sname, "BACKDROP_FLOOR", 14);
+        if (yf && !xf) { int s = order[b]; order[b] = order[b-1]; order[b-1] = s; } else break;
+    }
+    /* the reflection: the room mirrored in the floor plane, drawn first; the floor's glaze then
+       goes over it with its authored alpha */
+    float floor_z = M[14], Mm[16], Mrm[16], MVm[16], MVrm[16];
+    const float R[16] = { 1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,2*floor_z,1 };
+    mat_mul(R, M, Mm); mat_mul(R, Mr, Mrm); mat_mul(MVP, Mm, MVm); mat_mul(MVP, Mrm, MVrm);
+    /* with Road Reflection Detail off the floor is drawn solid, without the mirrored room */
+    int room_mirror = d->mirror;
+    for (int mirror = room_mirror; mirror >= 0; mirror--)
+    for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
+        if (pass) { rhi_cmd_bind_pipeline(d->pipes->glass); rp->p->uTextureAlpha = 1.0f; }
+        else rhi_cmd_bind_pipeline(d->pipes->opaque[RHI_CULL_NONE]);
+        for (int q = 0; q < no; q++) {
+            int i = order[q];
+            const char *nm = room->scene.meshes[i].sname;
+            int blended = room->mode[i] == 2 && (room_mirror || strncmp(nm, "BACKDROP_FLOOR", 14));
+            if (blended != pass) continue;
+            if (mirror && !strncmp(nm, "BACKDROP_FLOOR", 14)) continue;
+            int platform = !strncmp(nm, "DISC", 4) || !strncmp(nm, "PLATFORMBASE", 12);
+            if (mirror) { ug2_copy(rp->p->uMVP, platform ? MVm : MVrm, 16); render_model(rp, platform ? Mm : Mrm); }
+            else { ug2_copy(rp->p->uMVP, platform ? MV : MVr, 16); render_model(rp, platform ? M : Mr); }
+            rp->p->uAlphaTest = room->mode[i] == 1 ? 1.0f : 0.0f;
+            rp->p->uAmbient = room->mode[i] == 3 ? 1.0f/1.35f : 2.0f/1.35f;
+            rp->p->uUseTex = room->tex[i].id ? 1.0f : 0.0f;
+            rp->p->uVColor = room->scene.meshes[i].vcol ? 1.0f : 0.0f;
+            ug2_vec3(rp->p->uColor, 1.0f, 1.0f, 1.0f);
+            rhi_cmd_bind_texture(0, room->tex[i]);
+            render_draw_gpumesh(&room->gpu[i]); draws++;
+        }
+    }
+    *rp->p = saved;
+    return draws;
+}
+/* The street lamps' flares as the car's paint mirrors them. */
+typedef struct { GpuMesh *quad; RhiTexture tex; const N2LightSrc *light; int count; float range; } StreetLampDraw;
+static int street_lamp_draw(const RProg *rp, const float mvp[16], void *user) {
+    const StreetLampDraw *d = user;
+    float look[3] = { mvp[3], mvp[7], mvp[11] };   /* the face's own direction */
+    if (fabsf(look[2]) > .9f) look[0] = .001f;     /* straight up or down: any upright will do */
+    rp->p->uFogDensity = 0;
+    return render_district_lights(rp, d->quad, d->tex, d->light, d->count, rp->p->uCamPos, look, mvp,
+                                  d->range, g_dbg.light_halo, g_dbg.light_gain);
+}
 static int shop_owned(const ShopItem *it) {
     return it->key[0] && (!g_shop_career || career_owns(g_shop_career, it->key));
 }
@@ -1116,7 +1220,7 @@ static void shop_remember_car(const ShopItem *it, const char *car, int custom) {
     case SHOP_DO_PART:     if (it->a >= 0 && it->a < GARAGE_PARTS) f->parts[it->a] = it->b; break;
     case SHOP_DO_RIM:      f->wheel_brand = it->a; f->wheel_style = it->b; break;
     case SHOP_DO_NEON:     f->neon_on = it->a != 0; memcpy(f->neon, it->rgb, sizeof f->neon); break;
-    case SHOP_DO_PAINT:    f->paint_on = it->a != 0; memcpy(f->paint, it->rgb, sizeof f->paint); break;
+    case SHOP_DO_PAINT:    f->paint_on = it->a != 0; f->paint_name = it->a ? it->b : 0; memcpy(f->paint, it->rgb, sizeof f->paint); break;
     case SHOP_DO_VINYL:    f->vinyl = it->a; break;
     case SHOP_DO_VINYLCOL: if (it->a >= 0 && it->a < 3) f->vcol[it->a] = it->b; break;
     case SHOP_DO_RIMPAINT: f->rim_on = it->a != 0; memcpy(f->rim, it->rgb, sizeof f->rim); break;
@@ -1166,7 +1270,7 @@ static void shop_apply(const ShopItem *it) {
     case SHOP_DO_PART:     g_dbg.mod_request_slot = it->a; g_dbg.mod_request_value = it->b; break;
     case SHOP_DO_RIM:      g_dbg.wheel_brand = it->a; g_dbg.wheel_style = it->b; g_dbg.wheel_reload = 1; break;
     case SHOP_DO_NEON:     g_dbg.neon_on = it->a != 0; if (it->a) memcpy(g_dbg.neon_col, it->rgb, sizeof g_dbg.neon_col); break;
-    case SHOP_DO_PAINT:    g_dbg.paint_override = it->a != 0; if (it->a) memcpy(g_dbg.paint, it->rgb, sizeof g_dbg.paint); break;
+    case SHOP_DO_PAINT:    g_dbg.paint_override = it->a != 0; g_dbg.paint_name = it->a ? it->b : 0; if (it->a) memcpy(g_dbg.paint, it->rgb, sizeof g_dbg.paint); break;
     case SHOP_DO_VINYL:    g_dbg.vinyl_request = it->a; break;
     case SHOP_DO_VINYLCOL: if (it->a >= 0 && it->a < 3) { g_dbg.vinyl_col[it->a] = it->b; g_dbg.vinyl_request = g_dbg.vinyl_current; } break;
     case SHOP_DO_RIMPAINT: g_dbg.rim_paint = it->a != 0; if (it->a) memcpy(g_dbg.rim_color, it->rgb, sizeof g_dbg.rim_color); break;
@@ -1862,8 +1966,10 @@ static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const Vehi
 static void roam_racer_paint(const char *dataroot,char names[][64],int count) {
     ShopColour own;shop_prices_load(dataroot);
     for(int k=N_AI;k<N_ROAM_VISUALS && count;k++)
-        if(car_factory_colour(names[(k-N_AI)*count/(N_ROAM_VISUALS-N_AI)],&own))
+        if(car_factory_colour(names[(k-N_AI)*count/(N_ROAM_VISUALS-N_AI)],&own)) {
+            g_visual_paint[k]=own.material;
             for(int c=0;c<3;c++)g_ai_visual_colour[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
+        }
 }
 
 static int car_body_metrics(const N2Scene *car, float bb[6], float bloom[4][4]) {
@@ -3529,6 +3635,7 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
             else {own=(ShopColour){0};own.rgb[k%3]=216;own.rgb[(k+1)%3]=64;}
         }
         for(int c=0;c<3;c++)paint[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
+        if(N_ROAM_VISUALS+k<N_CAR_VISUALS)g_visual_paint[N_ROAM_VISUALS+k]=own.material;
         if(!named) {
             want[0]=0;
             for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
@@ -3578,7 +3685,7 @@ static void loan_car_look(const char *dataroot,Garage *g) {
     if(!preset_car(shop_hash("DDAY_PLAYER_CAR"),&preset) || strcmp(preset.car,CAREER_LOAN_CAR) ||
        !(f=garage_fit(g,CAREER_LOAN_CAR)))return;
     if(shop_catalog_find_colour(g_gdata,g_glen,preset.paint,&paint)) {
-        f->paint_on=1;for(int c=0;c<3;c++)f->paint[c]=(float)paint.rgb[c]/255.0f;
+        f->paint_on=1;f->paint_name=(int)paint.hash;for(int c=0;c<3;c++)f->paint[c]=(float)paint.rgb[c]/255.0f;
     }
     char path[1024],design[32];uint32_t key;long len=0;
     snprintf(path,sizeof path,"%s/CARS/%s/VINYLS.BIN",dataroot,preset.car);
@@ -4361,6 +4468,7 @@ int main(int argc, char **argv) {
             else if(!strcmp(q,"high")){dbg_set_vehicle_quality(&g_dbg,2);vehicle_quality_explicit=1;}
             else {fprintf(stderr,"--vehicle-quality expects low, medium or high\n");return 2;}
         }
+        else if (!strcmp(argv[i], "--no-car-materials")) g_no_materials = 1;
         else if (!strcmp(argv[i], "--no-paint-shine")) g_dbg.paint_shine=0;
         else if (!strcmp(argv[i], "--world-cull-off")) world_cull_off=1;
         else if (!strcmp(argv[i], "--road-reflections")) {g_dbg.road_reflections=1;road_reflections_explicit=1;}
@@ -5954,7 +6062,7 @@ int main(int argc, char **argv) {
     RhiBuffer wall_debug_vbo = {0};
     RoadReflections road_reflections = {0};
     RearMirror rear_mirror = {0};
-    CarEnvironment car_environment={0};
+    CarEnvironment car_environment={0},room_environment={0};int room_environment_kind=-1;   /* the street, and the shop the car stands in */
     CarShadow player_shadow={0},opponent_shadow={0};
 
     /* Per-mesh track textures: each mesh's diffuse key (0x134012) resolves to a
@@ -8390,7 +8498,7 @@ int main(int argc, char **argv) {
 
     /* A stock car's paint: its factory colour, silver when the car table gives none. The debug pane's paint
        override still allows any colour live. */
-    float paint[3] = { 0.70f, 0.70f, 0.75f };
+    float paint[3] = { 0.70f, 0.70f, 0.75f }; uint32_t paint_name = 0;
     char paint_of[64] = "";   /* the car it belongs to */
     float carpos[3] = { spawn[0], spawn[1], spawn[2] };
     float car_up[3] = { 0, 0, 1 };   /* chassis up, lerped toward the ground normal */
@@ -9972,7 +10080,7 @@ int main(int argc, char **argv) {
                     mtexmode = wr->mesh_modes;
                     meshbatch = wr->mesh_batch;
                     texTerr = wr->terrain_texture;
-                    free_car_environment(&car_environment);
+                    free_car_environment(&car_environment);free_car_environment(&room_environment);
                     wbatch = wr->ordinary; nbatch = wr->ordinary_count;
                     skybatch = wr->sky; nsky = wr->sky_count;
                     glowbatch = wr->glow; nglow = wr->glow_count;
@@ -10556,7 +10664,7 @@ int main(int argc, char **argv) {
                     g_fit_restore = *f; g_fit_pending = 12;   /* frames: let the car's archives settle first */
                     if (f->wheel_brand >= 0 && f->wheel_brand < g_dbg.wheel_brand_n && f->wheel_style > 0) {
                         g_dbg.wheel_brand = f->wheel_brand; g_dbg.wheel_style = f->wheel_style; g_dbg.wheel_reload = 1; }
-                    if (f->paint_on >= 0) { g_dbg.paint_override = f->paint_on; memcpy(g_dbg.paint, f->paint, sizeof g_dbg.paint); }
+                    if (f->paint_on >= 0) { g_dbg.paint_override = f->paint_on; g_dbg.paint_name = f->paint_name; memcpy(g_dbg.paint, f->paint, sizeof g_dbg.paint); }
                     if (f->neon_on >= 0) { g_dbg.neon_on = f->neon_on; memcpy(g_dbg.neon_col, f->neon, sizeof g_dbg.neon_col); }
                     if (f->rim_on >= 0) { g_dbg.rim_paint = f->rim_on; memcpy(g_dbg.rim_color, f->rim, sizeof g_dbg.rim_color); }
                     for (int c = 0; c < 3; c++) if (f->vcol[c] >= 0) g_dbg.vinyl_col[c] = f->vcol[c];
@@ -13097,9 +13205,25 @@ int main(int argc, char **argv) {
             g_dbg.night_mode && g_dbg.road_wetness>0 ? g_dbg.light_gain : 0,g_dbg.weather_quality);
         render_model(&rp,NULL);
         float probe_pos[3]={render_player.pos[0],render_player.pos[1],render_player.pos[2]+car_body_ride+(carbb[2]+carbb[5])*.5f};
-        int environment_draws=g_p2.view?0:render_car_environment_rate(&rp,&car_environment,wbatch,
+        int own_target=rear_mirror_supported(rhi_caps()->backend);   /* the main program may draw into another target */
+        StreetLampDraw lamps={&quad,district_light_tex,world.neighborhood.lights,world.neighborhood.nlights,
+                              g_dbg.flare_range};
+        int lamps_on=own_target && lamps.count && district_light_tex.id && g_dbg.night_mode && lighting.glow && !g_no_materials;
+        /* the paint mirrors the street in the light the street is drawn in: at night its baked light alone */
+        if(g_dbg.night_mode && g_dbg.world_prelit && g_dbg.vcolor>.001f && !g_no_materials) {
+            rp.p->uAmbient=g_dbg.world_gain/1.35f;rp.p->uDiffuse=0;
+        }
+        int environment_draws=g_p2.view?0:render_street_environment(&rp,&car_environment,wbatch,
             g_dbg.show_track && !g_debug_mode && !g_dbg.show_uv_checker?nbatch:0,
-            skybatch,nsky,probe_pos,g_dbg.car_reflection_detail,g_dbg.car_reflection_rate);
+            skybatch,nsky,probe_pos,g_dbg.car_reflection_detail,g_dbg.car_reflection_rate,lamps_on?street_lamp_draw:NULL,&lamps);
+        rp.p->uAmbient=g_dbg.ambient;rp.p->uDiffuse=g_dbg.diffuse;
+        if (showroom && !g_p2.view && own_target) {   /* in a shop the paint mirrors the shop */
+            ShopRoomDraw rd = { &shop_room, &cpipe, { render_player.pos[0], render_player.pos[1], render_player.pos[2] },
+                                render_player.head, shop_cam_view, 0 };
+            if (room_environment_kind != shop_room.kind) { reset_car_environment(&room_environment); room_environment_kind = shop_room.kind; }
+            environment_draws += render_room_environment(&rp, &room_environment, probe_pos, g_dbg.car_reflection_detail,
+                                                         g_dbg.car_reflection_rate, shop_room_draw, &rd);
+        } else if (!showroom) room_environment_kind = -1;
 
         rear_mirror_reset(&rear_mirror);
         if (rear_mirror_supported(rhi_caps()->backend) && hud &&
@@ -13624,62 +13748,9 @@ int main(int argc, char **argv) {
         }
 
         if (showroom) {   /* the shop interior, the car on its turntable (DISC01, centre 0,5.4) */
-            /* the turntables turn with the car (platform +y = car front); the room stays square to the
-               camera, its display end (+y) ahead of it, as the presets turn the car (SHOP-12) */
-            float c = cosf(render_player.head - 1.5707963f), sn = sinf(render_player.head - 1.5707963f);
-            float M[16] = { c, sn, 0, 0,  -sn, c, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-            M[12] = render_player.pos[0] + sn*SHOP_TURNTABLE_Y;
-            M[13] = render_player.pos[1] - c*SHOP_TURNTABLE_Y;
-            M[14] = render_player.pos[2] - SHOP_TURNTABLE_TOP;
-            float room_a = shop_cam_view - 1.5707963f;
-            float cr = cosf(room_a), sr = sinf(room_a);
-            /* the room where its own data puts it, round the turntable the car stands on */
-            float Mr[16] = { cr, sr, 0, 0,  -sr, cr, 0, 0,  0, 0, 1, 0,  0, 0, 0, 1 };
-            Mr[12] = render_player.pos[0] + sr*SHOP_TURNTABLE_Y;
-            Mr[13] = render_player.pos[1] - cr*SHOP_TURNTABLE_Y;
-            Mr[14] = M[14];
-            float MV[16], MVr[16]; mat_mul(MVP, M, MV); mat_mul(MVP, Mr, MVr);
-            UG2Params saved = *rp.p;
-            rp.p->uUnlit = 0; rp.p->uSpec = 0; rp.p->uEnv = 0; rp.p->uClearcoat = 0; rp.p->uEmissiveTex = 0;
-            rp.p->uAmbient = 2.0f/1.35f; rp.p->uDiffuse = 0; rp.p->uHeadGain = 0; rp.p->uAlphaTest = 0.0f;   /* SHOP-07: prelight at twice the street gain */
-            /* blended layers back to front from the floor up: floor, then the turntable tops */
-            int order[256], no = 0;
-            for (int i = 0; i < shop_room.scene.count && no < 256; i++) order[no++] = i;
-            for (int a = 1; a < no; a++) for (int b = a; b > 0; b--) {
-                const N2Mesh *x = &shop_room.scene.meshes[order[b-1]], *y = &shop_room.scene.meshes[order[b]];
-                int xf = !strncmp(x->sname, "BACKDROP_FLOOR", 14), yf = !strncmp(y->sname, "BACKDROP_FLOOR", 14);
-                if (yf && !xf) { int s = order[b]; order[b] = order[b-1]; order[b-1] = s; } else break;
-            }
-            /* the reflection: the room mirrored in the floor plane, drawn first; the floor's glaze then
-               goes over it with its authored alpha */
-            float floor_z = M[14], Mm[16], Mrm[16], MVm[16], MVrm[16];
-            const float R[16] = { 1,0,0,0, 0,1,0,0, 0,0,-1,0, 0,0,2*floor_z,1 };
-            mat_mul(R, M, Mm); mat_mul(R, Mr, Mrm); mat_mul(MVP, Mm, MVm); mat_mul(MVP, Mrm, MVrm);
-            /* with Road Reflection Detail off the floor is drawn solid, without the mirrored room */
-            int room_mirror = g_dbg.room_reflections;
-            for (int mirror = room_mirror; mirror >= 0; mirror--)
-            for (int pass = 0; pass < 2; pass++) {   /* opaque and cutout first, then the blended layers */
-                if (pass) { rhi_cmd_bind_pipeline(cpipe.glass); rp.p->uTextureAlpha = 1.0f; }
-                else rhi_cmd_bind_pipeline(cpipe.opaque[RHI_CULL_NONE]);
-                for (int q = 0; q < no; q++) {
-                    int i = order[q];
-                    const char *nm = shop_room.scene.meshes[i].sname;
-                    int blended = shop_room.mode[i] == 2 && (room_mirror || strncmp(nm, "BACKDROP_FLOOR", 14));
-                    if (blended != pass) continue;
-                    if (mirror && !strncmp(nm, "BACKDROP_FLOOR", 14)) continue;
-                    int platform = !strncmp(nm, "DISC", 4) || !strncmp(nm, "PLATFORMBASE", 12);
-                    if (mirror) { ug2_copy(rp.p->uMVP, platform ? MVm : MVrm, 16); render_model(&rp, platform ? Mm : Mrm); }
-                    else { ug2_copy(rp.p->uMVP, platform ? MV : MVr, 16); render_model(&rp, platform ? M : Mr); }
-                    rp.p->uAlphaTest = shop_room.mode[i] == 1 ? 1.0f : 0.0f;
-                    rp.p->uAmbient = shop_room.mode[i] == 3 ? 1.0f/1.35f : 2.0f/1.35f;
-                    rp.p->uUseTex = shop_room.tex[i].id ? 1.0f : 0.0f;
-                    rp.p->uVColor = shop_room.scene.meshes[i].vcol ? 1.0f : 0.0f;
-                    ug2_vec3(rp.p->uColor, 1.0f, 1.0f, 1.0f);
-                    rhi_cmd_bind_texture(0, shop_room.tex[i]);
-                    render_draw_gpumesh(&shop_room.gpu[i]); g_dbg.drawn++;
-                }
-            }
-            *rp.p = saved;
+            ShopRoomDraw rd = { &shop_room, &cpipe, { render_player.pos[0], render_player.pos[1], render_player.pos[2] },
+                                render_player.head, shop_cam_view, g_dbg.room_reflections };
+            g_dbg.drawn += shop_room_draw(&rp, MVP, &rd);
         }
         /* Speed blur affects the street; cars and interface are drawn after it.
            Capture and audit command lines retain their existing pictures. */
@@ -13950,9 +14021,14 @@ int main(int argc, char **argv) {
                 shop_prices_load(dataroot);
                 snprintf(paint_of, sizeof paint_of, "%s", g_dbg.car_name);
                 paint[0] = paint[1] = .70f; paint[2] = .75f;
-                if (car_factory_colour(paint_of, &own)) for (int k = 0; k < 3; k++) paint[k] = (float)own.rgb[k] / 255.0f;
+                paint_name = 0;
+                if (car_factory_colour(paint_of, &own)) {
+                    paint_name = own.hash;
+                    for (int k = 0; k < 3; k++) paint[k] = (float)own.rgb[k] / 255.0f;
+                }
             }
             const float *worn = g_dbg.paint_override ? g_dbg.paint : paint;
+            const LightMaterial *worn_mat = g_no_materials ? NULL : paint_material(g_dbg.paint_override ? g_dbg.paint_name : (int)paint_name, worn);
             float pnt[3] = { worn[0]*PAINT_GAIN, worn[1]*PAINT_GAIN, worn[2]*PAINT_GAIN };
             int brake_lights=stage1_active
                 ? g_stage1.drivetrain.brake>.1f || handbrake
@@ -14081,6 +14157,7 @@ int main(int argc, char **argv) {
                                    : is_light?0.55f
                                    : (c==N2_CAR_MECH||c==N2_CAR_INTERIOR)?0.0f : 0.15f;
                 rp.p->uDecal = 0.0f;   /* body branch may re-enable */
+                ug2_material(rp.p, (c==N2_CAR_BODY||c==N2_CAR_MISC) && !cgm[i].trim ? worn_mat : NULL);
                 RhiTexture tex = {0}; int hasalpha = 0, texmode = N2_DRAW_OPAQUE;
                 for (int j = 0; j < nmap; j++) if (mapkey[j]==cgm[i].texkey) {
                     tex = maptex[j]; hasalpha = mapalpha[j]; texmode = mapmode[j]; break; }
@@ -14096,6 +14173,7 @@ int main(int argc, char **argv) {
                     int chrome=material==N2_MAT_CHROME || material==N2_MAT_MAGCHROME;
                     if(dark_trim)ug2_vec3(rp.p->uColor, .030f, .032f, .035f);
                     else ug2_vec3(rp.p->uColor, .38f, .40f, .42f);
+                    ug2_material(rp.p, car_trim_material(rp.p, material));
                     rp.p->uSpec = dark_trim?.06f:chrome?.80f:.35f;
                     rp.p->uGloss = dark_trim?12.0f:chrome?90.0f:25.0f;
                     rp.p->uEnv = dark_trim?.04f:chrome?.85f:.30f;
@@ -14179,6 +14257,7 @@ int main(int argc, char **argv) {
                 if (insp_on && g_dbg.insp_flipn) rp.p->uFlipN = 1.0f;
 #endif
                 if (mount == N2_MOUNT_FRONT_BRAKE || mount == N2_MOUNT_REAR_BRAKE) {
+                    ug2_material(rp.p, NULL);
                     int first = mount == N2_MOUNT_FRONT_BRAKE ? 0 : 2;
                     for (int k=first;k<first+2;k++) {
                         float MB[16]; mat_mul(MVPwheel,brakeT[k],MB);
@@ -14211,7 +14290,7 @@ int main(int argc, char **argv) {
                 if (insp_on && g_dbg.insp_flipn) rp.p->uFlipN = 0.0f;
 #endif
             }
-            rp.p->uUnlit = 0.0f;
+            rp.p->uUnlit = 0.0f; ug2_material(rp.p, NULL);
             ug2_vec3(rp.p->uEmissive, 0.0f, 0.0f, 0.0f);
             rp.p->uVColor = 0.0f;
             /* Finish opaque opponents before player glass/blended wheels: the
@@ -14283,6 +14362,9 @@ int main(int argc, char **argv) {
                 }
                 ug2_copy(rp.p->uMVP, AIMVPc, 16);
                 render_model(&rp,AIModel);
+                /* racing cars wear their paint's material, traffic the one the game keeps for it */
+                const LightMaterial *opponent_mat=g_no_materials || !tv?NULL:light_material_find(&g_materials,g_visual_paint[visual]);
+                if(!g_no_materials && !opponent_mat)opponent_mat=light_material_find(&g_materials,shop_hash("TRAFFIC"));
                 for (int step = 0; step < 2*draw_nmesh; step++) {   /* the body, then its decals */
                     int i=step<draw_nmesh?step:step-draw_nmesh;
                     int c=draw_gpu[i].cat;
@@ -14304,6 +14386,7 @@ int main(int argc, char **argv) {
                     int heademit=c==N2_CAR_LIGHT&&g_dbg.night_mode&&
                                  n2_headlight_emitter(draw_scene,i);
                     rp.p->uUnlit = 0.0f;rp.p->uDecal = 0.0f;
+                    ug2_material(rp.p, NULL);
                     rp.p->uSpec = g_dbg.body_spec*qspec[vq];rp.p->uGloss = qgloss[vq];
                     rp.p->uEnv = .15f;rp.p->uClearcoat = 0.0f;
                     ug2_vec3(rp.p->uEmissive, 0, 0, 0);
@@ -14311,6 +14394,7 @@ int main(int argc, char **argv) {
                     if((dark||metal)&&(c==N2_CAR_BODY||c==N2_CAR_MISC||(islight&&!heademit))){
                         int chrome=material==N2_MAT_CHROME||material==N2_MAT_MAGCHROME;
                         ug2_vec3(rp.p->uColor, dark?.030f:.38f, dark?.032f:.40f, dark?.035f:.42f);
+                        ug2_material(rp.p, car_trim_material(rp.p, material));
                         rp.p->uSpec = dark?.06f:chrome?.80f:.35f;
                         rp.p->uGloss = dark?12.0f:chrome?90.0f:25.0f;
                         rp.p->uEnv = dark?.04f:chrome?.85f:.30f;
@@ -14323,6 +14407,7 @@ int main(int argc, char **argv) {
                         render_tail_lamp(&rp,tex,g_dbg.night_mode,render_ais[k].braking,0,
                             light_variant_gain(draw_config.parts[N2_PART_TAILLIGHT]));
                     }else if(c==N2_CAR_BODY||c==N2_CAR_MISC){
+                        if(!draw_gpu[i].trim)ug2_material(rp.p, opponent_mat);
                         rp.p->uSpec = g_dbg.body_spec*qspec[vq]*(draw_gpu[i].trim?.4f:1.0f);
                         rp.p->uGloss = draw_gpu[i].trim?6.0f:qgloss[vq];
                         rp.p->uEnv = .85f*g_dbg.body_env*qenv[vq];
@@ -14338,6 +14423,7 @@ int main(int argc, char **argv) {
                     }
                     rp.p->uUseTex = tex.id?1.0f:0.0f;if(tex.id)rhi_cmd_bind_texture(0, tex);
                     if (mount==N2_MOUNT_FRONT_BRAKE || mount==N2_MOUNT_REAR_BRAKE) {
+                        ug2_material(rp.p, NULL);
                         int first=mount==N2_MOUNT_FRONT_BRAKE?0:2;
                         for(int w=first;w<first+2;w++){float MB[16];mat_mul(AIWheelMVP,aiBrakeT[w],MB);
                             ug2_copy(rp.p->uMVP, MB, 16);
@@ -14390,6 +14476,7 @@ int main(int argc, char **argv) {
                             g_dbg.drawn++;}
                     }
                 }
+                ug2_material(rp.p, NULL);
                 /* Wheels leave their own transform bound; glass belongs to the body. */
                 ug2_copy(rp.p->uMVP, AIMVPc, 16);
                 render_model(&rp,AIModel);
@@ -16676,7 +16763,7 @@ int main(int argc, char **argv) {
     world_texture_cache_clear();
     rear_mirror_destroy(&rear_mirror);
     free_road_reflections(&road_reflections);
-    free_car_environment(&car_environment);
+    free_car_environment(&car_environment);free_car_environment(&room_environment);
     free_car_shadow(&player_shadow);free_car_shadow(&opponent_shadow);
     rhi_buffer_destroy(rain_vbo);
     rhi_buffer_destroy(wall_debug_vbo);

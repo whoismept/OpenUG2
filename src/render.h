@@ -157,6 +157,15 @@ int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world
  * 128 px; rate 0 skips capture, 1..3 refresh a face every third, second or frame. */
 int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
                                 const N2Batch *sky,int nsky,const float pos[3],int detail,int rate);
+/* What the caller adds to a face, drawn with r through the face's view-projection; returns its draws. The street's
+ * capture takes the lamp flares this way. A room has nothing but the caller's drawing, and its first call takes all
+ * six faces, so a shop opens with its reflection. */
+typedef int (*CarEnvironmentDraw)(const RProg *r,const float mvp[16],void *user);
+int render_street_environment(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                              const N2Batch *sky,int nsky,const float pos[3],int detail,int rate,
+                              CarEnvironmentDraw lamps,void *user);
+int render_room_environment(const RProg *r,CarEnvironment *s,const float pos[3],int detail,int rate,
+                            CarEnvironmentDraw room,void *user);
 void free_car_environment(CarEnvironment *s);
 void reset_car_environment(CarEnvironment *s);
 

@@ -1419,6 +1419,20 @@ trailing-float view for diagnostics. The per-car path anchors above are **not
 inside those records**. Never use the generic AttribSys walker to justify fixed
 offsets around a car path, or vice versa.
 
+186 of them in `GLOBALB.BUN` are the light materials, 160 bytes each
+(`src/light_material.h`):
+
+| Offset | Type | Meaning |
+| --- | --- | --- |
+| +12 | u32 | hash of the name (`h = ~0; h = h*33 + c`), as car meshes and the paint catalogue refer to it |
+| +20 | char[28] | name, such as `REGPAINTRED`, `PEARL1`, `CHROME` |
+| +48 | f32[8] | diffuse level and RGB seen edge-on, then head-on |
+| +80 | f32[2] | opacity edge-on, head-on |
+| +88 | f32 | specular power |
+| +92 | f32[8] | specular level and RGB, edge-on, then head-on |
+| +124 | f32 | reflection power: how fast the reflection goes from one end to the other |
+| +128 | f32[8] | reflection level and RGB, edge-on, then head-on |
+
 ### Named AI vehicle presets (`0x00030220`)
 
 A read-only local data check finds one 26,368-byte leaf, consistent with 32

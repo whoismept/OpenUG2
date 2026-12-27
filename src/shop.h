@@ -490,15 +490,18 @@ static const char *shop_catalog_name(const ShopCatalog *c, long row) {
     long o = (long)(c->rec[row + 8] | c->rec[row + 9] << 8) * 4;
     return o < c->npool && memchr(c->pool + o, 0, (size_t)(c->npool - o)) ? (const char *)c->pool + o : NULL;
 }
-static int shop_catalog_attribute(const ShopCatalog *c, long row, const char *key, uint32_t *value) {
+static int shop_catalog_attribute_hash(const ShopCatalog *c, long row, uint32_t want, uint32_t *value) {
     long at = (long)(c->rec[row + 10] | c->rec[row + 11] << 8);
     if (at == 0xffff || !c->pair || !c->list || 2 * at + 2 > c->nlist) return 0;
-    uint32_t want = shop_hash(key); int n = c->list[2 * at] | c->list[2 * at + 1] << 8;
+    int n = c->list[2 * at] | c->list[2 * at + 1] << 8;
     for (int k = 1; k <= n && 2 * (at + k) + 2 <= c->nlist; k++) {
         long p = 8L * (c->list[2 * (at + k)] | c->list[2 * (at + k) + 1] << 8);
         if (p + 8 <= c->npair && shop_rd_u32(c->pair + p) == want) { *value = shop_rd_u32(c->pair + p + 4); return 1; }
     }
     return 0;
+}
+static int shop_catalog_attribute(const ShopCatalog *c, long row, const char *key, uint32_t *value) {
+    return shop_catalog_attribute_hash(c, row, shop_hash(key), value);
 }
 static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
     ShopCatalog c;
@@ -519,16 +522,19 @@ static int shop_catalog_part_level(const unsigned char *d, long len, uint32_t ha
 }
 /* A colour of the catalogue. Paints are type 48 with the finish as their brand attribute: GLOSS (60, level 1),
  * METAL (60, level 2), PEARL (30, level 3), RIM (10 + 20 + 30 of levels 1 to 3), CALIPER, HOSE, MUFFLER; neon is
- * type 54. RGB as stored, 0..255. */
+ * type 54. RGB as stored, 0..255. `material` is the light material the paint is drawn with (src/light_material.h), 0 for
+ * none: the attribute's own name is not known, its value is the name hash of one of those records (REN-MAT). */
+#define SHOP_ATTR_MATERIAL 0x6ba02c05u
 enum { SHOP_CAT_PAINT = 48, SHOP_CAT_VINYLCOLOUR = 49, SHOP_CAT_VINYL = 50, SHOP_CAT_NEON = 54 };
-typedef struct { uint32_t hash; char name[24]; int level; unsigned char rgb[3]; } ShopColour;
+typedef struct { uint32_t hash; char name[24]; int level; unsigned char rgb[3]; uint32_t material; } ShopColour;
 static int shop_catalog_colour(const ShopCatalog *c, long row, ShopColour *out) {
     uint32_t v[3]; const char *name = shop_catalog_name(c, row);
     if (!shop_catalog_attribute(c, row, "RED", &v[0]) || !shop_catalog_attribute(c, row, "GREEN", &v[1]) ||
         !shop_catalog_attribute(c, row, "BLUE", &v[2]) || v[0] > 255 || v[1] > 255 || v[2] > 255) return 0;
     out->hash = shop_rd_u32(c->rec + row); out->level = c->rec[row + 5] >> 5;
     size_t n = 0; for (; name && name[n] && n + 1 < sizeof out->name; n++) out->name[n] = name[n];
-    out->name[n] = 0;
+    out->name[n] = 0; out->material = 0;
+    shop_catalog_attribute_hash(c, row, SHOP_ATTR_MATERIAL, &out->material);
     for (int k = 0; k < 3; k++) out->rgb[k] = (unsigned char)v[k];
     return 1;
 }
