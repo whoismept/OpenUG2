@@ -12,8 +12,10 @@ int ha_texture_decode(uint32_t format,unsigned w,unsigned h,const unsigned char*
  size_t pixels=(size_t)w*h;
  if(format==41){if(n<pixels||pn<1024||!palette)return -1;}
  else if(format==FOURCC('D','X','T','3')||format==FOURCC('D','X','T','1')){size_t need=((size_t)w+3)/4*((h+3)/4)*(format==FOURCC('D','X','T','3')?16:8);if(n<need)return -1;}
+ else if(format==21){if(n<pixels*4)return -1;}   /* A8R8G8B8, stored B G R A: White16x16.bmp */
  else return -2;
  unsigned char*rgba=malloc(pixels*4);if(!rgba)return -1;
+ if(format==21){for(size_t i=0;i<pixels;i++){const unsigned char*p=image+i*4;rgba[i*4]=p[2];rgba[i*4+1]=p[1];rgba[i*4+2]=p[0];rgba[i*4+3]=p[3];}out->rgba=rgba;out->width=w;out->height=h;out->format=format;return 1;}
  if(format==41){for(size_t i=0;i<pixels;i++){const unsigned char*p=palette+image[i]*4;rgba[i*4]=p[2];rgba[i*4+1]=p[1];rgba[i*4+2]=p[0];rgba[i*4+3]=p[3];}}
  else{unsigned bw=(w+3)/4,bh=(h+3)/4;int explicit_alpha=format==FOURCC('D','X','T','3');for(unsigned by=0;by<bh;by++)for(unsigned bx=0;bx<bw;bx++){
   const unsigned char*b=image+((size_t)by*bw+bx)*(explicit_alpha?16:8),*color=b+(explicit_alpha?8:0);uint16_t c0=rd16(color),c1=rd16(color+2);unsigned char colors[4][3];endpoint(c0,colors[0]);endpoint(c1,colors[1]);int opaque=explicit_alpha||c0>c1;
