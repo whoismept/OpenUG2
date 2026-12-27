@@ -1,0 +1,7 @@
+build/
+.gradle/
+.cxx/
+local.properties
+gradle/
+gradlew
+gradlew.bat

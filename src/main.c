@@ -38,6 +38,7 @@
 #include "speed_blur.h"
 #include "rhi.h"
 #include "platform_ios.h"
+#include "platform_android.h"
 static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 1; }
 #include "touch_controls.h"
 #include "physics.h"
@@ -4068,6 +4069,7 @@ static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int qui
 
 int main(int argc, char **argv) {
     N2_IOS_STARTUP_OR_FAIL(&argc, &argv)
+    N2_ANDROID_STARTUP_OR_FAIL(&argc, &argv)
     collide_walls_selftest();
     phys_selftest();
     world_ground_selftest();
@@ -4184,7 +4186,7 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
-#ifdef N2_IOS
+#if defined(N2_IOS) || defined(N2_ANDROID)
     int touch_opt = 1;
 #else
     int touch_opt = 0;
@@ -5873,7 +5875,7 @@ int main(int argc, char **argv) {
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
-        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | N2_IOS_WINDOW_FLAGS);
+        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | N2_IOS_WINDOW_FLAGS | N2_ANDROID_WINDOW_FLAGS);
     if (!win) { fprintf(stderr,"window: %s\n",SDL_GetError()); return 1; }
     /* The device also sets tightly packed readback rows (odd-width captures)
        and the swap interval: audits pace explicitly, so no vsync for them. */

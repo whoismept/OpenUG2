@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A road running to a low sun: this project's own drawing, after ios/tools/make_icon.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#3A1450" android:pathData="M0,0h108v60h-108z" />
+    <path android:fillColor="#FFA05A" android:pathData="M34,60a20,20 0,0 1,40 0z" />
+    <path android:fillColor="#140C20" android:pathData="M0,60h108v48h-108z" />
+    <path android:fillColor="#2E2E42" android:pathData="M52,60h4l46,48h-96z" />
+    <path android:fillColor="#FFC428" android:pathData="M53.6,66h0.8l0.8,8h-2.4zM52.4,80h3.2l1.2,12h-5.6z" />
+</vector>

@@ -326,7 +326,7 @@ int cx_action_down(const CxInput *c, const Uint8 *keys, int action) {
     return cx_action_down_src(c,keys,action,c->drive_sources?c->drive_sources:CX_SRC_ALL);
 }
 
-#ifdef N2_IOS
+#if defined(N2_IOS) || defined(N2_ANDROID)
 /* Controllers connected or removed after launch (SDL also sends ADDED for pads
  * present at startup, which are skipped because a slot already holds them). */
 static void cx_hotplug(CxInput *c, const SDL_Event *e) {
@@ -393,7 +393,7 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
             }
         }
     }
-#ifdef N2_IOS
+#if defined(N2_IOS) || defined(N2_ANDROID)
     cx_hotplug(c, e);
 #endif
     return out;

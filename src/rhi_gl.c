@@ -90,6 +90,7 @@ RhiResult rhi_prepare_window(RhiBackend backend) {
 #ifdef N2_GLES
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);   /* SDL's own default on a desktop is .1, which ES has not */
     /* GLES frame copies into RGBA textures require an alpha channel. */
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
 #elif !defined(__APPLE__)
