@@ -285,6 +285,11 @@ int main(int argc, char **argv) {
         CHECK(!shop_unlocked(&f, &c, &g, why, sizeof why), "a shop not yet found locks");
         g.found[2] = 2;
         CHECK(shop_unlocked(&f, &c, &g, why, sizeof why), "found at its stage unlocks");
+        g.found[2] = -1; g.stage = 1; g.shops = 1u << 0;
+        CHECK(!shop_unlocked(&f, &c, &g, why, sizeof why), "entered before its stage: not yet");
+        g.stage = 2; CHECK(shop_unlocked(&f, &c, &g, why, sizeof why), "that very shop entered");
+        g.shops = ~1u; CHECK(!shop_unlocked(&f, &c, &g, why, sizeof why), "every other shop entered");
+        g.shops = 0; g.found[2] = 2;
         ShopUnlockLevel z = { 100, 300, 6, 1, 0 };
         CHECK(shop_unlocked(&z, &c, &g, why, sizeof why), "kind 6 is open from the start");
     }
