@@ -16,7 +16,7 @@ static int drive(const char *root,const WEvent *e,int *spawned,int *finished,
     if(!world_race_start_way(&w,root,ev,laps,backward)){world_city_free(&w.city);return 0;}
     e=&w.city.ev[ev];   /* with its direction */
     WorldNeighborhood nb={0};
-    WLoadOptions opt={1,w.city.race.grid[0][0],w.city.race.grid[0][1],6000,e->id};
+    WLoadOptions opt={1,w.city.race.grid[0][0],w.city.race.grid[0][1],6000,e->id|(e->backward?0x10000:0)};
     if(!world_neighborhood_load(&nb,root,region,&opt)) {
         world_neighborhood_free(&nb);world_city_free(&w.city);return 0;
     }

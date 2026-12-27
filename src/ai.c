@@ -628,14 +628,24 @@ static int traffic_supported_corners(const AiTrafficWorld *world,const AiCar *ca
     /* Preserve a valid selected plane before averaging the footprint: a
        centre-height probe uphill can choose pavement underneath the ramp. */
     int supported=0;
-    for(int pass=0;pass<(terrain && surface==WSURF_TERRAIN?2:1);pass++) {
+    for(int pass=0;pass<(terrain?2:1);pass++) {
         if(pass) {
             /* Pavement can change grade within the wheel footprint; one face's
                normal cannot describe both sides of that coherent transition. */
             WGroundHit hit={.cat=surface,.z=centre};
             int fitted=car->support.ax[0]-car->support.ax[2]>.1f;
-            world_ground_patch_normal(scene,x,y,heading,fitted?car->support.ax[0]:1.3f,
-                fitted?car->support.ax[2]:-1.3f,fitted?fabsf(car->support.ay[0]):.8f,&hit,normal);
+            float front=fitted?car->support.ax[0]:1.3f,rear=fitted?car->support.ax[2]:-1.3f;
+            if(surface==WSURF_TERRAIN)
+                world_ground_patch_normal(scene,x,y,heading,front,rear,fitted?fabsf(car->support.ay[0]):.8f,&hit,normal);
+            else {   /* a road that starts at the top of a terrain ramp (the L4RB drags): slope across the seam */
+                float ahead=centre,behind=centre;
+                if(front<.05f || rear>-.05f ||
+                   world_ground_at(scene,x+fx*front,y+fy*front,centre,&ahead)==WSURF_NONE ||
+                   world_ground_at(scene,x+fx*rear,y+fy*rear,centre,&behind)==WSURF_NONE ||
+                   fabsf(ahead-centre)>.2f+.55f*front || fabsf(behind-centre)>.2f-.55f*rear)return supported;
+                float along=(ahead-behind)/(front-rear),len=sqrtf(1+along*along);
+                normal[0]=-along*fx/len;normal[1]=-along*fy/len;normal[2]=1/len;
+            }
             if(normal[2]<.7f)return 0;
         }
         supported=0;
@@ -3404,11 +3414,22 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                     /* This sweep restarts at the car, not at the approach's
                        downhill endpoint. Keep its layer reference local too. */
                     if(clear && !corridor_state[option+1]) {
-                        z=car->pos[2];
-                        for(float ahead=0;clear && ahead<=preview;ahead+=2) {
-                            float point[2];race_line_point(&driver->drive,t,ahead,offset,point,&heading);
-                            clear=race_ground_at(world->scene,point[0],point[1],z,&z)!=WSURF_NONE &&
-                                  race_pose_clear(world,car,point[0],point[1],z,heading);
+                        /* Over two metres a ramp can rise past the wheels' reach, which leaves the plan on the
+                           old floor running on underneath it. That floor is right under a jump, whose far end
+                           no wheel can follow; where it leads into the ramp's side, climb between samples. */
+                        for(int climb=0;climb<2;climb++) {
+                            z=car->pos[2];clear=1;
+                            for(float ahead=0;clear && ahead<=preview;ahead+=2) {
+                                float point[2];
+                                if(climb && ahead>0) {
+                                    race_line_point(&driver->drive,t,ahead-1,offset,point,NULL);
+                                    race_ground_at(world->scene,point[0],point[1],z,&z);
+                                }
+                                race_line_point(&driver->drive,t,ahead,offset,point,&heading);
+                                clear=race_ground_at(world->scene,point[0],point[1],z,&z)!=WSURF_NONE &&
+                                      race_pose_clear(world,car,point[0],point[1],z,heading);
+                            }
+                            if(clear)break;
                         }
                         corridor_state[option+1]=clear?1:-1;
                     }

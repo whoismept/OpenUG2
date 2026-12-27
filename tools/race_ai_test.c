@@ -2012,6 +2012,33 @@ int main(void) {
     assert(world_race_progress_update(&misplaced,0,110,0) && misplaced.finished);
     assert(!world_race_bind_course(&misplaced,&source_course,10)); /* no mid-race reordering */
 
+#define NEAR(a,b) (fabsf((a)-(b))<.001f)
+    /* The authored lines replace the outline's ends: nothing before the start or past the finish counts. */
+    float strip_xy[]={0,0,400,0};N2Path strip={strip_xy,2};
+    WRace lined={.active=1,.maxlaps=1,.ngate=5,.has_start_line=1,.has_finish_line=1,
+        .start_line={60,3},.finish_line={300,-3},
+        .gate={{.half=10},{.x=40,.half=10},{.x=150,.half=10},{.x=350,.half=10},{.x=400,.half=10}}};
+    WRace far=lined,early=lined;
+    assert(world_race_bind_course(&lined,&strip,10) && lined.ngate==3);
+    assert(NEAR(lined.gate[0].x,60) && NEAR(lined.gate[1].x,150) && NEAR(lined.gate[2].x,300) && NEAR(lined.gate[2].y,0));
+    world_race_begin(&lined,50,0);
+    assert(world_race_progress_update(&lined,0,160,0) && !lined.finished);
+    assert(!world_race_progress_update(&lined,0,299,0) && world_race_progress_update(&lined,0,301,0) && lined.finished);
+    far.start_line[1]=far.finish_line[1]=50; /* a course that does not pass the lines keeps the outline */
+    assert(world_race_bind_course(&far,&strip,10) && far.ngate==5 && NEAR(far.gate[4].x,400));
+    early.finish_line[0]=20; /* a finish before the start is no finish */
+    assert(world_race_bind_course(&early,&strip,10) && early.ngate==4 && NEAR(early.gate[0].x,60) && NEAR(early.gate[3].x,400));
+    /* A circuit laps at its start line; the outline's first corner becomes an ordinary gate. */
+    float ring_xy[]={0,0,100,0,100,100,0,100,0,0};N2Path ring={ring_xy,5};
+    WRace lapped={.active=1,.maxlaps=1,.ngate=4,.has_start_line=1,.start_line={100,40},.grid_named=1,.grid_heading=1.5707963f,
+        .gate={{.half=10},{.x=100,.half=10},{.x=100,.y=100,.half=10},{.y=100,.half=10}}};
+    WRace facing=lapped;
+    assert(world_race_bind_course(&lapped,&ring,10) && lapped.ngate==5);
+    assert(NEAR(lapped.gate[0].y,40) && NEAR(lapped.gate[0].dy,1) && NEAR(lapped.gate[1].y,100) && NEAR(lapped.gate[3].x,0) && NEAR(lapped.gate[3].y,0) && NEAR(lapped.gate[4].x,100));
+    facing.grid_heading=-1.5707963f; /* the grid faces the other way: that stretch is not the start */
+    assert(world_race_bind_course(&facing,&ring,10) && facing.ngate==4 && NEAR(facing.gate[0].x,0));
+#undef NEAR
+
     char root[]="/tmp/openug2-race-XXXXXX";assert(mkdtemp(root));
     char dir[512];snprintf(dir,sizeof dir,"%s/ROUTESTEST",root);assert(!mkdir(dir,0700));
     starting_grid_test(root);
@@ -2060,6 +2087,8 @@ int main(void) {
     N2Mesh stacked[]={meshes[0],meshes[0]};stacked[1].verts=deck;
     N2Scene layers={stacked,2,2};
     assert(!world_race_grid_ground(&layers,&event,oldgrid,&repaired));
+    oldgrid[2]=16;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==10); /* close over the top road */
+    oldgrid[2]=5;assert(!world_race_grid_ground(&layers,&event,oldgrid,&repaired)); /* between the two */
     oldgrid[2]=10;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==10);
     oldgrid[2]=0;assert(world_race_grid_ground(&layers,&event,oldgrid,&repaired) && repaired==0);
     /* Authored grids can sit on terrain-labelled pavement. Match the shipped
