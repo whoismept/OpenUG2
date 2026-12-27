@@ -74,6 +74,12 @@ int main(void){
  FeMapIcon snapshot[8];
  assert(fwm_city_icons(snapshot,8,shops,2,&g,&career,offered,pos,5)==2);
  assert(snapshot[0].id==123 && snapshot[1].id==789);
+ /* A shop entered by name counts for its type only. */
+ career.nshop=2;career.shop[0].type=3;career.shop[1].type=2;g.shops=1u;
+ assert(fwm_city_icons(snapshot,8,shops,2,&g,&career,offered,pos,5)==2);
+ g.shops=2u;
+ assert(fwm_city_icons(snapshot,8,shops,2,&g,&career,offered,pos,5)==3 && snapshot[0].kind==FWM_ICON_SHOP);
+ g.shops=0;
  g.found[2]=1;
  assert(fwm_city_icons(snapshot,8,shops,2,&g,&career,offered,pos,5)==3);
  assert(snapshot[0].kind==FWM_ICON_SHOP && snapshot[0].x==10);

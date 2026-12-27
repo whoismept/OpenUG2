@@ -610,7 +610,7 @@ static const char *career_mode_icon(const ShopCareerEvent *x) {
     static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
     return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
-typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
+typedef struct { uint32_t hash; int type, stage; uint32_t place; } ShopWorldShop;   /* place: its trigger in the city, TRIGGER_<name> */
 typedef struct {
     int nev, nshop;
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
@@ -623,6 +623,7 @@ typedef struct {
    each shop type the highest stage at which one was entered (-1 never). */
 typedef struct {
     int wins[8][SHOP_RACE_KINDS]; int stage; int found[8];
+    uint32_t shops;                       /* the career's shops entered, a bit each */
     int signed_on[8], sponsor_ev[8][3];   /* a sponsor signed in that stage, and the three events it asks for */
 } ShopProgress;
 
@@ -666,7 +667,8 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
             for (long r = 0; r + 160 <= nsh && c->nshop < SHOP_CAREER_SHOPS; r += 160) {
                 const unsigned char *b = sh + r;
                 if (!memchr(b, 0, 80)) continue;
-                c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157] };
+                char at[96]; snprintf(at, sizeof at, "TRIGGER_%.79s", (const char *)b);
+                c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157], shop_hash(at) };
             }
             for (long r = 0; st && r + 80 <= nst; r += 80)
                 if (st[r] < 8) { c->last[st[r]] = shop_rd_u32(st + r + 40); for (int k = 0; k < 5; k++) c->cap[st[r]][k] = st[r + 48 + k]; }
@@ -738,7 +740,7 @@ static int shop_career_event_for(const ShopCareer *c, const ShopProgress *g, int
    wins). */
 static void shop_progress(const ShopCareer *c, int (*won)(uint32_t, void *), void *ctx, ShopProgress *g) {
     ShopProgress was = *g;   /* the shops found and the sponsors signed are the caller's */
-    memset(g, 0, sizeof *g); memcpy(g->found, was.found, sizeof was.found);
+    memset(g, 0, sizeof *g); memcpy(g->found, was.found, sizeof was.found); g->shops = was.shops;
     memcpy(g->signed_on, was.signed_on, sizeof was.signed_on); memcpy(g->sponsor_ev, was.sponsor_ev, sizeof was.sponsor_ev);
     for (int i = 0; c && i < c->nev; i++)
         if (won && won(c->ev[i].hash, ctx)) g->wins[c->ev[i].stage & 7][c->ev[i].kind]++;
@@ -767,7 +769,7 @@ static int shop_unlocked(const ShopUnlockLevel *u, const ShopCareer *c, const Sh
         for (int i = 0; c && i < c->nshop; i++) {
             if (c->shop[i].hash != u->param) continue;
             int t = c->shop[i].type & 7;
-            if (g->found[t] >= c->shop[i].stage) return 1;
+            if (g->found[t] >= c->shop[i].stage || ((g->shops >> i & 1u) && c->shop[i].stage <= g->stage)) return 1;
             if (why) snprintf(why, cap, "Find this shop in stage %d", c->shop[i].stage);
             return 0;
         }
