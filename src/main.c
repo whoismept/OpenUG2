@@ -34,6 +34,7 @@
 #include "speed_blur.h"
 #include "rhi.h"
 #include "physics.h"
+#include "drag_shift_rules.h"
 #include "drive_stage1.h"
 #include "drive_trace.h"
 #include "player_motion.h"
@@ -11589,6 +11590,12 @@ int main(int argc, char **argv) {
         hud_race_clock_step(&hud_race_clock,
             world.city.race.active?world.city.race.ev:ai_race?world.city.nev:-1,
             race_prepare_pending?0:race_state,1.0/PHYS_TICKRATE);
+        int early_drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        if(drag_active && race_state==1 && early_drag_failure) {
+            world.city.race.failed=early_drag_failure;world.city.race.finished=1;
+            race_state=2;finish_place=nai+1;
+        }
+        drag_failure_checked=1;
         {   /* the player's lap records; drifting is scored instead */
             const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
@@ -14460,6 +14467,8 @@ int main(int argc, char **argv) {
                       !hs.racing && outrun_offer>=0?"Enter Race key: Outrun":
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
+            if(event_race && hs.race_kind==N2_RACE_DRAG && race_state==1 && drag_gear.feedback_seconds>0)
+                hs.notice=rr_drag_grade_text(drag_gear.shift_quality);
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS + CHALLENGES + 1];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
