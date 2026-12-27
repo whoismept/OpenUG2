@@ -1,6 +1,7 @@
 /* drift_drive_test.c -- src/drift_drive.h on flat ground: hold a slide, leave it, swing it over, brake, take off. */
 #include "drift_drive.h"
 #include "drift_finish_policy.h"
+#include "drift_fx.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -66,6 +67,21 @@ int main(void) {
     assert(drift_target_score(0, .9f, 1, 0) == 0 && drift_target_score(NAN, .9f, 1, 0) == 0 && drift_target_score(100, NAN, 1, 0) > 0);
     DriftTargets t = { 2, { 1000, 3000 } };
     assert(drift_target_now(&t, 1, .5f) == 1500 && drift_target_now(&t, 1, 2) == 3000 && drift_target_now(&t, 2, 1) == 0);
+    /* smoke and marks: from the rear tyres, while it slides on the road */
+    const N2WheelAttr wheel = { 1.3f, -1.2f, 1.5f, 1.4f }; const float up[3] = { 0, 0, 1 }, at[3] = { 10, 20, 3 }, wide[4] = { .2f, .2f, .25f, .25f };
+    TyreFxInput fx; TmWheelIn mark[4]; float o[3], v[2] = { 15, 0 };
+    drift_fx_inputs(at, 1.5707963f, up, v, .5f, 1, &wheel, .3f, wide, &fx, mark, o);
+    assert(!fx.emit[0] && !fx.emit[1] && fx.emit[2] && fx.emit[3] && mark[0].masked && !mark[2].masked);
+    assert(fabsf(fx.centre[2][0] - 9.3f) < 1e-3f && fabsf(fx.centre[2][1] - 18.8f) < 1e-3f && fabsf(fx.centre[2][2] - 3.3f) < 1e-3f);   /* left rear, nose along +y */
+    assert(tm_lays(&mark[3]) && !tm_lays(&mark[1]) && mark[3].width == .25f && fabsf(mark[3].l[0] + 1) < 1e-3f);
+    drift_fx_inputs(at, 0, up, v, .05f, 1, &wheel, .3f, wide, &fx, mark, o); assert(!fx.emit[2] && !tm_lays(&mark[2]));
+    drift_fx_inputs(at, 0, up, v, .5f, 0, &wheel, .3f, wide, &fx, mark, o); assert(!fx.emit[2] && !tm_lays(&mark[2]));
+    static TyreFx puff; puff.axle[1].count = 2;   /* a fresh puff goes along with the car, an old one stays */
+    puff.axle[1].live[0].particle = (FlameParticle){ .left = 2, .life = 2 }; puff.axle[1].live[1].particle = (FlameParticle){ .left = .5f, .life = 2 };
+    drift_fx_carry(&puff, v, .1f);
+    assert(fabsf(puff.axle[1].live[0].particle.p[0] - .9f) < 1e-4f && puff.axle[1].live[1].particle.p[0] == 0);
+    NitroFlame thin = { .count = 1 }; thin.emitter[0].def.rate = 1; thin.emitter[0].def.life = 4;
+    drift_fx_effect(&thin); assert(thin.emitter[0].def.rate == 3.5f && thin.emitter[0].def.life == 2);
     WRace race = {0}; AiRace nobody[1]; t = (DriftTargets){ 3, { 1000, 3000, 2000 } };
     race.kind = N2_RACE_DRIFT; race.drift.bank = 1500; race.drift.chain = 1000;
     assert(drift_finish_rank(&t, &race, nobody, 0) == 2 && race.drift.bank == 2500 && !race.failed);   /* the running chain counts */
