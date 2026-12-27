@@ -1252,6 +1252,7 @@ static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, c
 #include "host_countdown_intro.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
+#include "nis_render.h"
 #include "debug.h"
 #include "camera.h"      /* gameplay camera (docs/CAMERA.md) */
 #include "pause_menu.h"
@@ -8411,6 +8412,7 @@ int main(int argc, char **argv) {
     PostRaceInfo results_info={0}; PostRace *postrace=NULL;
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
+    NisRender *intro_people = NULL;
     const char *outrun_notice=NULL;Uint32 outrun_notice_until=0;
 #ifdef OPENUG2_MENU
     Fe frontend;
@@ -10182,6 +10184,7 @@ int main(int argc, char **argv) {
                         }
                         race_intro_start(&race_intro);
                     }
+                    nis_render_load(&intro_people,dataroot,&race_intro,n2_read_file);
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
                     if(g_dbg.race_log_auto)g_dbg.race_log_start=1;
@@ -13376,6 +13379,7 @@ int main(int argc, char **argv) {
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
+        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
         if (ncar) {
             rhi_cmd_bind_pipeline(cpipe.glass);   /* alpha blend, depth tested, no write */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 0.0f;
@@ -16292,6 +16296,7 @@ int main(int argc, char **argv) {
     rhi_buffer_destroy(rain_vbo);
     rhi_buffer_destroy(wall_debug_vbo);
     free_headlight_shadows(&headlight_shadows);
+    nis_render_free(intro_people);
     shop_ui_destroy(shop_ui);
     shop_platform_free(&shop_room);
     clear_car_vinyl();
