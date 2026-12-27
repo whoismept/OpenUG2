@@ -21,6 +21,8 @@ static void tour_begin(Tournament *t, int races, int cars) {
     t->races = races > 1 ? races : 0;
     t->cars = cars < 1 ? 1 : cars > TOUR_CARS ? TOUR_CARS : cars;
 }
+/* The race is driven over again. */
+static void tour_race_again(Tournament *t) { memset(t->crossed, 0, sizeof t->crossed); t->ncrossed = 0; }
 static void tour_crossed(Tournament *t, int car) {
     if (car >= 0 && car < t->cars && !t->crossed[car]) t->crossed[car] = ++t->ncrossed;
 }

@@ -11,6 +11,7 @@ int main(void) {
     tour_begin(&t, 2, 6); CHECK(t.races == 2 && t.cars == 6 && !t.done, "two races");
     CHECK(tour_points(1) == 8 && tour_points(6) == 1 && tour_points(0) == 0 && tour_points(7) == 0, "points of a place");
     CHECK(tour_points(4) == 3 && tour_points(5) == 2, "fourth is worth more than fifth");
+    tour_crossed(&t, 5); tour_race_again(&t);
     tour_crossed(&t, 3); tour_crossed(&t, 0); tour_crossed(&t, 3); tour_crossed(&t, 9);
     const float far[TOUR_CARS] = { 0, 2.5f, 7, 0, 7.5f, 1 };
     tour_score(&t, far);

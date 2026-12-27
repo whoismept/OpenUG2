@@ -1111,6 +1111,15 @@ not entire padded records. Census over the shipped regions: **105 events
 `ROUTESL4RR` have no numeric event Paths files and empty `RoutesFreeRoam`
 route bodies in this dump. This does not prove absence of runtime AI there.
 
+### `0x30220` — preset cars (`GLOBALB.BUN`)
+
+32 records of 824 bytes: `+8` char[32] car folder, `+40` char[32] preset name
+(`CALEB_GTO`, `NIKKI_MUSTANGGT`, `DDAY_PLAYER_CAR`, ...), then hashes of the parts
+fitted, not decoded. A career event record (`0x34A11`, 136 bytes) names its
+opponents from `+64`: 12 bytes each, `u16` name in the string pool, `u16` 3,
+`u32` preset name hash (`RANDOM` for most), three skill bytes (easy, medium,
+hard) and one catch-up flag; `+124` is how many.
+
 ### `0x3414a` — triggers of the city (`PathsFreeRoam.bin`)
 
 In the `0x80034147` container, `0x11` filler, then records of their own size:
