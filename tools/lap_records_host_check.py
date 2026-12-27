@@ -13,8 +13,11 @@ def block(start):
     return source[start:end]
 
 lap = source.index("{   /* the player's lap records;")
-drag = source.index('int drag_failure=race_drag_failure(')
-steps = '\n'.join(block(at) for at in sorted((lap, drag)))
+early = source.index('int early_drag_failure=race_drag_failure(')
+early_end = source.index('drag_failure_checked=1;', early) + len('drag_failure_checked=1;')
+drag = source.index('int drag_failure=drag_failure_checked ?')
+steps = '\n'.join(text for _, text in sorted(((lap, block(lap)),
+    (early, source[early:early_end]), (drag, block(drag)))))
 pathlib.Path(sys.argv[2]).write_text('''
 #include "world.h"
 #include "lap_records.h"
@@ -29,6 +32,7 @@ static float wall_impulse, race_contact;
 static const char *laps_file="build/lap-records-host-unused.sav";
 static void cam_mkdir_parents(const char *file) { (void)file; }
 static void step(void) {
+    int drag_failure_checked=0;
 STEPS
 }
 static void prepare(int drag) {
