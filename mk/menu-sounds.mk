@@ -33,8 +33,8 @@ gui-nav-test: tools/gui_nav_test.c $(GUI_ART_SRC) $(GUI_ART_HDR) src/options_men
 .PHONY: gui-nav-test
 
 # Headless navigation notifications for filtered cars and deletion.
-menu-sound-filter-test: tools/menu_sound_filter_test.c src/main_menu.c src/gui_view.c $(GUI_ART_SRC) $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) $(HDRS)
+menu-sound-filter-test: tools/menu_sound_filter_test.c src/main_menu.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) $(HDRS)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/menu_sound_filter_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/menu_sound_filter_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm -lz
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/menu_sound_filter_test.c src/fe_profile.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o build/menu_sound_filter_test $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm -lz
 	./build/menu_sound_filter_test
 .PHONY: menu-sound-filter-test
