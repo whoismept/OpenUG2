@@ -184,7 +184,7 @@ static unsigned char *g_marker_data[8]; static long g_marker_len[8]; static int 
    CHAL/<name hash> a drive done, SMS/<name hash> a message received, READ/<name hash> read. */
 static int g_star_n, g_star[CHALLENGES]; static float g_star_pos[CHALLENGES][3];
 static int g_star_near = -1, g_star_call = -1;   /* the star within reach; the one whose call is on the screen */
-static int g_run = -1, g_run_retry, g_unique_menu = -1;   /* the drive on; its failure being asked about; the reward being chosen */
+static int g_run = -1, g_run_retry, g_unique_menu = -1, g_cover = -1;   /* the drive on; its failure being asked about; the reward being chosen */
 static int g_sponsor_ask = 1, g_sponsor_pick = -1;          /* look for a stage without a sponsor; the one being signed */
 static int g_unique_open = -1, g_roam_mail;                 /* the reward to open a menu for; free roam, where messages can be read */
 static float g_run_left, g_run_far, g_run_goal[3], g_roam_seconds;   /* seconds left, metres at the start, the place to reach */
@@ -9811,14 +9811,15 @@ int main(int argc, char **argv) {
                     printf("Career: %s reached with %.1f s left\n", c->name, g_run_left);
                     if (!shop_ui) shop_ui = shop_ui_create(dataroot);
                     if (c->type == CHALLENGE_SHOWCASE) {
-                        char text[400], title[96];
                         career.money += c->pay; career_flag_set(&career, "CHAL", c->hash);
                         if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
-                        snprintf(title, sizeof title, "%s", shop_ui_text(shop_ui, text_key_more(c->title, "_TITLE"), "Magazine cover"));
-                        snprintf(text, sizeof text, "%s^^%s: $%d", shop_ui_text(shop_ui, text_key_more(c->title, "_BODY"), "Magazine cover awarded!"),
-                                 shop_ui_text(shop_ui, shop_hash("HUD_MAGAZINE_REWARD"), "Bank Reward for Magazine"), c->pay);
-                        shop_ui_open_note(shop_ui, title, shop_ui_text(shop_ui, shop_hash("MAGAZINES_TITLE"), "Magazines"), text);
-                        g_run = -1; g_offer_dirty = 1; g_dbg.gps_n = 0; speed = vel[0] = vel[1] = 0;
+                        uint32_t art = 0; static const char *const table[2] = { "SHOWCASE", "FRONTEND" };
+                        for (int k = 0; k < 2 && !art; k++) {
+                            char path[1024]; long len = 0; snprintf(path, sizeof path, "%s/FRONTEND/MAGAZINES_%s.BIN", dataroot, table[k]);
+                            unsigned char *data = n2_read_file(path, &len); art = challenge_cover(data, len, c->title, c->hash >> 8 & 1); free(data);
+                        }
+                        g_cover = g_run; g_run = -1; g_offer_dirty = 1; g_dbg.gps_n = 0; speed = vel[0] = vel[1] = 0;
+                        if (!shop_ui_open_cover(shop_ui, art)) printf("Career: no cover picture for %s\n", c->name);   /* the note follows either way */
                     } else { g_unique_open = g_run; g_run = -1; g_dbg.gps_n = 0; speed = vel[0] = vel[1] = 0; }
                 } else if (g_run_left <= 0) {
                     printf("Career: too late for %s, %.0f m short\n", c->name, far);
@@ -10214,6 +10215,13 @@ int main(int argc, char **argv) {
                 printf("Career: %s, %d s to (%.0f, %.0f)\n", g_chal.c[c].name, g_chal.c[c].seconds, g_run_goal[0], g_run_goal[1]);
             } else g_run = -1;
             g_star_call = -1; g_run_retry = 0;
+        }
+        if (g_cover >= 0 && !shop_ui_is_open(shop_ui)) {   /* the picture is taken: what it brings */
+            const Challenge *c = &g_chal.c[g_cover]; char text[400], title[96]; g_cover = -1;
+            snprintf(title, sizeof title, "%s", shop_ui_text(shop_ui, text_key_more(c->title, "_TITLE"), "Magazine cover"));
+            snprintf(text, sizeof text, "%s^^%s: $%d", shop_ui_text(shop_ui, text_key_more(c->title, "_BODY"), "Magazine cover awarded!"),
+                     shop_ui_text(shop_ui, shop_hash("HUD_MAGAZINE_REWARD"), "Bank Reward for Magazine"), c->pay);
+            shop_ui_open_note(shop_ui, title, shop_ui_text(shop_ui, shop_hash("MAGAZINES_TITLE"), "Magazines"), text);
         }
         if (g_sponsor_pick >= 0 && !shop_ui_is_open(shop_ui)) {   /* "Want to sign on with ...?" is answered */
             const CareerSponsor *s = &g_chal.sponsor[g_sponsor_pick];
@@ -11691,7 +11699,8 @@ int main(int argc, char **argv) {
             want[2] = render_player.pos[2]+g_dbg.chase_height;
         }
         int free_active=g_dbg.freecam && race_state!=3 && shotyaw>=1e8f;
-        int orbit_active=!free_active && perf_orbit!=0.0f && race_state!=3 && shotyaw>=1e8f;
+        int cover_view=shop_ui_cover_open(shop_ui);   /* the photographer's view, from the front and low down (CAR-08) */
+        int orbit_active=!free_active && (perf_orbit!=0.0f || cover_view) && race_state!=3 && shotyaw>=1e8f;
         if(orbit_active && orbit_was_active && perf_orbit!=0.0f && !pause_frame)orbit_yaw+=perf_orbit;
         if(orbit_active) {
             if(!orbit_was_active) {
@@ -11702,6 +11711,10 @@ int main(int argc, char **argv) {
             want[0]=render_player.pos[0]-cosf(yaw)*chase*cosf(orbit_pitch);
             want[1]=render_player.pos[1]-sinf(yaw)*chase*cosf(orbit_pitch);
             want[2]=render_player.pos[2]+g_dbg.chase_height+chase*sinf(orbit_pitch);
+            if(cover_view) {
+                yaw=render_player.head+(float)M_PI-.55f;orbit_yaw=yaw-render_player.head;orbit_pitch=.2f;
+                want[0]=render_player.pos[0]-cosf(yaw)*6.4f;want[1]=render_player.pos[1]-sinf(yaw)*6.4f;want[2]=render_player.pos[2]+1.15f;
+            }
         }
         orbit_was_active=orbit_active;
         /* Normalize the chase spring to elapsed time, independently of FPS. */
@@ -11712,6 +11725,7 @@ int main(int argc, char **argv) {
         if (!showroom) shop_cam_live = 0;
         float idealtgt[3] = { render_player.pos[0], render_player.pos[1], render_player.pos[2]+1.5f };  /* car centre, slightly up */
         if (showroom) memcpy(idealtgt, shop_cam_aim, sizeof idealtgt);
+        if (cover_view) idealtgt[2] = render_player.pos[2] + .75f;
         if (!camtgt_init) { camtgt[0]=idealtgt[0]; camtgt[1]=idealtgt[1]; camtgt[2]=idealtgt[2]; camtgt_init=1; }
         int camera_mode=free_active?3:orbit_active?2:race_state==3?1:0;
         if(pose_snap || camera_history_mode!=camera_mode) {

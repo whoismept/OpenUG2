@@ -1160,6 +1160,14 @@ In the career container `0x80034A10`, with names as offsets into its string pool
 Start triggers and places are type 13 records of `PathsFreeRoam.bin`; a shop's
 own trigger, type 14, is named `TRIGGER_` and the shop's name of `0x34A12`.
 
+### `0x30231`, `0x30230` — magazine layouts (`FRONTEND/MAGAZINES_SHOWCASE.BIN`, `MAGAZINES_FRONTEND.BIN`)
+
+One chunk per file. Rows found by the magazine's title key: in the showcase file
+(56 bytes, 14 magazines shot in the street) two printed layers at `+24`/`+28`;
+in the front end file (104 bytes, the others) three backgrounds at `+32`, two
+printed layers at `+44`/`+48`, three figures at `+52`. The textures are in
+`MAGAZINES_STREAMING_LOW.bin` and `_HIGH.bin`. Only the printed layers are used.
+
 ### `0x30220` — preset cars (`GLOBALB.BUN`)
 
 32 records of 824 bytes: `+8` char[32] car folder, `+40` char[32] preset name
