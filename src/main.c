@@ -3981,6 +3981,7 @@ static CxInput g_cx;                                     /* key/button bindings 
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
     if (!pm) return NULL;
+    pause_menu_set_map_legend(pm, 1);
     st_gfx_defaults(gfx);
     const RhiCaps *rc = rhi_caps();
     st_gfx_caps_full(caps, 1 + (rc->max_samples >= 4) + (rc->max_samples >= 8));   /* off, 4x, 8x */
