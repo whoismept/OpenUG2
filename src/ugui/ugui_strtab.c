@@ -65,12 +65,13 @@ int ug_strtab_load(UgStrTab *t, const uint8_t *chunk, size_t len,
     uint32_t psize = rd32(chunk + 4);
     if (psize > len - 8) return fail(err, errlen, "string table: chunk runs past buffer");
     const uint8_t *p = chunk + 8;
-    if (psize < 36 + 512) return fail(err, errlen, "string table: payload too small");
+    if (psize < 16) return fail(err, errlen, "string table: payload too small");
     uint32_t hdr = rd32(p), count = rd32(p + 4), tab = rd32(p + 8), area = rd32(p + 12);
     /* 0x20: count, entry table, string area, 16-byte name, code map length, map.
        0x10 (the PC language files): the same without the name. */
     if (hdr != 0x20 && hdr != 0x10) return fail(err, errlen, "string table: bad header size");
     const uint32_t mapat = hdr == 0x20 ? 32 : 16;
+    if (psize < mapat + 4 + 512) return fail(err, errlen, "string table: payload too small");
     if (rd32(p + mapat) != 256) return fail(err, errlen, "string table: bad code map length");
     if ((uint64_t)tab + (uint64_t)count * 8 > psize) return fail(err, errlen, "string table: entry table out of range");
     if (area > psize) return fail(err, errlen, "string table: string area out of range");
