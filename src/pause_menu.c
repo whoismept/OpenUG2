@@ -22,6 +22,7 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include "fe_credits.h"
 #include <stdio.h>
 
 typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS, PM_MAP, PM_SMS, PM_CREDITS, PM_TRAX } PmView;
@@ -64,12 +65,14 @@ struct PauseMenu {
     /* PC Back / Continue pills of the pause screen */
     int pill_hover, pill_initialized, press_pill;
     UgAnim pill_pulse, pill_glow;
+    FeCredits credits;
     OptionsMenu options;         /* hub, Display and Customize, SPEC_GUI */
     StGraphics *opt_gfx; const StGfxCaps *opt_caps; StRegStore *opt_store;
     int options_enabled;         /* the host lent the settings: the Options entry exists */
     int front;                   /* opened by the main menu: the option screens only, no pause screen */
     int *mouse_look, *camera; const OmHostRow *resolution;
     CxInput *cx;                 /* bindings and joysticks, lent by the host (Controls screen) */
+    int save_result;
     int controls_checked;        /* the Controls resources were verified (once, at creation) */
     int capture_actions, capture_last_action;
     char status[256];
@@ -124,6 +127,11 @@ static void pause_switch_view(PauseMenu *p, PmView want, OmScreen scr) {
                 p->seen_ps_exit = p->ps.exit_serial;
                 p->seen_ps_dialog = p->ps.dialog_serial;
             }
+        } else if (want == PM_CREDITS) {
+            p->credits.ms = 0;
+            for (int i = 0; i < p->scr.scene.n; i++)
+                if (p->scr.scene.nodes[i].obj->name_hash == 0xe6093486u)
+                    p->scr.scene.nodes[i].app_hidden = 1;
         } else if (want == PM_HUB) {
             ok = gv_carousel_bind(&p->car_v, &p->scr, &p->options.hub);
             p->seen_hub_exit = p->options.exit_serial;
@@ -203,6 +211,8 @@ static void pause_views_update(PauseMenu *p, float ms) {
             pause_entries_to_view(p, e);
             gv_carousel_apply(&p->car_v, &p->ps.car, e, p->ps.n, gv_text(&p->assets, PAUSE_HEADING_KEY, "Pause"),
                               p->ps.move_serial, p->ps.move_dir);
+        } else if (p->view == PM_CREDITS) {
+            if (!p->options.exiting) fcr_update(&p->credits, ms);
         } else if (p->view == PM_HUB) {
             if (p->options.exit_serial != p->seen_hub_exit) {
                 p->seen_hub_exit = p->options.exit_serial;
@@ -270,6 +280,7 @@ void pause_menu_destroy(PauseMenu *p) {
     ug_gl_destroy(p->gl);
     ug_cv_free(&p->canvas);
     if (p->pill_initialized) { ug_anim_free(&p->pill_pulse); ug_anim_free(&p->pill_glow); }
+    fcr_close(&p->credits);
     ug_assets_close(&p->assets);
     free(p);
 }
@@ -292,6 +303,7 @@ void pause_menu_open(PauseMenu *p) {
     p->front = 0;
     om_close(&p->options);
     om_reset_session(&p->options);
+    fcr_close(&p->credits);
     pause_start_pause_screen(p);
     p->open = 1;
     p->ui_ms = 0;
@@ -314,6 +326,9 @@ int pause_menu_open_options(PauseMenu *p) {
     OmConfig cfg;
     om_config_default(&cfg, OM_CTX_FRONTEND);
     cfg.mouse_look = p->mouse_look; cfg.camera = p->camera; cfg.resolution = p->resolution; cfg.profile = p->cx ? p->cx->profile : NULL;
+    cfg.credits_available = p->assets_open && ug_assets_package(&p->assets, "Credits.fng") &&
+        gv_texture(&p->assets, 0x51009E20u) &&
+        fcr_open(&p->credits, p->assets.dir, p->assets.language);
     om_open_frontend_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
     p->front = 1;
     p->open = 1;
@@ -602,6 +617,11 @@ static void pause_open_hub(PauseMenu *p) {
     om_open_hub(&p->options, &cfg, p->opt_gfx, p->opt_caps, p->opt_store);
 }
 
+int pause_menu_take_save_result(PauseMenu *p) {
+    if (!p) return 0;
+    int result = p->save_result; p->save_result = 0; return result;
+}
+
 FeAction pause_menu_update(PauseMenu *p, float seconds) {
     if (!pause_menu_is_open(p)) return FE_ACTION_NONE;
     float ms = seconds > 0 ? seconds * 1000.0f : 0.0f;
@@ -615,14 +635,21 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
             CbPadSample sample;
             if (pad >= 0) { cx_sample(p->cx, pad, &sample); om_pad_frame(&p->options, &sample); }
         }
+        int writes = p->options.registry_writes;
         om_update(&p->options, seconds);
+        if (p->options.registry_writes != writes && (p->options.last_write_status != ST_OK || !p->save_result))
+            p->save_result = p->options.last_write_status == ST_OK ? 1 : -1;
         OmEvent oe;
         while ((oe = om_poll_event(&p->options)) != OM_EV_NONE) {
             if (oe == OM_EV_RESUME_GAME) a = FE_ACTION_RESUME;           /* Start: nothing is written (SPEC_GUI 5.2) */
             else if (oe == OM_EV_CONTROLS_CHANGED) {                     /* Controls left with edited bindings (D4) */
-                if (p->cx && cx_save(p->cx)) fprintf(stderr, "controls: could not save the bindings\n");
+                int ok = p->cx && !cx_save(p->cx);
+                if (!ok) fprintf(stderr, "controls: could not save the bindings\n");
+                if (!ok || !p->save_result) p->save_result = ok ? 1 : -1;
             } else if (oe == OM_EV_PROFILE_CHANGED) {
-                if (p->cx && cx_save(p->cx)) fprintf(stderr, "options: could not save the profile\n");
+                int ok = p->cx && !cx_save(p->cx);
+                if (!ok) fprintf(stderr, "options: could not save the profile\n");
+                if (!ok || !p->save_result) p->save_result = ok ? 1 : -1;
             } else if (oe == OM_EV_LEAVE_TO_PAUSE && p->front) a = FE_ACTION_RESUME;   /* back to the main menu */
             else if (oe == OM_EV_LEAVE_TO_PAUSE) {                       /* hub Back: the pause screen is built afresh */
                 pause_start_pause_screen(p);
@@ -705,12 +732,18 @@ static void pause_draw_pills(PauseMenu *p) {
     }
 }
 
+static int pause_draw_screen(PauseMenu *p, UgCanvas *cv) {
+    int ok = gv_screen_draw(&p->scr, &p->ui, cv);
+    if (ok && p->view == PM_CREDITS) fcr_draw(&p->credits, &p->assets, cv);
+    return ok;
+}
+
 /* Composes the current screen, the dialog over it and the pause pills into the canvas. */
 static void pause_compose(PauseMenu *p) {
     UgCanvas *cv = &p->canvas;
     ug_cv_clear(cv);
     if (!p->visual || !p->scr.loaded) { cv->visual_status = UG_VIS_UNAVAILABLE; return; }
-    if (!gv_screen_draw(&p->scr, &p->ui, cv)) {
+    if (!pause_draw_screen(p, cv)) {
         p->visual = 0;
         snprintf(p->status, sizeof p->status, "%s", p->scr.status);
         fprintf(stderr, "pause: %s\n", p->status);

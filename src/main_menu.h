@@ -63,13 +63,16 @@ enum { MM_CARS_STOCK, MM_CARS_MINE, MM_CARS_CAREER, MM_CAR_FILTERS };
 
 /* Quick Race's settings, each an index into the texts its row shows. */
 #define MM_MAX_LAPS 10
+#define MM_HAS_FREE_RUN 1
 typedef struct {
     int opponents[2];       /* count - 1, of up to 3; [1] of up to 5 in the Underground Racing League */
     int difficulty;         /* easy, medium, hard */
     int catch_up;           /* off, on */
+    int local_players;      /* Street X: 0 one player, 1 two players; session only */
     int laps;               /* count - 1, of up to MM_MAX_LAPS */
     int traffic;            /* none, low, medium, high */
     int reverse;            /* forward, reverse; only where the track has it */
+    int lap_knockout;       /* Circuit only: off, on; distance follows the field */
 } MmRace;
 
 MainMenu *main_menu_create(const char *dataroot);   /* needs a current GL context */
@@ -83,11 +86,13 @@ int  main_menu_available(const MainMenu *m);        /* its packages, art and fon
 /* Opens on `first`. `saved_career`: a career is saved, so the career screen offers Resume Career and
  * a new career asks before it overwrites the save. */
 void main_menu_open(MainMenu *m, MmScreen first, int saved_career);
-/* The tracks and cars of Quick Race (borrowed); without both its entry stays disabled. `car` is the car the
+/* The tracks and cars of Quick Race (borrowed); races need both. `car` is the car the
  * car screen opens on. Call before main_menu_open. */
 void main_menu_set_quick_race(MainMenu *m, const MmTrack *tracks, int ntracks, const MmCar *cars, int ncars, int car);
 void main_menu_set_race(MainMenu *m, MmRace *race);   /* lent by the host, edited in place; without it the option screens are left out */
 int  main_menu_car(const MainMenu *m);              /* the car screens and Customize: the car shown, else -1 */
+int  main_menu_quick_car(const MainMenu *m);         /* selected Quick Race car, including outside its screen */
+int  main_menu_quick_car_filter(const MainMenu *m);  /* selected Quick Race filter */
 int  main_menu_car_filter(const MainMenu *m);       /* MM_CARS_*: how the chosen car is to stand */
 void main_menu_cars_changed(MainMenu *m);           /* the host changed career or custom while the menu is open */
 int  main_menu_shop(const MainMenu *m);             /* Customize: the shop (shop.h's kind) chosen or in focus, else -1 */
@@ -95,6 +100,8 @@ int  main_menu_track(const MainMenu *m);            /* the chosen track's id, 0 
 int  main_menu_is_open(const MainMenu *m);
 int  main_menu_screen(const MainMenu *m);           /* the screen shown, -1 when closed */
 void main_menu_close(MainMenu *m);
+/* Free Run holds the menu open and ignores input until the host acknowledges it. */
+void main_menu_free_run_result(MainMenu *m, int success);
 void main_menu_key(MainMenu *m, int key);
 /* Pointer in top-left virtual units (640 x 480): hover lights a PC bar button; a click presses
  * a button or navigates the carousel. Returns 1 when the menu used the click (under the option

@@ -48,16 +48,18 @@ static const CustRow k_customize[] = {
 #define N_CUSTOMIZE ((int)(sizeof k_customize / sizeof k_customize[0]))
 
 /* The profile's options, SPEC 5.2-5.4 (their label keys, fields and domains). Only those the engine carries out
- * have a row: no music or speech is mixed, there is no mirror, jump camera, split time, leaderboard or force
+ * have a row: no music or speech is mixed, there is no jump camera, split time, leaderboard or force
  * feedback yet, and the mixer is mono. */
 typedef struct OmField { OmScreen page; uint32_t key; const char *label; size_t at; const OmText *text; int n; } OmField;
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
+static const OmText t_transmission[2] = { { 0x61CB0720u, "Auto" }, { 0x1B3A2485u, "Manual" } };
 static const OmText t_units[2] = { { 0x8569AB44u, "MPH" }, { 0x8569A25Fu, "KM/H" } };
 static const OmText t_map[3] = { { OM_KEY_OFF, "Off" }, { 0xF75595F2u, "Static" }, { 0xF4B00E99u, "Rotate" } };
 /* Super Far is left out: only drift events use it, and they always do */
 static const OmText t_camera[4] = { { 0xC3E9AE58u, "Bumper" }, { 0x414F19D7u, "Hood" }, { 0x5AE3441Fu, "Close" }, { 0x1EA4CEC2u, "Far" } };
 #define VOLUME_STEPS 21          /* 0.0 .. 1.0 in steps of 0.05 */
 static const OmField k_field[] = {
+    { OM_SCREEN_PLAYER, 0xD31407E7u, "Transmission", offsetof(StProfile, player[0].transmission), t_transmission, 2 },
     { OM_SCREEN_AUDIO, 0x26782C3Eu, "Master Volume", offsetof(StProfile, audio.master), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xFD487543u, "Sound Effects Volume", offsetof(StProfile, audio.sfx), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xA2B1F888u, "Engine Volume", offsetof(StProfile, audio.engine), NULL, VOLUME_STEPS },
@@ -65,6 +67,7 @@ static const OmField k_field[] = {
     { OM_SCREEN_GAMEPLAY, 0xF86A6272u, "Speedometer Units", offsetof(StProfile, gameplay.speedo_units), t_units, 2 },
     { OM_SCREEN_GAMEPLAY, 0x9FA5EC9Eu, "Race Map Mode", offsetof(StProfile, gameplay.race_map_mode), t_map, 3 },
     { OM_SCREEN_GAMEPLAY, 0xC6269082u, "Explore Map Mode", offsetof(StProfile, gameplay.explore_map_mode), t_map, 3 },
+    { OM_SCREEN_PLAYER, 0x85A6CE05u, "Rearview Mirror", offsetof(StProfile, gameplay.rearview_mirror), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0xAC148579u, "Gauges", offsetof(StProfile, player[0].gauges), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },
@@ -86,6 +89,8 @@ static const OmHubEntry k_hub[OM_HUB_ENTRIES] = {
 /* The Controls entry (CONTROLS_SPEC 2.1 row 5): icon OPTIONS_ICON_CONTROLS, label key of "Controls". Its text
  * comes from the language file only: no English fallback is carried. */
 static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HUB_PAGE_CONTROLS };
+static const OmHubEntry k_hub_credits = { 0x51009E20u, 0x0905101Fu, "Credits", OM_HUB_PAGE_CREDITS };
+#define OM_HAS_CREDITS 1
 #define HUB_PAGE_DISPLAY 1
 #define HUB_PAGE_TRAX 5
 static const OmHubEntry k_hub_trax = { 0xC52CCBF6u, 0xDCFB6B36u, "EA GAMES\xE2\x84\xA2 TRAX", HUB_PAGE_TRAX };
@@ -95,6 +100,7 @@ static const OmHubEntry k_hub_trax = { 0xC52CCBF6u, 0xDCFB6B36u, "EA GAMES\xE2\x
 
 static int profile_page(OmScreen s) { return s == OM_SCREEN_GAMEPLAY || s == OM_SCREEN_AUDIO || s == OM_SCREEN_PLAYER; }
 const char *om_package_name(OmContext ctx, OmScreen screen) {
+    if (screen == OM_SCREEN_CREDITS) return "Credits.fng";
     if (screen == OM_SCREEN_CUSTOMIZE) return "UI_PC_Customize_Options.fng";
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? "UI_PauseOptions.fng" : "UI_Options.fng";
     if (screen == OM_SCREEN_HUB) return om_hub_package_name(ctx);
@@ -105,6 +111,7 @@ const char *om_package_name(OmContext ctx, OmScreen screen) {
     return NULL;
 }
 uint32_t om_package_key(OmContext ctx, OmScreen screen) {
+    if (screen == OM_SCREEN_CREDITS) return 0xE5FE9776u;
     if (screen == OM_SCREEN_CUSTOMIZE) return 0xC4ACC9A5u;
     if (screen == OM_SCREEN_DISPLAY || profile_page(screen)) return ctx == OM_CTX_INGAME ? 0xAEA9078Fu : 0x551CA351u;
     if (screen == OM_SCREEN_HUB) return ctx == OM_CTX_INGAME ? 0x73F51C74u : 0x1E74C936u;
@@ -242,6 +249,9 @@ static void build_customize(OptionsMenu *m) {
     }
 }
 
+static int credits_available(const OptionsMenu *m) {
+    return m->cfg.ctx == OM_CTX_FRONTEND && m->cfg.credits_available;
+}
 static void build_hub(OptionsMenu *m) {
     m->hub_count = 0;
     while (m->hub_count < OM_HUB_MAX && om_hub_entry_of(m, m->hub_count)) m->hub_count++;
@@ -517,8 +527,7 @@ static void begin_exit(OptionsMenu *m, OmExit kind) {
 static void finish_exit(OptionsMenu *m);
 
 static void write_registry(OptionsMenu *m) {
-    if (!m->store) return;
-    m->last_write_status = st_gfx_save(m->store, m->gfx);
+    m->last_write_status = m->store ? st_gfx_save(m->store, m->gfx) : ST_E_IO;
     m->registry_writes++;
 }
 
@@ -527,6 +536,7 @@ static void finish_exit(OptionsMenu *m) {
     m->exiting = 0;
     m->exit_kind = OM_EXIT_NONE;
     switch (kind) {
+    case OM_EXIT_TO_CREDITS: enter_screen(m, OM_SCREEN_CREDITS); break;
     case OM_EXIT_TO_DISPLAY: enter_screen(m, OM_SCREEN_DISPLAY); break;     /* fresh build, focus on row 1 */
     case OM_EXIT_TO_CUSTOMIZE: enter_screen(m, OM_SCREEN_CUSTOMIZE); break;
     case OM_EXIT_TO_CONTROLS: enter_screen(m, OM_SCREEN_CONTROLS); break;
@@ -642,6 +652,7 @@ static void hub_activate(OptionsMenu *m) {
     else if (page == 0 && m->cfg.profile) begin_exit(m, OM_EXIT_TO_AUDIO);
     else if (page == 3 && (m->cfg.profile || m->cfg.camera)) begin_exit(m, OM_EXIT_TO_PLAYER);
     else if(page==2 && (m->cfg.mouse_look || m->cfg.profile))begin_exit(m,OM_EXIT_TO_GAMEPLAY);
+    else if (page == OM_HUB_PAGE_CREDITS) begin_exit(m, OM_EXIT_TO_CREDITS);
     else if (page == OM_HUB_PAGE_CONTROLS) begin_exit(m, OM_EXIT_TO_CONTROLS);
     else { gui_nav_notify(GUI_NAV_REFUSED); return; }
     gui_nav_notify(GUI_NAV_ACCEPT);
@@ -720,6 +731,10 @@ void om_input(OptionsMenu *m, OmInput in) {
     }
     if (m->screen == OM_SCREEN_CONTROLS) { cm_input(&m->cm, cm_input_of(in)); controls_pump(m); return; }
     if (m->screen == OM_SCREEN_HUB) { hub_input(m, in); return; }
+    if (m->screen == OM_SCREEN_CREDITS) {
+        if (in == OM_IN_BACK) begin_exit(m, OM_EXIT_LEAVE_GAMEPLAY);
+        return;
+    }
     if (m->nrows == 0) return;
     if ((m->screen == OM_SCREEN_QR_MODE || m->screen == OM_SCREEN_QR_TRACK) && in != OM_IN_UP && in != OM_IN_DOWN && in != OM_IN_LEFT && in != OM_IN_RIGHT) return;
     switch (in) {

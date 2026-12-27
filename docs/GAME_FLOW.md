@@ -99,8 +99,8 @@ rewards. A failed attempt must not advance unlock counters. Hidden events, spons
 races, URL rounds/tournaments, outruns and photo events need distinct completion
 records; one generic `races_won` value cannot safely implement all these gates.
 The exact retail points table, tie resolution, timing limits and reward amounts
-remain to be verified before implementing each mode. URL events use a wiki's table
-(PROVENANCE SHOP-14).
+remain to be verified before implementing each mode. URL events use the original
+game's table (PROVENANCE SHOP-14).
 
 ### Event mechanics, HUD and camera reference
 

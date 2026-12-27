@@ -116,10 +116,19 @@ region with `--track`. For a closed-loop path directly, use
 - `--help` shows the command syntax. Select a single region for driving.
   `--track ALL` is a diagnostic mode.
 
+## Continue from a save of the original game
+
+`./nfsu2 DATA --import-save FILE` starts a career with the money and bought cars of a PC save.
+The game keeps it in the Windows user folder, in `AppData/Local/NFS Underground 2/NAME/NAME`. Race
+results, parts and paint do not come over. The save itself is only read. An existing OpenUG2 career
+is never replaced: move `career.sav` and `garage.sav` away first. Use the option once.
+
 ## More controls
 
 The [README](../README.md#controls) lists the driving basics. In drag races,
-`E` shifts up and `Q` shifts down. Hold the right mouse button to look around.
+`E` shifts up and `Q` shifts down. The Player options also offer Manual transmission
+for ordinary driving; use the configured Shift Up and Shift Down controls. Hold the
+right mouse button to look around.
 `L` toggles high beam and `J` flashes the headlights.
 
 In the pause menu, use the arrow keys and Enter. On a controller, Start

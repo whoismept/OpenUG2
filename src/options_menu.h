@@ -136,11 +136,13 @@ typedef struct OmConfig {
     int row1_label_has_caret;    /* localized "Car Reflection Update Rate" contains '^' (4.1) */
     int cpu_mhz;                 /* inputs of the performance level (SPEC 4.5) */
     double gpu_score;
+    int credits_available;      /* front-end only; host has verified the package, icon and text */
     const OmHostRow *resolution; /* optional: the window sizes of this machine, in place of the retail six */
     int *mouse_look;             /* optional OpenUG2 setting; host owns persistence */
     StProfile *profile;          /* optional: its Audio, Gameplay and Player options; edited in place */
     int *camera;                 /* optional: the driving camera (camera.h's option), on the Player page */
 } OmConfig;
+#define OM_HUB_PAGE_CREDITS 6
 void om_config_default(OmConfig *c, OmContext ctx);   /* modern hardware: 3000 MHz, GPU score 5 */
 
 /* What a leaving transition does at exit-complete. */
@@ -180,7 +182,7 @@ typedef struct OptionsMenu {
     /* hub */
     GuiCarousel hub;
     GcPointer hub_ptr;
-    int hub_count;               /* entries shown: OM_HUB_ENTRIES, +1 with Controls */
+    int hub_count;               /* baseline entries plus available optional pages */
     /* Controls (CONTROLS_SPEC); the binding set and platform names are lent by the host */
     CbBindings *bindings;
     CmPlatform cm_plat;

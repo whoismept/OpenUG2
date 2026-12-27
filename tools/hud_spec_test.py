@@ -124,7 +124,7 @@ else:raise AssertionError('Build hud-asset-probe before running complete catalog
 
 # Newly approved texture contracts use no original pixel or catalog samples.
 texture=json.loads(inputs['test-vectors/texture.json'])
-class Pixels(C.Structure):_fields_=[('rgba',C.POINTER(C.c_ubyte)),('width',C.c_uint),('height',C.c_uint),('format',C.c_uint32)]
+class Pixels(C.Structure):_fields_=[('rgba',C.POINTER(C.c_ubyte)),('width',C.c_uint),('height',C.c_uint),('format',C.c_uint32),('blend',C.c_ubyte)]
 lib.ha_texture_decode.argtypes=[C.c_uint32,C.c_uint,C.c_uint,C.c_char_p,C.c_size_t,C.c_char_p,C.c_size_t,C.POINTER(Pixels)]
 lib.ha_texture_find.argtypes=[C.c_char_p,C.c_size_t,C.c_uint32,C.POINTER(Pixels)]
 def rgba(out):return [list(out.rgba[i*4:i*4+4]) for i in range(out.width*out.height)]

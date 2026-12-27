@@ -909,7 +909,8 @@ extern "C" void dbgui_frame(void) {
             int rn = g_dbg.gps_n < 8192 ? g_dbg.gps_n : 8191;
             for (int i = 0; i < rn; i++) {
                 int nd = g_dbg.gps_path[i];
-                rp[i] = ImVec2(MAPX(g_dbg.nav[nd*2]), MAPY(g_dbg.nav[nd*2+1]));
+                const float *xy = g_dbg.gps_xy ? g_dbg.gps_xy : g_dbg.nav;
+                rp[i] = ImVec2(MAPX(xy[nd*2]), MAPY(xy[nd*2+1]));
             }
             dl->AddPolyline(rp, rn, IM_COL32(80,255,170,255), 0, 3.0f);
             dl->AddCircleFilled(rp[rn-1], 5.0f, IM_COL32(80,255,170,255));
