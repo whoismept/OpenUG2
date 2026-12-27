@@ -543,6 +543,7 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
     }
 }
 static unsigned char *load_global_car_data(const char *root, long *len);
+#include "career_closures.h"
 /* Car Specialties options, named as the car part pool in GLOBALB names them (SHOP-09). */
 static const char *const spec_headlight[] = { "Stock", "Xenon", "Bright White", "Bright Xenon", "Bright Red", "Bright Blue",
                                              "Bright Green", "Bright Purple", "Bright Yellow" };
@@ -7173,7 +7174,7 @@ int main(int argc, char **argv) {
         fprintf(stderr,"race AI: GLOBALB settings unavailable; using existing pace\n");
     }else printf("race AI: %d GLOBALB career configurations, 10 source pace levels\n",race_ai_source->count);
     free(race_ai_data);g_dbg.race_ai_source=race_ai_source;
-    AiTrafficWorld traffic_world={.scene=&scene,.obst=(const float (*)[4])obst,
+    AiTrafficWorld traffic_world={.scene=&scene,.career_roads=&world.city.career_roads,.obst=(const float (*)[4])obst,
                                   .obstz=(const float (*)[2])obstz,
                                   .obstsrc=obstsrc,.nobst=nobst,.traffic_target=g_dbg.traffic_target};
     memcpy(traffic_world.eye,spawn,sizeof spawn);
@@ -9545,7 +9546,14 @@ int main(int argc, char **argv) {
             (!capture_policy.freeze_motion || resident_route_audit || resident_drive_audit);
         int wanted_scenery=world.city.mode==MODE_RACE_EVENT && world.city.active_ev>=0
             ?world.city.ev[world.city.active_ev].id|(world.city.ev[world.city.active_ev].backward?WG_RUN_BACKWARD:0):runtime_scenery_event;
-        if(world.city.mode==MODE_FREEROAM && !scenery_preview_set)wanted_scenery=-1;
+        if(world.city.mode==MODE_FREEROAM && !scenery_preview_set) {
+            int active=career_on && g_career_data_ok && !quick_ev && !deterministic_sim && !drive_trace_path;
+            ShopProgress progress=shop_progress_of(active?&career:NULL);
+            wanted_scenery=career_closure_event(active,-1,progress.stage);
+        }
+        if(career_roads_select(&world.city.career_roads,
+                world.city.mode==MODE_FREEROAM?wanted_scenery:-1) && g_dbg.gps_n>0)
+            g_dbg.gps_request=1;
         if(resident_enabled && wanted_scenery!=resident_args.scenery_event) {
             world_resident_job_cancel(&resident_job);
             world_resident_free(candidate_resident);candidate_resident=NULL;
