@@ -149,10 +149,10 @@ float stage5_drive_step(Stage1Drive*s,float pos[3],float vel[2],float*heading,fl
  int opposite=s->reverse?(d->gear>DRV_GEAR_N||d->target_gear>DRV_GEAR_N):
      (d->gear==DRV_GEAR_R||d->target_gear==DRV_GEAR_R);
  DrvInput input={.throttle=braking||opposite?0:fabsf(pedal),.brake=braking?fabsf(pedal):0,.handbrake=hb?1:0,.gear_cmd=s->reverse?DRV_GEAR_R:DRV_CMD_AUTO};
- const float held[3]={pos[0],pos[1],*heading};
- if(s->start_hold){s->reverse=0;input=stage1_start_hold_input(d,pedal);}
  /* Distribution reads the exported frame snapshot. Shaping/exclusivity occurs
   * once inside drv_frame_begin, before hb/grip, and never in each substep. */
+ const float held[3]={pos[0],pos[1],*heading};
+ if(s->start_hold){s->reverse=0;input=stage1_start_hold_input(d,pedal);}
  if(s->dynamic_body){
   float throttle=input.throttle<=.15f?0:input.throttle;if(throttle>0&&throttle<.5f&&d->gear>DRV_GEAR_N&&d->omega_e*DRV_KR<3000)throttle=.5f;
   body_select(&s->motion,&s->body_car,body_selection(s->state_code,s->inertia_selector));

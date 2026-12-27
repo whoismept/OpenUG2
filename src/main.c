@@ -7412,7 +7412,7 @@ int main(int argc, char **argv) {
     if(race_prepare_pending && !sstatic && !capture_policy.freeze_motion) {
         ai_race=1;nai=0;race_state=0;
     }
-    int racetimer = 0, finish_place = 0, start_settle=0;
+    int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
@@ -7449,6 +7449,7 @@ int main(int argc, char **argv) {
     }
     int gear = 1; float shift_t = 0.0f;   /* virtual gearbox (engine audio) */
     int gear_changing = 0;                /* host gear-change interval, for the HUD (F1) */
+    int start_settle=0;
     float menuspin = 0.0f;   /* orbit-camera angle on the menu screen */
     int running = 1, shotframe = 0, final_status = 0;
     int pending_car = -1, pending_track = -1;

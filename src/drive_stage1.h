@@ -21,9 +21,9 @@ typedef struct Stage1Drive {
     CtPose contact_pose;float contact_force[4][3],contact_moment[4][3];
     float contact_event,contact_v0,contact_s0; /* explicit U5-3 supplied host channels */
     int ready,reverse,prepared;
-    int start_hold; /* countdown: neutral, service brake and live throttle */
     ResCar resistance_car;
     ResInput resistance_input;
+    int start_hold; /* countdown: neutral, service brake and live throttle */
     ResBody body;
     ResAero aero;
     float prepared_wheel[4][2],prepared_moment[4];
