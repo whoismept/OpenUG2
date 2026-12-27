@@ -267,7 +267,8 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
        SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL,
        SHOP_DO_VINYLCOL,     /* a: which of the vinyl's colours, b: the catalogue colour */
-       SHOP_DO_SPONSOR };    /* a: the career sponsor; part_name the terms' and races' texts, part_price signing, per URL win, purse */
+       SHOP_DO_SPONSOR,      /* a: the career sponsor; part_name the terms' and races' texts, part_price signing, per URL win, purse */
+       SHOP_DO_PERFORMANCE, SHOP_DO_DYNO };
 
 /* An owned car can be on show without being the chosen one, so accepting it always counts. */
 static inline int shop_choice_already_fitted(int action, int fitted) {
@@ -390,7 +391,7 @@ static int shop_menu_input(ShopMenu *m, int in) {
 enum { SHOP_PERF_WEIGHT, SHOP_PERF_TRANSMISSION, SHOP_PERF_NITROUS, SHOP_PERF_ENGINE, SHOP_PERF_TURBO,
        SHOP_PERF_SUSPENSION, SHOP_PERF_BRAKES, SHOP_PERF_ECU, SHOP_PERF_TIRES, SHOP_PERF_AERO, SHOP_PERF_CATS };
 #define SHOP_PRICE_GROUPS 128
-typedef struct { int id; uint32_t name; int price; } ShopPerfPart;
+typedef struct { int id; uint32_t name; int price; float share[4]; } ShopPerfPart;
 typedef struct { int rating, price, kind, level; uint32_t param; } ShopUnlockLevel;
 typedef struct {
     int have_perf, have_groups;
@@ -418,7 +419,10 @@ static void shop_price_book_walk(const unsigned char *d, long len, ShopPriceBook
                 t.nperf[cat][lv] = (int)n;
                 for (uint32_t k = 0; k < n; k++) {
                     const unsigned char *r = d + o + 12 + 92 * k;
-                    t.perf[cat][lv][k] = (ShopPerfPart){ (int)shop_rd_u32(r), shop_rd_u32(r + 4), shop_rd_i32(r + 8) };
+                    t.perf[cat][lv][k].id = (int)shop_rd_u32(r);
+                    t.perf[cat][lv][k].name = shop_rd_u32(r + 4);
+                    t.perf[cat][lv][k].price = shop_rd_i32(r + 8);
+                    for (int a = 0; a < 4; a++) t.perf[cat][lv][k].share[a] = shop_rd_f32(r + 48 + 4 * a);
                     if (t.perf[cat][lv][k].price < -1 || t.perf[cat][lv][k].price > 1000000) ok = 0;
                 }
             }
@@ -596,6 +600,7 @@ static int shop_catalog_find_colour(const unsigned char *d, long len, uint32_t h
  * 6 unlocked from the start. */
 #define SHOP_CAREER_EVENTS 256
 #define SHOP_CAREER_SHOPS 32
+#define SHOP_CAREER_CARS 64
 enum { SHOP_RACE_REGULAR, SHOP_RACE_URL, SHOP_RACE_SPONSOR, SHOP_RACE_KINDS };
 typedef struct {
     uint32_t hash; int stage, kind, ntrack; int track[4]; char name[32]; int cond; unsigned char param[4];
@@ -611,8 +616,11 @@ static const char *career_mode_icon(const ShopCareerEvent *x) {
     return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
 typedef struct { uint32_t hash; int type, stage; uint32_t place; } ShopWorldShop;   /* place: its trigger in the city, TRIGGER_<name> */
+/* Optional 0x34A1F: car hash followed by two event-reference columns. */
+typedef struct { uint32_t car, event[2]; } ShopCarUnlock;
 typedef struct {
-    int nev, nshop;
+    int nev, nshop, ncar;
+    ShopCarUnlock car[SHOP_CAREER_CARS];
     ShopCareerEvent ev[SHOP_CAREER_EVENTS];
     ShopWorldShop shop[SHOP_CAREER_SHOPS];
     uint32_t last[8];                 /* each stage's last event (0 none) */
@@ -634,7 +642,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
         if (tag == 0x80034A10u) {
-            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL, *st = NULL, *sms = NULL; long npool = 0, nev = 0, nsh = 0, nst = 0, nsms = 0;
+            const unsigned char *pool = NULL, *ev = NULL, *sh = NULL, *st = NULL, *sms = NULL, *cars = NULL; long ncars = 0, npool = 0, nev = 0, nsh = 0, nst = 0, nsms = 0;
             for (long q = s; q + 8 <= e;) {
                 uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
                 if (q + 8 + (long)z2 > e) break;
@@ -643,6 +651,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 if (t2 == 0x34A12u) { sh = d + q + 8; nsh = z2; }
                 if (t2 == 0x34A18u) { st = d + q + 8; nst = z2; }
                 if (t2 == 0x34A17u) { sms = d + q + 8; nsms = z2; }
+                if (t2 == 0x34A1Fu) { cars = d + q + 8; ncars = z2; }
                 q += 8 + (long)z2;
             }
             if (!pool || !ev || !sh || nev % 136 || nsh % 160) { p = e; continue; }   /* not the main career */
@@ -678,6 +687,14 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 int stage = b[10] | b[11] << 8;
                 if (stage >= 0 && stage < 8) { c->region_kind[stage] = b[2] == 10 ? SHOP_RACE_URL : SHOP_RACE_REGULAR; c->region_count[stage] = b[8] | b[9] << 8; }
             }
+            /* An absent, partial or oversized optional table preserves the old catalogue. */
+            if (cars && ncars % 12 == 0 && ncars / 12 <= SHOP_CAREER_CARS)
+                for (long r = 0; r < ncars; r += 12) {
+                    ShopCarUnlock *u = &c->car[c->ncar++];
+                    u->car = shop_rd_u32(cars + r);
+                    u->event[0] = shop_rd_u32(cars + r + 4);
+                    u->event[1] = shop_rd_u32(cars + r + 8);
+                }
             return c->nev > 0;
         }
         p = e;
@@ -700,6 +717,28 @@ static int shop_sponsor_events(const ShopCareer *c, int stage, const int mode[3]
     }
     return found == 3;
 }
+/* Application policy: either reference column can open a car; zero means no
+ * prerequisite. Cars absent from the optional table keep their old availability.
+ * A prerequisite must be offerable by the current forward-only race system;
+ * otherwise keep the old availability. Ownership and the first-car choice
+ * are handled by the existing menu caller. */
+static int shop_car_unlocked(const ShopCareer *c, uint32_t car,
+                             int (*won)(uint32_t, void *), void *ctx) {
+    for (int i = 0; c && i < c->ncar; i++) {
+        const ShopCarUnlock *u = &c->car[i];
+        if (u->car != car) continue;
+        if (!u->event[0] || !u->event[1] ||
+            (won && (won(u->event[0], ctx) || won(u->event[1], ctx)))) return 1;
+        for (int j = 0; j < c->nev; j++) {
+            const ShopCareerEvent *x = &c->ev[j];
+            if ((x->hash == u->event[0] || x->hash == u->event[1]) && x->ntrack &&
+                !x->backward[0] && x->mode >= 0 && x->mode <= 5 && x->mode != 3) return 0;
+        }
+        return 1;   /* no supported prerequisite can be offered */
+    }
+    return 1;
+}
+
 /* Has an event opened? Stage 0 (the opening GPS errands, not in OpenUG2) counts as done. */
 static int shop_event_open(const ShopCareer *c, const ShopCareerEvent *x, const ShopProgress *g, int (*won)(uint32_t, void *), void *ctx) {
     if (x->stage > g->stage) return 0;
