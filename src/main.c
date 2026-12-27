@@ -9890,7 +9890,8 @@ int main(int argc, char **argv) {
            beside the race's marker when the race ran in another region's scene */
         if (g_career_race_ev >= 0 && world.city.race.active) career_race_live = 1;   /* recording the result clears g_career_race_ev */
         if (!world.city.race.active && race_state == 1) career_race_live = 0;
-        int race_over = career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded;
+        int race_over = career_race_live && world.city.race.active && race_state == 2 && career_recorded &&
+            host_return_ready(&return_policy,racetimer,(int)(5 * PHYS_TICKRATE));
         if (race_over && g_tour.done < g_tour.races && g_career_race_ev >= 0) {   /* the tournament's next race, in the same scene */
             const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == x->track[g_tour.done]) wi = k;
@@ -9904,7 +9905,7 @@ int main(int argc, char **argv) {
                 printf("Career: %s, race %d of %d on track %d, %d laps\n", x->name, g_tour.done + 1, g_tour.races, x->track[g_tour.done], laps);
             } else printf("Career: %s, race %d could not start\n", x->name, g_tour.done + 1);
         }
-        if (race_over && host_return_ready(&return_policy,racetimer,(int)(5 * PHYS_TICKRATE))) {
+        if (race_over) {
             career_race_live = 0; g_tour.races = 0;
             world_race_stop(&world); world_set_mode(&world, MODE_FREEROAM, -1);
             ai_race = 0; race_prepare_pending = 0; race_state = 1; racetimer = 0; nai = 0;
