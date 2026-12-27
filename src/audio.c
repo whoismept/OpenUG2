@@ -1,23 +1,18 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
-#include "music_player.h"
-
 #include <assert.h>
 #include <math.h>
+#include "music_player.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static MusicPlayer *g_music;
-void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
-{
-    if (!device) return;
-    SDL_LockAudioDevice(device);
-    g_music = music;
-    SDL_UnlockAudioDevice(device);
-}
+typedef struct { void (*fill)(void *, int16_t *, int); void *user; } AudioCallbackSlot;
+static AudioCallbackSlot audio_source, audio_music, audio_menu;
+static int engine_paused;
+
 
 /* band center RPMs (idle / powerband / scream) */
 static const float ENG_CENTER[3] = { 1500.0f, 4000.0f, 7000.0f };
@@ -94,6 +89,17 @@ static const Harm ENG_HARM[3][4] = {
     { {1,0.45f},    {2,0.65f}, {3,0.40f}, {4,0.20f} },
     { {2,0.35f},    {3,0.55f}, {4,0.45f}, {6,0.30f} },
 };
+
+static void audio_render_music(void *user, int16_t *out, int frames) {
+    music_player_render(user, out, frames);
+}
+void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
+{
+    if (!device) return;
+    SDL_LockAudioDevice(device);
+    audio_music = (AudioCallbackSlot){music ? audio_render_music : NULL, music};
+    SDL_UnlockAudioDevice(device);
+}
 
 static unsigned g_rng = 22222;
 static float frand(void) { g_rng = g_rng*1664525u + 1013904223u; return (int)(g_rng>>9)/4194304.0f - 1.0f; }
@@ -400,7 +406,8 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
-static void audio_cb(void *ud, Uint8 *stream, int len) {
+static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
+    if (engine_paused) { memset(stream, 0, (size_t)len); return; }
     (void)ud;
     static float hit = 0.0f, lp = 0.0f, hit_lp=0, scrape=0, scrape_lp=0;
     int16_t *out = (int16_t *)stream;
@@ -577,7 +584,16 @@ static void audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
-    music_player_render(g_music, out, n);
+#ifdef AUDIO_RACE_SOUNDS
+    sfg_render(race_sounds, &effects, out, n);
+#endif
+}
+
+static void audio_cb(void *ud, Uint8 *stream, int len) {
+    if (audio_source.fill) { audio_source.fill(audio_source.user, (int16_t *)stream, len / 2); return; }
+    driving_audio_cb(ud, stream, len);
+    if (audio_music.fill) audio_music.fill(audio_music.user, (int16_t *)stream, len / 2);
+    if (audio_menu.fill) audio_menu.fill(audio_menu.user, (int16_t *)stream, len / 2);
 }
 
 /* asserts the crossfade math: pure bands at the centers, 50/50 at the

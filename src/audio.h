@@ -87,6 +87,10 @@ void audio_wall_contact(float inward_mps,float tangent_mps,float dt);
  * and the selftest). */
 void eng_band_weights(float rpm, float w[3]);
 
+struct MusicPlayer;
+/* Main thread; device lock is held only while publishing the pointer. */
+void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
+
 /* 6-speed virtual gearbox: per-frame step. speed_frac = |speed|/top (0..1),
  * dt in seconds. Advances *gear / *shift_t and writes g_engine.target_rpm +
  * .load; during a shift the load is cut and revs sag toward idle. */
@@ -112,9 +116,6 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
-struct MusicPlayer;
-/* Main thread; device lock is held only while publishing the pointer. */
-void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif
