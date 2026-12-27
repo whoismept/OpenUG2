@@ -62,7 +62,7 @@ float om_slider_fill(int v, int min, int max);
 typedef enum { OM_CTX_FRONTEND = 0, OM_CTX_INGAME } OmContext;           /* SPEC_GUI 1.2 */
 typedef enum { OM_SCREEN_CLOSED = 0, OM_SCREEN_DISPLAY, OM_SCREEN_CUSTOMIZE, OM_SCREEN_HUB, OM_SCREEN_CONTROLS, OM_SCREEN_GAMEPLAY,
                OM_SCREEN_QR_MODE, OM_SCREEN_QR_TRACK, /* Quick Race: rows lent by the host */
-               OM_SCREEN_CREDITS, OM_SCREEN_AUDIO, OM_SCREEN_PLAYER /* the player's profile, with Gameplay (SPEC 5.2-5.4) */ } OmScreen;
+               OM_SCREEN_AUDIO, OM_SCREEN_PLAYER, OM_SCREEN_CREDITS, OM_SCREEN_TRAX /* the player's profile, with Gameplay (SPEC 5.2-5.4) */ } OmScreen;
 typedef enum { OM_ROW_CHOICE = 0, OM_ROW_SLIDER, OM_ROW_BUTTON, OM_ROW_SPACER } OmRowKind;  /* 2.1 */
 typedef enum {                   /* what the row does */
     OM_ID_OPTION = 0,            /* an ordinary graphics option, `gfx` names its slot */
@@ -142,12 +142,13 @@ typedef struct OmConfig {
     StProfile *profile;          /* optional: its Audio, Gameplay and Player options; edited in place */
     int *camera;                 /* optional: the driving camera (camera.h's option), on the Player page */
 } OmConfig;
+#define OM_HUB_PAGE_CREDITS 6
 void om_config_default(OmConfig *c, OmContext ctx);   /* modern hardware: 3000 MHz, GPU score 5 */
 
 /* What a leaving transition does at exit-complete. */
 typedef enum { OM_EXIT_NONE = 0, OM_EXIT_TO_DISPLAY, OM_EXIT_TO_CUSTOMIZE, OM_EXIT_LEAVE_DISPLAY,
                OM_EXIT_TO_PAUSE, OM_EXIT_RESUME, OM_EXIT_TO_CONTROLS,
-               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY, OM_EXIT_TO_CREDITS, OM_EXIT_TO_AUDIO, OM_EXIT_TO_PLAYER } OmExit;
+               OM_EXIT_TO_GAMEPLAY, OM_EXIT_LEAVE_GAMEPLAY, OM_EXIT_TO_AUDIO, OM_EXIT_TO_PLAYER, OM_EXIT_TO_CREDITS, OM_EXIT_TO_TRAX } OmExit;
 
 typedef struct OmHubEntry {      /* SPEC_GUI_ART 2.5 */
     uint32_t icon_key;
@@ -155,9 +156,8 @@ typedef struct OmHubEntry {      /* SPEC_GUI_ART 2.5 */
     const char *label;           /* English text of the key; NULL for the Controls entry (language file only) */
     int page;                    /* page index set on activation: Audio 0, Display 1, Gameplay 2, Player 3, Controls 4 */
 } OmHubEntry;
-#define OM_HUB_ENTRIES 4         /* baseline entries; the host may also offer Controls and Credits */
-#define OM_HUB_MAX 6
-#define OM_HUB_PAGE_CREDITS 6
+#define OM_HUB_ENTRIES 4         /* the baseline entries; Controls is a fifth one (OM_HUB_MAX) */
+#define OM_HUB_MAX 7
 #define OM_HUB_PAGE_CONTROLS 4
 
 typedef struct OptionsMenu {

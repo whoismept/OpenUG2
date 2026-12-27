@@ -86,6 +86,7 @@ static const OmHubEntry k_hub[OM_HUB_ENTRIES] = {
  * comes from the language file only: no English fallback is carried. */
 static const OmHubEntry k_hub_controls = { 0xA04A7B26u, 0x04DC6DB5u, NULL, OM_HUB_PAGE_CONTROLS };
 static const OmHubEntry k_hub_credits = { 0x51009E20u, 0x0905101Fu, "Credits", OM_HUB_PAGE_CREDITS };
+#define OM_HAS_CREDITS 1
 #define HUB_PAGE_DISPLAY 1
 
 /* ---- packages (SPEC_GUI 1.2) ------------------------------------------------------------------- */
@@ -241,7 +242,8 @@ static int credits_available(const OptionsMenu *m) {
     return m->cfg.ctx == OM_CTX_FRONTEND && m->cfg.credits_available;
 }
 static void build_hub(OptionsMenu *m) {
-    m->hub_count = OM_HUB_ENTRIES + (m->controls_ok && m->bindings ? 1 : 0) + credits_available(m);
+    m->hub_count = 0;
+    while (m->hub_count < OM_HUB_MAX && om_hub_entry_of(m, m->hub_count)) m->hub_count++;
     int first = m->hub_remembered >= 1 && m->hub_remembered <= m->hub_count ? m->hub_remembered - 1 : 0;
     gc_init(&m->hub, GC_RAIL_HUB);
     gc_set_entries(&m->hub, m->hub_count, NULL);
@@ -472,9 +474,17 @@ uint32_t om_dialog_button_key(int i) { return i == 0 ? OM_KEY_YES : OM_KEY_NO; }
 const OmHubEntry *om_hub_entry(int i) { return i >= 0 && i < OM_HUB_ENTRIES ? &k_hub[i] : NULL; }
 int om_hub_count(const OptionsMenu *m) { return m->hub_count ? m->hub_count : OM_HUB_ENTRIES; }
 const OmHubEntry *om_hub_entry_of(const OptionsMenu *m, int i) {
+    const OmHubEntry *extra[2] = {NULL, NULL};
+#ifdef OM_HAS_TRAX
+    extra[0] = m->cfg.profile ? &k_hub_trax : NULL;
+#endif
+#ifdef OM_HAS_CREDITS
+    extra[1] = credits_available(m) ? &k_hub_credits : NULL;
+#endif
     int controls = m->controls_ok && m->bindings;
     if (i == OM_HUB_ENTRIES && controls) return &k_hub_controls;
-    if (i == OM_HUB_ENTRIES + controls && credits_available(m)) return &k_hub_credits;
+    for (int k = 0, j = OM_HUB_ENTRIES + controls; k < 2; k++)
+        if (extra[k] && i == j++) return extra[k];
     return om_hub_entry(i);
 }
 int om_hub_focus(const OptionsMenu *m) { return m->hub.cur; }
