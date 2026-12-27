@@ -12,3 +12,7 @@ airport-data-test: tools/airport_data_test.c src/career_airport.c src/nis_flyove
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/airport_data_test.c src/career_airport.c src/nis_flyover.c src/world.c src/resource.c src/world_instance.c src/world_resident.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/airport_data_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
 	./build/airport_data_test "$(DATA)"
 .PHONY: airport-data-test
+
+HDRS += src/host_hud_frame.h
+
+HDRS += src/host_countdown.h src/host_countdown_intro.h
