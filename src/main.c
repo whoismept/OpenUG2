@@ -20,9 +20,11 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include "host_countdown.h"
 #include <assert.h>
 #include <time.h>
 #include <limits.h>
+#include "host_event_filter.h"
 #include <SDL.h>
 
 #include "nfsu2.h"
@@ -43,6 +45,7 @@
 #include "world_resident.h"
 #include "world_mesh.h"   /* F3 prelight/normal/wireframe debug pipeline */
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
+#include "host_hud_frame.h"
 #include "hud_race.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
 #include "map_bake.h"     /* city minimap detail levels */
@@ -734,9 +737,10 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
 #include "world_capture_policy.h"
 #include "race_intro.h"
-#include "nis_render.h"
+#include "host_countdown_intro.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
+#include "nis_render.h"
 #include "debug.h"
 #include "camera.h"      /* gameplay camera (docs/CAMERA.md) */
 #include "pause_menu.h"
@@ -7411,15 +7415,16 @@ int main(int argc, char **argv) {
 #else
     int race_state = 1;
 #endif
+    static RaceIntro race_intro;
+    HostCountdownIntro countdown_intro = {&race_intro, &ai_race, &world.city.race};
     if(race_prepare_pending && !sstatic && !capture_policy.freeze_motion) {
         ai_race=1;nai=0;race_state=0;
     }
-    static RaceIntro race_intro;
-    NisRender *intro_people = NULL;
     int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
+    NisRender *intro_people = NULL;
     const char *outrun_notice=NULL;Uint32 outrun_notice_until=0;
 #ifdef OPENUG2_MENU
     Fe frontend;
@@ -7592,11 +7597,14 @@ int main(int argc, char **argv) {
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
+    HostCountdown countdown = {0};
     int camera_history_mode=-1;
     int heat_ticks=0,heat_running=0;
     char heat_context[160]={0};
+    HostHudFrame hud_frame = {0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
     unsigned log_serial=0;int log_event=-1;
+    countdown.hold = host_countdown_intro_hold; countdown.hold_user = &countdown_intro;
     PauseMenu *pause_menu = NULL;
     int pause_cursor = SDL_ENABLE;
     /* Graphics options (SPEC_GUI): the pause menu edits these in place and writes them on Back from
@@ -7610,6 +7618,7 @@ int main(int argc, char **argv) {
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
+        HostEventFilter event_filter[3] = {{0}};
         int pause_frame = pause_menu_is_open(pause_menu);
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
@@ -7654,13 +7663,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
-            if (!pause_frame && (race_intro_cinematic(&race_intro) || intro_skipped) &&
-                ((e.type == SDL_KEYDOWN && !e.key.repeat) || e.type == SDL_CONTROLLERBUTTONDOWN ||
-                 e.type == SDL_JOYBUTTONDOWN || pad_edge || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN)) {
-                race_intro_skip(&race_intro);
-                intro_skipped = 1;   /* consume paired joystick/controller events from this press */
-                continue;
-            }
+            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -7732,6 +7735,13 @@ int main(int argc, char **argv) {
                 }
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) { shop_ui_key(shop_ui, SHOP_UI_BACK); continue; }
                 if (e.type == SDL_KEYDOWN || e.type == SDL_KEYUP || e.type == SDL_CONTROLLERBUTTONDOWN || pad_edge) continue;
+            }
+            if (!pause_frame && (race_intro_cinematic(&race_intro) || intro_skipped) &&
+                ((e.type == SDL_KEYDOWN && !e.key.repeat) || e.type == SDL_CONTROLLERBUTTONDOWN ||
+                 e.type == SDL_JOYBUTTONDOWN || pad_edge || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN)) {
+                race_intro_skip(&race_intro);
+                intro_skipped = 1;   /* consume paired joystick/controller events from this press */
+                continue;
             }
             if (shop_near >= 0 && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat &&
@@ -9045,6 +9055,7 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
@@ -10624,9 +10635,7 @@ int main(int argc, char **argv) {
             }
         }
         /* race state machine: countdown -> racing -> finished */
-        race_intro_retain(&race_intro,race_state==0 && ai_race && world.city.race.active && !race_prepare_pending);
-        if (!race_intro_step(&race_intro)) racetimer++;
-        if (race_state == 0 && !race_prepare_pending && racetimer >= COUNTDOWN) {
+        if (host_countdown_step(&countdown, &racetimer, race_state == 0 && !race_prepare_pending, COUNTDOWN)) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
         }
@@ -10803,6 +10812,7 @@ int main(int argc, char **argv) {
         float render_landing=shake_before+render_alpha*(shake_now-shake_before);
         int intro_view=race_intro_retain(&race_intro,race_state==0 && ai_race && world.city.race.active && !race_prepare_pending &&
             !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui));
+        frame_policy.hud_blocked |= intro_view;
         float intro_time=fmaxf(0,race_intro.tick-1+render_alpha);
         NisFlyoverPose intro_pose;
         if (intro_view) {
@@ -11607,10 +11617,10 @@ int main(int argc, char **argv) {
             }
             *rp.p = saved;
         }
-        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
+        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
         if (ncar) {
             rhi_cmd_bind_pipeline(cpipe.glass);   /* alpha blend, depth tested, no write */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 0.0f;
@@ -12944,7 +12954,7 @@ int main(int argc, char **argv) {
         int draw_race_hud = g_devui;
 #endif
         /* the stage-8 HUD REPLACES the diagnostic overlay; never both at once */
-        if (hud_active || intro_view) draw_race_hud = 0;
+        if (hud_active || frame_policy.hud_blocked) draw_race_hud = 0;
         if (ai_race && nai > 0 && race_state != 3 && draw_race_hud) {
             rhi_cmd_bind_pipeline(ovp->screen);   /* screen space, no depth test */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f;
@@ -13053,7 +13063,7 @@ int main(int argc, char **argv) {
 #else
         int draw_menu_hud = g_devui;
 #endif
-        if (hud_active || intro_view) draw_menu_hud=0;
+        if (hud_active || frame_policy.hud_blocked) draw_menu_hud=0;
         if (race_state == 3 && draw_menu_hud) {
             /* car selector (Left/Right): a tight row of pips, chosen lit white */
             float cw = 0.02f, cx0 = -((ncars-1)*cw)/2.0f;
@@ -13444,7 +13454,7 @@ int main(int argc, char **argv) {
                 hud_host_preview_apply(&hs, hud_preview_tank);
             }
             hud_last_state = hs;
-            if (!intro_view && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
+            if (!frame_policy.hud_blocked && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) host_hud_draw(&hud_frame, hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
@@ -14434,11 +14444,11 @@ int main(int argc, char **argv) {
     rhi_buffer_destroy(rain_vbo);
     rhi_buffer_destroy(wall_debug_vbo);
     free_headlight_shadows(&headlight_shadows);
+    nis_render_free(intro_people);
     shop_ui_destroy(shop_ui);
     shop_platform_free(&shop_room);
     clear_car_vinyl();
     tex_override_shutdown();   /* frees the index only; no-op when off */
-    nis_render_free(intro_people);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
     return final_status;
 }
