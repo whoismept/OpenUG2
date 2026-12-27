@@ -174,11 +174,15 @@ static int pad_action_down(const CxInput *c, int action) {
         for (int k = 0; k < 32; k++)
             if (c->b.pad[i].dev.binding[k] == action && pad_control_down(c, i, k)) return 1;
     }
+#ifdef CX_SRC_TOUCH
+    if ((mask & CX_SRC_TOUCH) && action > 0 && action < 32 && (c->virt_held & (1u << action))) return 1;
+#else
+    if (action > 0 && action < 32 && (c->virt_held & (1u << action))) return 1;
+#endif
     return 0;
 }
 
 int cx_action_down(const CxInput *c, const Uint8 *keys, int action) {
-    if (action > 0 && action < 32 && (c->virt_held & (1u << action))) return 1;
     int k[2];
     int n = cb_kb_keys(&c->b.kb, action, k);
     for (int i = 0; i < n; i++) if (keys && keys[k[i]]) return 1;
@@ -216,10 +220,8 @@ static void cx_hotplug(CxInput *c, const SDL_Event *e) {
 
 
 uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
-    uint32_t out = 0;
-#ifdef N2_IOS
-    cx_hotplug(c, e);
-#endif
+    uint32_t out = c->virt_edge;
+    c->virt_edge = 0;
     if (e->type == SDL_JOYBUTTONDOWN) {
         for (int i = 0; i < CB_MAX_PADS; i++) {
             if (!c->joy[i] || SDL_JoystickInstanceID(c->joy[i]) != e->jbutton.which) continue;
@@ -241,6 +243,9 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
             }
         }
     }
+#ifdef N2_IOS
+    cx_hotplug(c, e);
+#endif
     return out;
 }
 
