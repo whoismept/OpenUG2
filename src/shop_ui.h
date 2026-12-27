@@ -65,6 +65,8 @@ void shop_ui_pointer(ShopUi *u, float x, float y, int click);
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix);
 /* A call: the same dialog with a sender line, any text ('^' breaks a line) and Accept / Decline. */
 void shop_ui_open_call(ShopUi *u, const char *from, const char *subject, const char *text);
+void shop_ui_open_race_call(ShopUi *u, const char *from, const char *subject, const char *text,
+                            const ShopCareerEvent *event, int purse, int imperial);
 /* The same with only one button, to close it. */
 void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const char *text);
 /* A magazine cover over the car as it stands in the street (UI_ShowCase_Magazine): `texture` is the key of the printed
