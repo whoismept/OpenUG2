@@ -710,11 +710,11 @@ needs a later solution that preserves the selected wheel. Controlled HUMMER
 stock/NFSU02 speed sweeps and matched captures are reproducible under
 `scratchpad/vehicle_wheel_motion/`.
 
-Aftermarket rims now retain all material slices of the first selected source
-`tierid`, through `n2_rim_select_tier`, and draw them at each hub. Different
+Aftermarket rims retain all material slices of one source `tierid` and draw
+them at each hub. `n2_rim_select_size` picks it by the car's tyre (VEH-02). Different
 size variants in the same STYLE remain alternatives, not stacked geometry.
-The existing first-size choice and radius fitting are unchanged. An 80-style
-library census confirmed one shared diffuse key within each selected tier;
+The radius fitting is unchanged. An 80-style library
+census confirmed one shared diffuse key within each selected tier;
 the NFSU STYLE02 production draw changed from 120 to 433 triangles per hub in
 the first coverage fix, and now retains all 435 source triangles. The geometric
 edge-length filter is removed. Tier selection preserves source indices, UVs
