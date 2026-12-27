@@ -49,6 +49,19 @@ void shop_ui_pointer(ShopUi *u, float x, float y, int click);
 /* The race offer: UI_EngageEventDialog with this subject and, as its message, the language text of
  * `name_key` (`name` where the table lacks it) followed by `suffix`; Accept / Decline. */
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix);
+/* A call: the same dialog with a sender line, any text ('^' breaks a line) and Accept / Decline. */
+void shop_ui_open_call(ShopUi *u, const char *from, const char *subject, const char *text);
+/* The same with only one button, to close it. */
+void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const char *text);
+/* The text messages: UI_SMS_Mailbox (Up/Down, Enter reads, Escape leaves) and UI_EngageMessageDialog (Enter or
+ * Escape goes back to the list, or leaves when it was opened on a message). `mail` is borrowed until it closes;
+ * `read` is the message to open on, -1 the list. */
+typedef struct { const char *from, *subject, *body; int unread; } ShopMail;
+void shop_ui_open_mail(ShopUi *u, const ShopMail *mail, int n, int read);
+/* The message opened since the last call, or -1. */
+int  shop_ui_take_read(ShopUi *u);
+/* A language text by key. */
+const char *shop_ui_text(const ShopUi *u, uint32_t key, const char *fallback);
 /* 1 once the player accepted the offered race (the dialog has closed). */
 int  shop_ui_take_race(ShopUi *u);
 /* 1 once the player confirmed Quit Game. */

@@ -83,6 +83,10 @@ region with `--track`. For a closed-loop path directly, use
   uses the classic physics.
 - Winning a race event adds prize money to the Bank shown in free roam. The
   balance is kept in `career.sav` in the config folder; `--no-career` turns it off.
+- Messages: an envelope by the phone at the top left means Rachel or a shop has written; press the
+  Read SMS key (Tab). When one tells of a star on the map, stop at it, press Enter Race and take the
+  call: reach the photographer in time for a magazine cover and $500, or the shop for a unique part.
+  Outruns won open the unique parts; they also pay, and losing one costs as much.
 - Shops show on the minimap and in front of their doors as the original marks them:
   the shop's icon over a ring wave in coloured smoke. Stop in the ring and press the
   Enter Race key, then Enter Shop: the car moves into the shop's interior. Left and Right move along the carousel, Enter
