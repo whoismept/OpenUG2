@@ -8,13 +8,80 @@
 #include <stdlib.h>
 #include <math.h>
 static int capture(const char*path,int w,int h){unsigned char*raw=malloc((size_t)w*h*3),*top=malloc((size_t)w*h*3);if(!raw||!top){free(raw);free(top);return 0;}glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,raw);for(int y=0;y<h;y++)memcpy(top+(size_t)y*w*3,raw+(size_t)(h-y-1)*w*3,(size_t)w*3);write_png(path,w,h,top);free(raw);free(top);return 1;}
+static unsigned char *grab(int w,int h){unsigned char*raw=malloc((size_t)w*h*3);if(raw){glPixelStorei(GL_PACK_ALIGNMENT,1);glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,raw);}return raw;}
+static int satellite_probe(Hud*h,const char*root,const char*dir,const HudState*base){
+ const int W=960,H=720,N=9;unsigned char *image[9]={0};
+ const char *names[]={"gps-hidden.png","gps-inactive.png","gps-search.png","gps-unavailable.png",
+                      "gps-no-path.png","gps-connected.png","gps-race-hidden.png","gps-race-control.png","gps-hidden-error.png"};
+ HudState prime=*base;prime.clock_ms=0;
+ glViewport(0,0,W,H);glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&prime,W,H);
+ for(int k=0;k<N;k++){
+  HudState s=*base;s.gps_destination_active=k>=1&&k<=6;s.gps_satellite_state=k==1?4:k==0||k==2?0:k==3||k==8?1:k==4?2:3;
+  s.nav_target_x=s.car_x+40;s.nav_target_y=s.car_y+30;s.clock_ms=180;
+  if(k==6||k==7){s.racing=1;s.race_kind=N2_RACE_CIRCUIT;}
+  glViewport(0,0,W,H);glClearColor(.04f,.05f,.07f,1);glClear(GL_COLOR_BUFFER_BIT);
+  hud_draw(h,NULL,NULL,&s,W,H);image[k]=grab(W,H);
+  char path[4096];snprintf(path,sizeof path,"%s/%s",dir,names[k]);
+  if(!image[k]||!capture(path,W,H)){for(int i=0;i<N;i++)free(image[i]);return 0;}
+ }
+ size_t bytes=(size_t)W*H*3;
+ int hidden=!memcmp(image[0],image[8],bytes)&&!memcmp(image[1],image[5],bytes),search=!!memcmp(image[0],image[2],bytes);
+ int unavailable=!!memcmp(image[2],image[3],bytes),no_path=!!memcmp(image[3],image[4],bytes);
+ int connected=!!memcmp(image[0],image[5],bytes),race=!memcmp(image[6],image[7],bytes);
+ int ok=hidden&&search&&unavailable&&no_path&&connected&&race;
+ HudState control=*base;control.gps_destination_active=1;control.gps_satellite_state=0;control.nav_active=1;
+ control.nav_target_x=control.car_x+40;control.nav_target_y=control.car_y+30;
+ control.clock_ms=0;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&control,W,H);control.clock_ms=180;
+ glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&control,W,H);unsigned char *arrow=grab(W,H);
+ control.nav_active=0;control.nav_target_x=control.car_x-40;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&control,W,H);
+ unsigned char *moved=grab(W,H);
+ /* With the arrow shown the dish goes, the circle stays: the same picture as connected. */
+ int suppress=arrow&&!memcmp(image[5],arrow,bytes),motion=moved&&memcmp(image[2],moved,bytes);
+ ok=ok&&suppress&&motion;
+ free(arrow);free(moved);
+ Hud *other=hud_init(root); int independent=0;
+ if(other){HudState sample=*base;sample.gps_destination_active=1;sample.gps_satellite_state=0;
+  sample.nav_target_x=sample.car_x+40;sample.nav_target_y=sample.car_y+30;sample.clock_ms=0;
+  glClear(GL_COLOR_BUFFER_BIT);hud_draw(other,NULL,NULL,&sample,W,H);sample.clock_ms=180;
+  glClear(GL_COLOR_BUFFER_BIT);hud_draw(other,NULL,NULL,&sample,W,H);unsigned char *other_image=grab(W,H);
+  independent=other_image&&!memcmp(image[2],other_image,bytes);free(other_image);hud_free(&other);}
+ ok=ok&&independent;printf("independent HUD clocks: %s\n",independent?"PASS":"FAIL");
+ HudState far=*base;far.racing=1;far.race_kind=N2_RACE_CIRCUIT;
+ glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&far,W,H);far.racing=0;
+ far.gps_destination_active=1;far.gps_satellite_state=4;
+ far.nav_target_x=far.car_x+100000;far.nav_target_y=far.car_y;far.clock_ms=0;
+ glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&far,W,H);far.clock_ms=180;
+ glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&far,W,H);unsigned char *rim=grab(W,H);
+ far.nav_target_x=far.car_x+200000;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&far,W,H);
+ unsigned char *beyond=grab(W,H);int clamped=rim&&beyond&&!memcmp(rim,beyond,bytes)&&memcmp(rim,image[0],bytes);
+ ok=ok&&clamped;printf("far destination clamped: %s\n",clamped?"PASS":"FAIL");free(rim);free(beyond);
+ for(int i=0;i<N;i++)free(image[i]);
+ HudState s=*base;s.gps_destination_active=1;s.gps_satellite_state=1;s.nav_target_x=s.car_x+40;s.nav_target_y=s.car_y+30;
+ s.clock_ms=0;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&s,W,H);unsigned char *first=grab(W,H);
+ s.clock_ms=360;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&s,W,H);unsigned char *later=grab(W,H);
+ int animation=first&&later&&memcmp(first,later,bytes);ok=ok&&animation;free(first);free(later);
+ /* A missing installation must draw no replacement GPS art or text. */
+ Hud *missing=hud_init("build/scratch/no-gps-assets");int omitted=0;
+ if(missing){HudState sample=*base;sample.gps_destination_active=1;sample.gps_satellite_state=1;
+  glClear(GL_COLOR_BUFFER_BIT);unsigned char *before=grab(W,H);
+  hud_draw(missing,NULL,NULL,&sample,W,H);unsigned char *after=grab(W,H);
+  omitted=before&&after&&!memcmp(before,after,bytes);free(before);free(after);hud_free(&missing);}
+ printf("missing GPS files omitted: %s\n",omitted?"PASS":"FAIL");ok=ok&&omitted;
+ ok=ok&&glGetError()==GL_NO_ERROR;
+ printf("satellite checks: hidden=%d search=%d unavailable=%d no_path=%d connected=%d race=%d arrow=%d motion=%d animation=%d\n",hidden,search,unavailable,no_path,connected,race,suppress,motion,animation);
+ printf("satellite: hidden, race and active-arrow controls; search, failures, connected, animation, destination motion: %s\n",ok?"PASS":"FAIL");
+ return ok;
+}
+
 int main(int argc,char**argv){
  if(argc>=4&&!strcmp(argv[1],"--catalog")){
   FILE*f=fopen(argv[2],"rb");if(!f)return 2;fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);if(n<0)return 2;unsigned char*d=malloc((size_t)n);if(!d||fread(d,1,(size_t)n,f)!=(size_t)n)return 2;fclose(f);
   for(int i=3;i<argc;i++)printf("%d%s",hud_catalog_has(d,(size_t)n,(uint32_t)strtoul(argv[i],NULL,10)),i+1==argc?"\n":" ");free(d);return 0;
  }
+int satellite=argc>3&&!strcmp(argv[3],"--satellite");if(satellite)argc=3;
 if(argc<3){fprintf(stderr,"usage: hud_asset_probe DATA_ROOT OUTPUT_DIR [east north]\n");return 2;}if(SDL_Init(SDL_INIT_VIDEO)){fprintf(stderr,"SDL: %s\n",SDL_GetError());return 2;}SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,2);SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,1);SDL_Window*window=SDL_CreateWindow("Native HUD probe",0,0,1280,720,SDL_WINDOW_OPENGL|SDL_WINDOW_HIDDEN);if(!window){fprintf(stderr,"window: %s\n",SDL_GetError());return 2;}SDL_GLContext context=SDL_GL_CreateContext(window);if(!context){fprintf(stderr,"GL: %s\n",SDL_GetError());return 2;}printf("GL renderer: %s\n",glGetString(GL_RENDERER));Hud*h=hud_init(argv[1]);if(!h)return 2;HudAudit audit;hud_audit(h,&audit);printf("nodes=%u images=%u texts=%u groups=%u resources=%u fonts=%u atlases=%u gauge=%d map=%d metadata=%d\n",audit.nodes,audit.images,audit.texts,audit.groups,audit.resources,audit.fonts,audit.original_atlases,audit.gauge_targets,audit.map_targets,audit.track_metadata);
  HudState s={0};s.speed_kmh=137;s.rpm=4050;s.rpm_maximum=8100;s.gear=4;s.have_rpm=1;s.map_heading_explicit=1;s.map_window_world=500;s.car_x=argc>3?(float)atof(argv[3]):0;s.car_y=argc>4?(float)atof(argv[4]):0;
+ if(satellite){int ok=satellite_probe(h,argv[1],argv[2],&s);hud_free(&h);SDL_GL_DeleteContext(context);SDL_DestroyWindow(window);SDL_Quit();return ok?0:1;}
  unsigned resolved=0,drawn=0;for(int skin=0;skin<=10;skin++){s.skin_index=skin;s.gear=skin==0?0:skin==1?-1:4;s.imperial_units=skin%2;s.map_heading_clockwise=skin*.25;int w=skin==10?1280:640,ht=skin==10?720:480;glViewport(0,0,w,ht);glClearColor(.04f,.05f,.07f,1);glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&s,w,ht);char path[4096];snprintf(path,sizeof path,"%s/hud-skin-%02d.png",argv[2],skin);capture(path,w,ht);hud_audit(h,&audit);resolved|=audit.resource_resolved;drawn|=audit.resource_drawn;printf("skin %02d: resource resolved mask=0x%x drawn mask=0x%x\n",skin,audit.resource_resolved,audit.resource_drawn);GLenum err=glGetError();if(err){fprintf(stderr,"GL error skin %d: 0x%x\n",skin,err);return 1;}}
  /* Capture-amendment states: career idle (gear 1, widget state A, bank 0) and
     an opt-in moving state (gear 2, pending message, bank 25, inferred

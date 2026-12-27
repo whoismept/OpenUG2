@@ -29,7 +29,7 @@ swap_start = source.index("carname = next_car;")
 swap = source[source.rindex("n2_mod_catalog(", 0, swap_start):source.index("if(g_stage1_requested)", swap_start)]
 fit_reset = "\n".join(line for line in swap.splitlines() if "g_fit_pending" in line)
 car_gate = re.search(r"if \((pending_car >= 0[^\n]*?)\) \{", source).group(1)
-track_gate = re.search(r"if \((pending_track >= 0[^\n]*?)\) \{", source).group(1)
+track_gate = re.search(r"if \((pending_track >= 0(?! && pending_track == airport)[^\n]*?)\) \{", source).group(1)
 delete_cancel = next(line.strip() for line in source.splitlines() if "if (g_shop_txn && g_shop_txn_custom" in line)
 settle = source.index("shop_settle(&shop_menu")
 menu = source.index("else if (act == MM_NEW_CAREER)")

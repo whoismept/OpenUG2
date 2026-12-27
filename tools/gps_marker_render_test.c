@@ -36,7 +36,7 @@ int main(void) {
     for (int frame=0;frame<3;frame++) {
         glViewport(0,0,128,128); glClearColor(0,0,0,1); glClearDepth(1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        HudState s={.nav_active=1,.nav_dist_m=2000};
+        HudState s={.nav_active=1};
         /* Full world pass stays eligible before, during and after pause. */
         gps_marker_hud(&m,&tried,NULL,vp,1,&s);
         assert(s.nav_marker_3d && lit_pixels()>0);
@@ -45,11 +45,12 @@ int main(void) {
         assert(glGetError()==GL_NO_ERROR);
     }
     glClear(GL_COLOR_BUFFER_BIT);
-    HudState distance={.nav_active=1,.nav_marker_3d=1,.nav_dist_m=2000};
-    hud_baseline_draw(h,&rp,&quad,&distance,128,128);
-    assert(lit_pixels()>0); /* Distance label survives suppression of the flat arrow. */
+    HudState solid={.nav_active=1,.nav_marker_3d=1};
+    hud_baseline_draw(h,&rp,&quad,&solid,128,128);
+    unsigned char top[48*38*4]; glReadPixels(40,90,48,38,GL_RGBA,GL_UNSIGNED_BYTE,top);
+    for (int i=0;i<48*38;i++) assert(!top[i*4] && !top[i*4+1] && !top[i*4+2]); /* No flat arrow or text around the solid one. */
     hud_baseline_free(&h); gps_marker_free(m);
     rhi_shader_destroy(rp.shader);
     SDL_GL_DeleteContext(ctx); SDL_DestroyWindow(w); SDL_Quit();
-    puts("gps_marker_render_test: PASS (UI interleaving, distance text)"); return 0;
+    puts("gps_marker_render_test: PASS (UI interleaving, no text by the arrow)"); return 0;
 }

@@ -12,6 +12,7 @@ enum {
     SFX_FE_ACCEPT,
     SFX_FE_BACK,
     SFX_FE_ERROR,
+    SFX_FE_GPS_CONNECTED,
     SFX_FE_EVENT_COUNT
 };
 

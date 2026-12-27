@@ -7,6 +7,7 @@ static int shop_application_main(int argc, char **argv);
 #endif
 #include SHOP_TEST_MAIN
 #undef main
+void save_notice_report(int ok, int automatic) { (void)ok; (void)automatic; }   /* no screen here */
 
 static int checks, failures;
 #define CHECK(c, text) do { checks++; if (!(c)) { failures++; printf("FAIL: %s\n", text); } } while (0)

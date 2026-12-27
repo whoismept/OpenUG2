@@ -797,14 +797,6 @@ static void hud_baseline_draw_nav_arrow(HudBaseline *h, const HudDC *dc, const H
                      atan2f(fy, fx), 0.30f, 0.62f, 1.0f, 0.95f);
         }
     } else h->arrow_primed = 0;
-    if (isfinite(s->nav_dist_m) && s->nav_dist_m > 0.5f && s->nav_dist_m < 2147483000.0f) {
-        char buf[32];
-        if (s->nav_dist_m >= 1000.0f)
-            snprintf(buf, sizeof buf, "%d KM", (int)(s->nav_dist_m / 1000.0f + 0.5f));
-        else
-            snprintf(buf, sizeof buf, "%d M", (int)(s->nav_dist_m + 0.5f));
-        hud_baseline_label(dc, buf, ax, ay - 0.175f, 0.040f, 0.55f, 0.80f, 1.0f, 0.95f);
-    }
 }
 
 /* ------------------------------------------------- race / money / message */

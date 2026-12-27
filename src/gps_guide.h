@@ -14,4 +14,6 @@ void gps_guide_cancel(GpsGuide *g, DbgState *d);
 void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
                     const float car[3], float speed_mps, float dt);
 void gps_guide_hud(const GpsGuide *g, HudState *s);
+/* One event on entering the connected display, suppressed during races. */
+int gps_guide_connected_event(GpsGuide *g, int racing);
 #endif

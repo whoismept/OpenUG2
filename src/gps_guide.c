@@ -5,6 +5,7 @@
 #endif
 #include "gps_guide.h"
 #include "gps_retail.h"
+#include "gps_satellite.h"
 #define GPS_MARKER_NO_GPU
 #include "gps_marker.h"
 #if defined(__GNUC__)
@@ -22,6 +23,8 @@ struct GpsGuide {
     int quit, job, ready, pending, selected, retail, capture;
     GpsRetailPoint start, goal;
     GpsRetailRoute result;
+    size_t result_expanded;
+    GpsSatellite satellite;
     double result_ms;
     float xy[2*8192];
     int path[8192], count;
@@ -49,13 +52,14 @@ static int solve_thread(void *arg) {
         SDL_UnlockMutex(g->mutex);
         GpsRetailRoute route={0};
         Uint64 begin=SDL_GetPerformanceCounter();
-        gps_retail_branch_search(&g->network,start,goal,0,&route,NULL);
+        size_t expanded=0;
+        gps_retail_branch_search(&g->network,start,goal,0,&route,&expanded);
         double ms=1000.0*(SDL_GetPerformanceCounter()-begin)/SDL_GetPerformanceFrequency();
         SDL_LockMutex(g->mutex);
         if (generation==g->generation && !g->quit) {
             gps_retail_route_free(&g->result);
             g->result=route; memset(&route,0,sizeof route);
-            g->result_ms=ms; g->ready=1; SDL_CondSignal(g->wake);
+            g->result_expanded=expanded; g->result_ms=ms; g->ready=1; SDL_CondSignal(g->wake);
         }
         gps_retail_route_free(&route);
     }
@@ -102,9 +106,11 @@ void gps_guide_cancel(GpsGuide *g, DbgState *d) {
         g->job=g->ready=0; SDL_UnlockMutex(g->mutex);
     }
     g->selected=g->pending=g->count=g->visible=0;
+    gps_satellite_clear(&g->satellite);
 }
 
 static void request(GpsGuide *g, const World *w, DbgState *d, const float car[3]) {
+    gps_satellite_request(&g->satellite,0);
     g->progress=(GpsRouteState){.solve_x=car[0],.solve_y=car[1]};
     g->retry_seconds=0;
     if (g->thread && w->city.mode==MODE_FREEROAM) {
@@ -119,8 +125,11 @@ static void request(GpsGuide *g, const World *w, DbgState *d, const float car[3]
     } else {
         float distance=0;
         Uint64 begin=SDL_GetPerformanceCounter();
-        g->count=world_route(w,world_nav_nearest(w,car[0],car[1]),
-            world_nav_nearest(w,g->target[0],g->target[1]),g->path,8192,&distance);
+        int start=world_nav_nearest(w,car[0],car[1]);
+        int goal=world_nav_nearest(w,g->target[0],g->target[1]);
+        g->count=world_route(w,start,goal,g->path,8192,&distance);
+        gps_satellite_complete(&g->satellite,g->count>0?GPS_RESULT_CONNECTED:
+            start<0?GPS_RESULT_UNABLE:GPS_RESULT_NO_PATH);
         g->retail=0;
         /* Match upstream arrival at the graph destination when no road data is available. */
         if (g->count>0) {
@@ -152,11 +161,11 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
     if (!g->selected) return;
     g->visible=0;
     if (g->pending) {
-        GpsRetailRoute route={0}; double ms=0; int ready=0;
+        GpsRetailRoute route={0}; double ms=0; int ready=0; size_t expanded=0;
         SDL_LockMutex(g->mutex);
         if (g->ready) {
             route=g->result; memset(&g->result,0,sizeof g->result);
-            ms=g->result_ms; g->ready=0; ready=1;
+            ms=g->result_ms; expanded=g->result_expanded; g->ready=0; ready=1;
         }
         SDL_UnlockMutex(g->mutex);
         if (ready) {
@@ -170,6 +179,8 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
                 g->xy[2*g->count]=g->target[0]; g->xy[2*g->count+1]=g->target[1];
                 g->path[g->count]=g->count; ++g->count;
             }
+            gps_satellite_complete(&g->satellite,g->count>0?GPS_RESULT_CONNECTED:
+                expanded?GPS_RESULT_NO_PATH:GPS_RESULT_UNABLE);
             d->gps_ms=display_ms(ms); d->gps_dist=route.cost; d->gps_n=g->count;
             d->gps_xy=g->xy; d->gps_path=g->path;
             printf("GPS route: %d nodes, %.0f cost, %.3f ms (worker)\n",g->count,route.cost,ms);
@@ -197,8 +208,14 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
 }
 
 void gps_guide_hud(const GpsGuide *g, HudState *s) {
-    if (!g || !g->visible || s->racing) return;
-    s->nav_active=1; s->nav_bearing=g->bearing;
+    if (!g) return;
+    s->gps_destination_active=g->satellite.active;
+    s->gps_satellite_state=gps_satellite_state(&g->satellite,s->racing);
     s->nav_target_x=g->target[0]; s->nav_target_y=g->target[1];
-    s->nav_dist_m=g->sample.remaining;
+    if (!g->visible || s->racing) return;
+    s->nav_active=1; s->nav_bearing=g->bearing;
+}
+
+int gps_guide_connected_event(GpsGuide *g, int racing) {
+    return g ? gps_satellite_connected_event(&g->satellite,racing) : 0;
 }
