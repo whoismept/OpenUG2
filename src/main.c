@@ -34,6 +34,7 @@
 #include "render.h"
 #include "speed_blur.h"
 #include "rhi.h"
+#include "touch_controls.h"
 #include "physics.h"
 #include "drag_shift_rules.h"
 #include "drive_stage1.h"
@@ -3905,6 +3906,7 @@ int main(int argc, char **argv) {
          --lighting MODE  original (projected headlight pool, as the original
                           game; default) or modern (per-pixel beams with shadows)
          --no-career      do not keep a bank balance or write career.sav
+         --touch / --no-touch  enable or disable on-screen driving controls
          --no-menu        start in free roam, without the title and main menu
          --menu N         capture front-end screen N (0 title, 1 main menu, 2 career);
                           --menu-keys KEYS then presses l r e(nter) b(ack), one every 10 frames
@@ -3965,6 +3967,9 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
+    int touch_opt = 0;       /* --touch: on-screen driving controls */
+    TouchControls touch;
+    TcDraw *touch_draw = NULL;
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
     int menu_screen_opt = -1;   /* --menu N [--menu-keys KEYS]: capture front-end screen N (0 title, 1 main, 2 career) */
     const char *menu_keys_opt = NULL;   /* then these presses, one every 10 frames: l r e(nter) b(ack) */
@@ -4308,6 +4313,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-career")) career_opt = 0;
         else if (!strcmp(argv[i], "--import-save") && i+1 < argc) import_save = argv[++i];
         else if (!strcmp(argv[i], "--shop-open") && i+1 < argc) shop_open_opt = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--touch")) touch_opt = 1;
+        else if (!strcmp(argv[i], "--no-touch")) touch_opt = 0;
         else if (!strcmp(argv[i], "--no-menu")) menu_opt = 0;
         else if (!strcmp(argv[i], "--msaa") && i+1 < argc) msaa_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--menu") && i+1 < argc) menu_screen_opt = atoi(argv[++i]);
@@ -5645,6 +5652,8 @@ int main(int argc, char **argv) {
     for (int i = 0; i < SDL_NumJoysticks() && !controller; i++)
         if (SDL_IsGameController(i)) controller = SDL_GameControllerOpen(i);
     cx_init(&g_cx);                                      /* bindings: retail defaults, then the persisted ones */
+    tc_init(&touch, touch_opt, touch_opt && SDL_NumJoysticks() == 0, touch_opt);
+    if (touch_opt) touch_draw = tc_draw_create();
     if (perf_csv) pf_open(perf_csv);
     /* S3TC lets car/rim TPK textures upload their DXT blocks directly
        (glCompressedTexImage2D) instead of the CPU-decoded RGBA. */
@@ -8407,6 +8416,12 @@ int main(int argc, char **argv) {
         static float ra_maxresid = 0, ra_maxpre = 0;
         static int ra_prev_mask = -1;
         static WGroundHit ra_prev_ground; static int ra_have_ground = 0, ra_ground_spikes = 0;
+        /* Context can change without input, for example when approaching a shop. */
+        unsigned touch_ctx = 0;
+        if (world.city.race.active && world.city.race.kind == N2_RACE_DRAG) touch_ctx |= TC_CTX_DRAG;
+        if (outrun_offer >= 0 || race_near >= 0) touch_ctx |= TC_CTX_OUTRUN;
+        if (shop_near >= 0) touch_ctx |= TC_CTX_SHOP;
+        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch_ctx, touch.aspect);
         if (raudit) {
             if (ra_f == 0)
                 printf("RA menu showcase pos(%.3f %.3f %.3f) hdg %+.4f  race_state %d\n",
@@ -8426,6 +8441,23 @@ int main(int argc, char **argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
+            /* Recompute suppression for every event: a menu can open earlier in this queue. */
+            int touch_menu = main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) || pause_menu_is_open(pause_menu);
+            int tw, th; SDL_GetWindowSize(win, &tw, &th);
+            tc_set_window_size(&touch, tw, th);
+            tc_set_frame(&touch, touch_menu || pause_frame, touch_ctx, th > 0 ? (float)tw / th : 1.0f);
+            /* SDL also synthesises mouse events for fingers. Handle each touch once. */
+            if (touch.enabled && ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+                ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.which == SDL_TOUCH_MOUSEID))) continue;
+            uint32_t touch_edge = 0;
+#ifdef OPENUG2_LOCAL_PLAYER_H
+            if (lp_touch_event(&g_cx, &e))
+#endif
+                touch_edge = tc_event(&touch, &e);
+            g_cx.virt_edge = touch_edge;
+            /* Feed upstream's pointer handlers, including the pause/options press and release path. */
+            if (touch.enabled && touch_menu) tc_pointer_event(&touch, &e, tw, th,
+                !pause_menu_is_open(pause_menu) && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui)));
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
@@ -8549,7 +8581,7 @@ int main(int argc, char **argv) {
             pause_allowed = !frontend_open;
 #endif
             int pause_key = e.type == SDL_KEYDOWN && cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_PAUSE);
-            int pause_start = (e.type == SDL_CONTROLLERBUTTONDOWN &&
+            int pause_start = (touch_edge & (1u << CB_ACT_PAUSE)) || (e.type == SDL_CONTROLLERBUTTONDOWN &&
                                e.cbutton.button == SDL_CONTROLLER_BUTTON_START) ||
                               (e.type == SDL_JOYBUTTONDOWN &&
                                cx_joy_button_is(&g_cx, e.jbutton.which, e.jbutton.button, CB_ACT_PAUSE));
@@ -8643,7 +8675,7 @@ int main(int argc, char **argv) {
                This is the production path for navigation -- it must not
                require the ImGui panel, which plain builds do not have. */
             else if (hud && e.type == SDL_MOUSEBUTTONDOWN &&
-                     e.button.button == SDL_BUTTON_LEFT) {
+                     e.button.button == SDL_BUTTON_LEFT && !touch.enabled) {
                 int32_t mw = 1, mh = 1; rhi_drawable_size(&mw, &mh);
                 int ww = 1, wh = 1; SDL_GetWindowSize(win, &ww, &wh);
                 /* event coords are in window points; the drawable may be
@@ -9671,6 +9703,8 @@ int main(int argc, char **argv) {
             }
             resident_route_pending = 0;
         }
+        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch.ctx, touch.aspect);
+        g_cx.virt_held = tc_held(&touch);
         const Uint8 *ks = SDL_GetKeyboardState(NULL);
         /* driving inputs -> Physics module (velocity-vector arcade kinematics:
            throttle along the heading, steering rotates it, tyres scrub the
@@ -14686,6 +14720,10 @@ int main(int argc, char **argv) {
             if (pause_menu_is_open(pause_menu)) pause_menu_draw(pause_menu, W, H);
             main_menu_draw(main_menu, W, H);
         }
+        { int tw, th; SDL_GetWindowSize(win, &tw, &th);
+          tc_set_window_size(&touch, tw, th);
+          tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch.ctx, th > 0 ? (float)tw / th : 1.0f);
+          if (touch_draw) tc_draw(&touch, touch_draw, W, H); }
         /* State the in-game shops read, in every build (the developer block below
            republishes it with the rest of its readouts). */
         g_dbg.kmh=PHYS_KMH(speed);
@@ -15668,6 +15706,7 @@ int main(int argc, char **argv) {
 #ifdef OPENUG2_MENU
     fed_free(frontend_draw);
 #endif
+    tc_draw_destroy(touch_draw);
     cx_shutdown(&g_cx);
     if (controller) SDL_GameControllerClose(controller);
     world_texture_cache_clear();
