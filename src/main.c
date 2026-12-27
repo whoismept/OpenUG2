@@ -8539,7 +8539,8 @@ int main(int argc, char **argv) {
         g_tm_mesh.nbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof normals,normals});
         g_tm_mesh.ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,sizeof indices,indices});
     }
-    static TyreFxDraw tyre_fx, slide_fx[N_RACE_AI+1];   /* slide_fx: the player and the rivals in a drift event, with the same texture */
+    static TyreSmoke tyre_smoke[N_RACE_AI+1];   /* the player, and the rivals in a drift event */
+    RhiTexture tyre_smoke_tex = {0}; int tyre_smoke_read = 0;
     static IntroFxDraw intro_fx;
     #define MAXSMOKE 512
     static struct { float p[3], v[3], life, size; } smoke[MAXSMOKE]; int smoken = 0;
@@ -11292,8 +11293,7 @@ int main(int argc, char **argv) {
         int pose_snap=!pose_ready || sim_reset || presentation_snap || memcmp(live_pose.pos,pose_now.pos,sizeof live_pose.pos) ||
            live_pose.head!=pose_now.head || live_pose.ride_ready!=pose_now.ride_ready;
         if(pose_snap || (!stage1_active && !drift_active) || race_state!=1 || shop_ui_is_open(shop_ui) || main_menu_is_open(main_menu)) {
-            tyre_fx_reset(&tyre_fx.fx);
-            for(int k=0;k<=N_RACE_AI;k++)tyre_fx_reset(&slide_fx[k].fx);
+            for(int k=0;k<=N_RACE_AI;k++)tyre_smoke_reset(&tyre_smoke[k]);
         }
         if(pose_snap) {
             pose_before=live_pose;shake_before=shake_now=landing_offset;
@@ -12160,29 +12160,34 @@ int main(int argc, char **argv) {
         int drift_shows=drift_active && player_motion_allowed && race_state==1 && !sstatic && !capture_policy.freeze_motion;
         if(drift_active) {   /* no wheels of their own to read: the smoke and marks follow the angle of the slide */
             float radius=carprof.wheel_r*(g_dbg.wheel_scale>.05f?g_dbg.wheel_scale:1),way[2]={vel[0]*PHYS_TICKRATE,vel[1]*PHYS_TICKRATE};
-            TyreFxInput in={0};TmWheelIn unused[4];float origin[3];
+            SmokeWheel smoke[4];TmWheelIn unused[4];float origin[3];
             N2WheelAttr place={g_dbg.wheel.front_axle,g_dbg.wheel.rear_axle,g_dbg.wheel.front_track,g_dbg.wheel.rear_track};
-            if(drift_shows && !tyre_fx.loaded)tyre_fx_load(&tyre_fx,dataroot);
-            if(tyre_fx.texture.id && !slide_fx[0].loaded)slide_fx[0].texture=tyre_fx_full_texture(&tyre_fx.fx,dataroot);
-            for(int k=0;slide_fx[0].texture.id && !slide_fx[N_RACE_AI].loaded && k<=N_RACE_AI;k++) {
-                RhiTexture smoke=slide_fx[0].texture;slide_fx[k]=tyre_fx;slide_fx[k].texture=smoke;tyre_fx_reset(&slide_fx[k].fx);drift_fx_effect(&slide_fx[k].fx.effect);
-            }
             drift_fx_inputs(carpos,heading,car_up,way,drift_drive.live?drift_drive_angle(vel,heading):0,ground_cat==WSURF_ROAD && g_ride.contact_mask,
-                &place,radius,g_tm_width,&in,drift_mark,drift_origin);
-            for(int k=0;k<=nai && k<=N_RACE_AI && slide_fx[0].loaded;k++) {
+                &place,radius,g_tm_width,smoke,drift_mark,drift_origin);
+            for(int k=0;k<=nai && k<=N_RACE_AI;k++) {
                 if(k) {
                     const AiCar *c=&ais[k-1];float up[3];
                     way[0]=c->vel[0]*PHYS_TICKRATE;way[1]=c->vel[1]*PHYS_TICKRATE;
                     phys_ride_up(&c->ride,c->head+c->slide,up);
                     place=(N2WheelAttr){c->support.ax[0],c->support.ax[2],2*fabsf(c->support.ay[0]),2*fabsf(c->support.ay[2])};
                     drift_fx_inputs(c->pos,c->head+c->slide,up,way,c->slide,c->ride.contact_mask!=0,&place,
-                        c->tyre_radius>0?c->tyre_radius:radius,g_tm_width,&in,unused,origin);
+                        c->tyre_radius>0?c->tyre_radius:radius,g_tm_width,smoke,unused,origin);
+                    for(int w=0;w<4;w++)smoke[w].strength*=.55f;   /* the player drives through it */
                 }
-                tyre_fx_step(&slide_fx[k].fx,&in,drift_shows,1.0f/PHYS_TICKRATE);
-                drift_fx_carry(&slide_fx[k].fx,way,1.0f/PHYS_TICKRATE);
+                tyre_smoke_step(&tyre_smoke[k],drift_shows?smoke:NULL,way,1.0f/PHYS_TICKRATE);
             }
-        } else tyre_fx_tick(&tyre_fx,dataroot,&g_stage1,stage1_active && player_motion_allowed &&
-            race_state==1 && driving_keys && !sstatic && !capture_policy.freeze_motion);
+        } else {
+            SmokeWheel smoke[4];const float way[2]={vel[0]*PHYS_TICKRATE,vel[1]*PHYS_TICKRATE};
+            int shows=stage1_active && player_motion_allowed && race_state==1 && driving_keys && !sstatic && !capture_policy.freeze_motion;
+            for(int k=0;k<4;k++) {   /* the wheels of the full drivetrain: smoke by how fast each slides */
+                const CtWheel *w=&g_stage1.contacts.wheel[k];
+                for(int a=0;a<3;a++)smoke[k].at[a]=w->centre[a]-g_stage1.contact_pose.axes.up[a]*carprof.wheel_r;
+                float slide=shows?tyre_fx_drive_slide(&g_stage1,k):0;   /* m/s; a locked stop is a puff, not a wall of smoke */
+                smoke[k].strength=slide>0?fminf(.5f,.08f+(slide-1)/28)*(k<2?.5f:1):0;
+            }
+            tyre_smoke_step(&tyre_smoke[0],shows?smoke:NULL,way,1.0f/PHYS_TICKRATE);
+        }
+        if(!tyre_smoke_read && tyre_smoke[0].count){tyre_smoke_read=1;tyre_smoke_tex=tyre_smoke_texture(dataroot);}
 
         /* drifting? extend the tyre ribbons + puff smoke at the rear wheels */
         int drifting = (dmag > PHYS_MAXSPD*0.2f && speed > PHYS_MAXSPD*0.22f) && !drift_active;
@@ -12231,7 +12236,7 @@ int main(int argc, char **argv) {
             memcpy(prevL,curL,sizeof curL); memcpy(prevR,curR,sizeof curR); skidpen=!stage1_active;
             /* dense puffs at both wheels every frame; soft = many low-alpha billboards */
             float wheels[2][2] = {{curL[0],curL[1]},{curR[0],curR[1]}};
-            for (int wi = 0; !(stage1_active && tyre_fx.texture.id) && wi < 2; wi++)
+            for (int wi = 0; !(stage1_active && tyre_smoke_tex.id) && wi < 2; wi++)
                 for (int pc = 0; pc < 3 && smoken < MAXSMOKE; pc++) {
                     int si = smoken++;
                     smoke[si].p[0]=wheels[wi][0]+(rand()%100-50)*0.012f;
@@ -14847,10 +14852,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        frame_policy.legacy_smoke &= !((stage1_active || drift_active) && tyre_fx.texture.id);
+        frame_policy.legacy_smoke &= !((stage1_active || drift_active) && tyre_smoke_tex.id);
         if((stage1_active || drift_active) && !showroom && g_dbg.show_track && (passmode==0 || passmode==2)) {
-            if(!drift_active)g_dbg.drawn += tyre_fx_draw(&tyre_fx,&rp,cam,V,MVP);
-            for(int k=0;drift_active && k<=nai && k<=N_RACE_AI;k++)g_dbg.drawn += tyre_fx_draw(&slide_fx[k],&rp,cam,V,MVP);
+            for(int k=0;k<=(drift_active?nai:0) && k<=N_RACE_AI;k++)g_dbg.drawn += tyre_smoke_draw(&tyre_smoke[k],tyre_smoke_tex,&rp,cam,V,MVP);
         }
 
         /* drift smoke: camera-facing billboards, light + fading, additive-ish */
@@ -16681,8 +16685,7 @@ int main(int argc, char **argv) {
     shop_ui_destroy(shop_ui);
     shop_platform_free(&shop_room);
     clear_car_vinyl();
-    tyre_fx_destroy(&tyre_fx);
-    tyre_fx_destroy(&slide_fx[0]);   /* the others share its texture */
+    if(tyre_smoke_tex.id)rhi_texture_destroy(tyre_smoke_tex);
     intro_fx_destroy(&intro_fx);
     tex_override_shutdown();   /* frees the index only; no-op when off */
     speed_blur_destroy(&speed_blur);

@@ -1,4 +1,14 @@
-# Player tyre smoke
+# Tyre smoke
+
+The race cars, in ordinary driving and in drift events, use the billowing smoke of
+`src/tyre_smoke.h`: soft puffs of the installed `SFX_SMOKE_B_CS` picture that swell,
+turn, slow down and thin out. Which wheel smokes in ordinary driving is still decided as
+below; how fast it slides sets how much. Without the picture the older rear-wheel puffs
+stay. `make tyre-smoke-test` checks it without a window.
+
+The rest of this page describes the authored emitter, which the race films still use.
+
+# The authored emitter
 
 With the normal drivetrain, contacting sliding wheels on the contact model's
 default road emit the installed `XETT_RoadSk_SmkA` effect. The reader joins its
