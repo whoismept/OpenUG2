@@ -275,7 +275,6 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
                 if (k > c->count) { u->scr.scene.nodes[n].app_hidden = 1; continue; }
                 const ShopItem *it = &u->menu->item[c->first + k - 1];
                 float rgb[4] = { 255*it->rgb[0], 255*it->rgb[1], 255*it->rgb[2], 255 };
-                if (!it->a) rgb[0] = rgb[1] = rgb[2] = 128;   /* stock: the car's own colour */
                 ug_scene_app_write(&u->scr.scene, n, UG_P_COLOR, 4, rgb);
             }
             int panel = ug_scene_find_name(&u->scr.scene, N_PAINT_PANEL), total = ug_scene_find_name(&u->scr.scene, N_PAINT_TOTAL);
