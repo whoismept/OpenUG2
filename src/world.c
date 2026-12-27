@@ -935,9 +935,92 @@ void world_ground_grid_activate(const WGroundGrid *grid) {
     g_phys_wall_buried_hook=grid?world_wall_buried:NULL;
 }
 
+/* Per-mesh triangle buckets for the ground scans below. A query point only
+   visits triangles whose wg_tri_far box (slightly widened) overlaps its
+   bucket, in ascending triangle order; wg_tri_far still runs on each, so the
+   accepted triangles, their order and every tie-break match a full scan.
+   Like `bounds`, the buckets describe the XY geometry at build time. */
+#define WG_TRI_INDEX_MIN 32
+static int wg_tri_cell(float v, float origin, float scale, int n) {
+    float f = floorf((v - origin) * scale);       /* monotonic in v */
+    return f > 0 ? (f < (float)(n-1) ? (int)f : n-1) : 0;
+}
+static void wg_tri_index_build(WTriIndex *ix, const N2Mesh *m) {
+    int ntri = m->nidx / 3;
+    memset(ix, 0, sizeof *ix);
+    if ((m->cat != N2_ROAD && m->cat != N2_TERRAIN) || ntri < WG_TRI_INDEX_MIN) return;
+    float *box = (float *)malloc((size_t)ntri * 4 * sizeof *box);
+    if (!box) return;
+    float gx0=INFINITY, gy0=INFINITY, gx1=-INFINITY, gy1=-INFINITY;
+    for (int i = 0; i < ntri; i++) {
+        const float *a = m->verts + m->idx[i*3]*5;
+        const float *b = m->verts + m->idx[i*3+1]*5;
+        const float *c = m->verts + m->idx[i*3+2]*5;
+        /* wg_tri_far's acceptance box, widened so rounding can only add. */
+        float x0=fminf(a[0],fminf(b[0],c[0])), x1=fmaxf(a[0],fmaxf(b[0],c[0]));
+        float y0=fminf(a[1],fminf(b[1],c[1])), y1=fmaxf(a[1],fmaxf(b[1],c[1]));
+        float mx=.05f*(x1-x0)+.01f, my=.05f*(y1-y0)+.01f;
+        float *q = box + i*4;
+        q[0]=x0-mx; q[1]=y0-my; q[2]=x1+mx; q[3]=y1+my;
+        for (int k = 0; k < 4; k++) {
+            if (!isfinite(q[k])) { free(box); return; }   /* scan this mesh */
+            q[k] += (k < 2 ? -1.0f : 1.0f) * (fabsf(q[k])*1e-5f + 1e-3f);
+            if (!isfinite(q[k])) { free(box); return; }
+        }
+        gx0=fminf(gx0,q[0]); gy0=fminf(gy0,q[1]); gx1=fmaxf(gx1,q[2]); gy1=fmaxf(gy1,q[3]);
+    }
+    float w = gx1-gx0, h = gy1-gy0;
+    if (!isfinite(w) || !isfinite(h) || !(w > 0) || !(h > 0)) { free(box); return; }
+    float cs = sqrtf(w) * sqrtf(h / (float)ntri);
+    if (!(cs > .25f)) cs = .25f;
+    int nx = (int)fminf(128.0f, w/cs + 1.0f), ny = (int)fminf(128.0f, h/cs + 1.0f);
+    float sx = (float)nx / w, sy = (float)ny / h;
+    int *start = (int *)calloc((size_t)nx*ny + 1, sizeof *start);
+    long total = 0;
+    for (int i = 0; start && i < ntri; i++) {
+        const float *q = box + i*4;
+        int cx0=wg_tri_cell(q[0],gx0,sx,nx), cx1=wg_tri_cell(q[2],gx0,sx,nx);
+        int cy0=wg_tri_cell(q[1],gy0,sy,ny), cy1=wg_tri_cell(q[3],gy0,sy,ny);
+        total += (long)(cx1-cx0+1)*(cy1-cy0+1);
+        if (total > 16L*ntri) break;              /* oversized faces: scan */
+        for (int cy = cy0; cy <= cy1; cy++)
+            for (int cx = cx0; cx <= cx1; cx++) start[cy*nx+cx+1]++;
+    }
+    int *list = start && total <= 16L*ntri ? (int *)malloc((size_t)(total ? total : 1) * sizeof *list) : NULL;
+    if (!list) { free(start); free(box); return; }
+    for (int c = 0; c < nx*ny; c++) start[c+1] += start[c];
+    int *cursor = (int *)malloc((size_t)nx*ny * sizeof *cursor);
+    if (!cursor) { free(start); free(list); free(box); return; }
+    memcpy(cursor, start, (size_t)nx*ny * sizeof *cursor);
+    for (int i = 0; i < ntri; i++) {                /* ascending per bucket */
+        const float *q = box + i*4;
+        int cx0=wg_tri_cell(q[0],gx0,sx,nx), cx1=wg_tri_cell(q[2],gx0,sx,nx);
+        int cy0=wg_tri_cell(q[1],gy0,sy,ny), cy1=wg_tri_cell(q[3],gy0,sy,ny);
+        for (int cy = cy0; cy <= cy1; cy++)
+            for (int cx = cx0; cx <= cx1; cx++) list[cursor[cy*nx+cx]++] = i;
+    }
+    free(cursor); free(box);
+    ix->verts = m->verts; ix->idx = m->idx; ix->ntri = ntri;
+    ix->x0 = gx0; ix->y0 = gy0; ix->sx = sx; ix->sy = sy; ix->nx = nx; ix->ny = ny;
+    ix->start = start; ix->list = list;
+}
+/* Triangles of grid mesh `src` that can cover (x,y), or -1: scan them all. */
+static int wg_tri_cands(int src, const N2Mesh *me, float x, float y, const int **out) {
+    if (src < 0 || !g_grid.tri || src >= g_grid.mesh_count) return -1;
+    const WTriIndex *ix = &g_grid.tri[src];
+    if (!ix->list || ix->verts != me->verts || ix->idx != me->idx ||
+        ix->ntri != me->nidx/3 || !isfinite(x) || !isfinite(y)) return -1;
+    int c = wg_tri_cell(y,ix->y0,ix->sy,ix->ny)*ix->nx + wg_tri_cell(x,ix->x0,ix->sx,ix->nx);
+    *out = ix->list + ix->start[c];
+    return ix->start[c+1] - ix->start[c];
+}
+
 void world_ground_grid_free(WGroundGrid *grid) {
     if (!grid) return;
     if (g_active_grid == grid) world_ground_grid_activate(NULL);
+    if (grid->tri)
+        for (int i = 0; i < grid->mesh_count; i++) { free(grid->tri[i].start); free(grid->tri[i].list); }
+    free(grid->tri);
     free(grid->start);
     free(grid->list);
     free(grid->bounds);
@@ -1011,6 +1094,9 @@ int world_ground_grid_build(WGroundGrid *grid, const N2Scene *scene,
         }
     }
 
+    next.tri = (WTriIndex *)calloc((size_t)scene->count, sizeof *next.tri);
+    for (int i = 0; next.tri && i < scene->count; i++)
+        wg_tri_index_build(&next.tri[i], &scene->meshes[i]);
     next.meshes = scene->meshes;next.mesh_count=scene->count;
     next.x0 = x0; next.y0 = y0;
     next.gw = gw; next.gh = gh;
@@ -1497,16 +1583,19 @@ int world_set_mode(World *w, int mode, int evidx) {
    gate order, so only the forward grid belongs to it: on a divided road the
    backward grid sits across the median. Unnamed grids keep every slot. */
 #define GRID_FORWARD_POSITION 0x8e55c895u  /* "ForwardStartingPosition" */
+#define GRID_BACKWARD_POSITION 0x8f90f7bfu /* "BackwardStartingPosition" */
 static int race_load_grid_named(const World *w, const char *troot, int evid,
-                                float (*out)[3], int cap, int forward_only,float *heading);
+                                float (*out)[3], int cap, unsigned only,float *heading);
 static int race_load_grid(const World *w, const char *troot, int evid,
                           WRace *race) {
-    int n = race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,1,&race->grid_heading);
+    int n = race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,
+        w->city.ev[race->ev].backward?GRID_BACKWARD_POSITION:GRID_FORWARD_POSITION,&race->grid_heading);
     race->grid_named=n>0;
-    return n ? n : race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,0,&race->grid_heading);
+    /* no unnamed fallback backward: those slots belong to the outline's own direction */
+    return n || w->city.ev[race->ev].backward ? n : race_load_grid_named(w,troot,evid,race->grid,WORLD_MAXGRID,0,&race->grid_heading);
 }
 static int race_load_grid_named(const World *w, const char *troot, int evid,
-                                float (*out)[3], int cap, int forward_only,float *heading) {
+                                float (*out)[3], int cap, unsigned only,float *heading) {
     int n = 0;unsigned slots[WORLD_MAXGRID];
     for (int r = 0; r < w->neighborhood.nreg && n < cap; r++) {
         const char *rn = w->neighborhood.rgn[r].name;
@@ -1528,12 +1617,12 @@ static int race_load_grid_named(const World *w, const char *troot, int evid,
                 /* Forward/BackwardStartLine are never parking slots, including
                    the legacy fallback when numbered positions are absent. */
                 if(name==0x6a56b90au || name==0xeec70374u)continue;
-                if (forward_only && name != GRID_FORWARD_POSITION) continue;
+                if (only && name != only) continue;
                 float pos[3];memcpy(pos,d+off+16,sizeof pos);
                 if(!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]))continue;
                 unsigned slot;memcpy(&slot,d+off+12,4);
                 int at=n;
-                if(forward_only) {
+                if(only) {
                     if(slot>=(unsigned)cap)continue;
                     for(at=0;at<n && slots[at]<slot;at++);
                     if(at<n && slots[at]==slot)continue;
@@ -1563,10 +1652,23 @@ int world_race_grid_ground(const N2Scene *scene,const WEvent *event,const float 
     return wg_unique_road(scene,grid[0],grid[1],z);
 }
 
+/* Direction of travel: the outline an event is ordered by, turned round for a backward race. Its lanes and
+   starting grid then come from Routes<id>B.bin and the Backward markers. */
+static void race_turn_event(WEvent *e,int backward) {
+    if(e->backward==(backward!=0))return;
+    e->backward=backward!=0;
+    for(int k=0;k<e->npoly/2;k++)for(int axis=0;axis<2;axis++) {
+        float t=e->poly[k][axis];e->poly[k][axis]=e->poly[e->npoly-1-k][axis];e->poly[e->npoly-1-k][axis]=t;
+    }
+}
 int world_race_start(World *w, const char *troot, int evidx, int maxlaps) {
+    return world_race_start_way(w,troot,evidx,maxlaps,0);
+}
+int world_race_start_way(World *w, const char *troot, int evidx, int maxlaps, int backward) {
     WRace *R = &w->city.race;
     memset(R, 0, sizeof *R);
     if (evidx < 0 || evidx >= w->city.nev) return 0;
+    race_turn_event(&w->city.ev[evidx],backward);
     world_set_mode(w, MODE_RACE_EVENT, evidx);
     const WEvent *e = &w->city.ev[evidx];
     R->kind=e->info.kind;
@@ -1601,9 +1703,9 @@ int world_race_start(World *w, const char *troot, int evidx, int maxlaps) {
     R->ngrid = race_load_grid(w, troot, e->id, R);
     R->active = R->ngate > 0;
     R->next = 0; R->lap = 0; R->cleared = 0; R->havep = 0;
-    printf("race armed: event %d (%s), %d gates from the 0x3414c outline, "
+    printf("race armed: event %d (%s%s), %d gates from the 0x3414c outline, "
            "%d start-grid slots (0x34146), %d lap(s)\n",
-           e->id, n2_race_name(e->info.kind), R->ngate, R->ngrid, R->maxlaps);
+           e->id, n2_race_name(e->info.kind), e->backward?", backward":"", R->ngate, R->ngrid, R->maxlaps);
     return R->ngate;
 }
 
@@ -1966,7 +2068,10 @@ static int wg_pick(const N2Scene *s, const int *srcmap, float x, float y, float 
         if (mc != N2_ROAD && mc != N2_TERRAIN) continue;
         const N2Mesh *me = &s->meshes[m];
         if (me->ground_disabled) continue;
-        for (int t = 0; t + 2 < me->nidx; t += 3) {
+        const int *cand = NULL;
+        int ncand = wg_tri_cands(srcmap ? srcmap[m] : -1, me, x, y, &cand);
+        for (int i = 0, n = ncand < 0 ? me->nidx/3 : ncand; i < n; i++) {
+            int t = (ncand < 0 ? i : cand[i]) * 3;
             const float *a = me->verts + me->idx[t]*5;
             const float *b = me->verts + me->idx[t+1]*5;
             const float *c = me->verts + me->idx[t+2]*5;
@@ -2109,7 +2214,10 @@ static int wws_pick(const N2Scene *s, const int *srcmap, float x, float y,
         if (mc != N2_ROAD && mc != N2_TERRAIN) continue;
         const N2Mesh *me = &s->meshes[m];
         if (me->ground_disabled) continue;
-        for (int t = 0; t + 2 < me->nidx; t += 3) {
+        const int *cand = NULL;
+        int ncand = wg_tri_cands(srcmap ? srcmap[m] : -1, me, x, y, &cand);
+        for (int i = 0, n = ncand < 0 ? me->nidx/3 : ncand; i < n; i++) {
+            int t = (ncand < 0 ? i : cand[i]) * 3;
             const float *a = me->verts + me->idx[t]*5;
             const float *b = me->verts + me->idx[t+1]*5;
             const float *c = me->verts + me->idx[t+2]*5;
