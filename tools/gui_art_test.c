@@ -89,7 +89,7 @@ static void test_tvg07(void) {
     n = pe_build(&ctx, e);
     CHECK(n == 4, "no garage entry outside career mode");
     /* an invalid context still yields a bounded list */
-    PauseContext crazy = { 0xFFFFFFFFu, -5, 1, 99, 1, 1, 1, 1, 1 };
+    PauseContext crazy = { 0xFFFFFFFFu, -5, 1, 99, 1, 1, 1, 1, 1, 0 };
     n = pe_build(&crazy, e);
     CHECK(n >= 1 && n <= PE_MAX, "bounded list for odd context values");
     CHECK(pe_build(NULL, e) == 0, "NULL context");

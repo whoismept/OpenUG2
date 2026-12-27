@@ -32,9 +32,9 @@ static inline float hud_host_shift_rpm(float auto_upshift_rpm) {
  * invalid upshift point is withheld rather than supplied as 0, which would
  * only produce the D5 diagnostic. No top-gear exclusion (H3 item 4: none is
  * specified; this host supplies the RPM in every gear). The transmission mode
- * is reported honestly: the free-roam virtual gearbox shifts by itself
- * (automatic); the drag drivetrain is shifted by the player (manual), so its
- * supplied shift point is used directly, without an automatic shift lead. */
+ * follows the active drivetrain: the virtual gearbox is automatic, drag is
+ * manual, and ordinary driving follows the player option. Manual uses the
+ * supplied shift point directly, without an automatic shift lead. */
 static inline void hud_host_shift(HudState *s, float auto_upshift_rpm, int manual) {
     float rpm = manual ? (isfinite(auto_upshift_rpm) && auto_upshift_rpm>0 ? auto_upshift_rpm : 0) : hud_host_shift_rpm(auto_upshift_rpm);
     s->have_shift_rpm = rpm > 0.0f;

@@ -1253,10 +1253,18 @@ The checked reader is shared from `src/world_group_reader.h`. The selection
 policy in `src/world_scenery.h` suppresses exclusively numeric-event
 memberships; positive isolated races also omit exclusive career/demo closures.
 Ordinary/shared/unknown placements remain. Both rendering and
-collision are built from that same filtered scene. Normal instance-driven free
-roam selects `free` by default; a live `--event` race selects that event's own
-authored group (M160, below). Retail direction/career activation timing is
-still undecoded, so nothing is filtered *within* the selected event.
+collision are built from that same filtered scene. Captures and play with
+`--no-career` select `free`; a live `--event` race selects that event's own
+authored group (M160, below). Direction activation remains undecoded, so nothing
+is filtered *within* the selected event.
+
+Interactive career free roam uses existing shop progress to select the named
+`BARRIERS_CAREER<n>` scenery and collision group for stages 1–4. Stage 5 opens
+the city. This is a project choice based on the authored group names, not a
+claim about original activation timing: a selection change rebuilds the resident
+before driving continues. Explicit previews and captures keep their existing
+selection. Ordinary wall response applies to all cars; navigation does not yet
+avoid these closures, and saved positions beyond a closure are not relocated.
 
 For a bounded city comparison, run these as three independent loads:
 
