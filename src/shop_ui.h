@@ -16,7 +16,18 @@
 #ifndef OPENUG2_SHOP_UI_H
 #define OPENUG2_SHOP_UI_H
 #include <stdint.h>
+#include <SDL.h>
 #include "shop.h"
+
+/* Show the pointer while a shop or front-end screen is up, then put it back as it was.
+ * Call once per frame with their combined visibility and one shared saved state. */
+static inline void shop_cursor_update(int inside, int *shown, int *before) {
+    if (inside != *shown) {
+        if (inside) { *before = SDL_ShowCursor(SDL_QUERY); SDL_ShowCursor(SDL_ENABLE); }
+        else SDL_ShowCursor(*before);
+        *shown = inside;
+    }
+}
 
 /* The button bar is hidden while a screen fills the bottom strip itself: not drawn, and not clickable. */
 static inline int shop_bar_visible(int loaded, int inside, int strip) {
@@ -28,6 +39,9 @@ enum { SHOP_UI_LEFT, SHOP_UI_RIGHT, SHOP_UI_UP, SHOP_UI_DOWN, SHOP_UI_ACCEPT, SH
 
 ShopUi *shop_ui_create(const char *dataroot);      /* needs a current GL context */
 void shop_ui_destroy(ShopUi *u);
+/* Current car source, copied immediately; NULL torque clears an unavailable car. */
+void shop_ui_dyno_car(ShopUi *u, const char *name, const float torque[9],
+                      const float gains[4][9], float idle, float maximum, int power_level);
 /* Shows the engage dialog for `menu` (borrowed until the shop closes). */
 void shop_ui_open(ShopUi *u, ShopMenu *menu);
 int  shop_ui_is_open(const ShopUi *u);

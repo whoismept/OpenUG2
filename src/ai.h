@@ -216,6 +216,7 @@ float ai_drag_lane_target(const AiTrafficWorld *world,const AiCar *car,const AiD
 typedef struct {
     WRace progress; AiDrive drive; PhysManual gearbox;
     float offset,finish_at,pass_side; int blocked,finishing;
+    int eliminated; /* removed from a Lap Knockout field */
     float turn_speed; /* m/s, zero when no lane-speed limit is active */
     int drop_phase,drop_ticks; /* 0: normal, 1: validated launch, 2: airborne; bounded by the forecast */
     int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */
