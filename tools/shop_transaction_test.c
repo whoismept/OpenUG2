@@ -31,6 +31,7 @@ static void challenge_reward_taken(ShopMenu *m, const ShopItem *it, Career *c, i
     (void)m; (void)it; (void)c; (void)writable; (void)file; rewards++;
 }
 static void save_notice_report(int ok, int progress) { (void)ok; (void)progress; }
+static int shop_performance_can_fit(const ShopItem *it) { (void)it; return 1; }
 #include "shop_transaction_impl.inc"
 
 static int failed, checks;
