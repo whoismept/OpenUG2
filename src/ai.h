@@ -6,6 +6,7 @@
 #include "physics.h"
 #include "debug.h"
 #include "race_ai_source.h"
+#include "career_roads.h"
 
 #define N_AI 4
 #define N_RACE_AI 5
@@ -64,6 +65,7 @@ enum { AI_ENCOUNTER_CRUISE, AI_ENCOUNTER_RACING, AI_ENCOUNTER_WON, AI_ENCOUNTER_
 #define AI_OUTRUN_LEAD_M 300.0f
 /* Free-roam cars follow the authored road paths, independently of circuits. */
 typedef struct {
+    int closure_selection;
     int prev, from, to, after;
     float along, travelled, cruise_speed;
     int stop_reason, present;
@@ -91,6 +93,7 @@ typedef struct {
 } AiTraffic;
 typedef struct {
     N2Scene *scene;
+    const CareerRoads *career_roads; /* borrowed city state; ambient races ignore it */
     const float (*obst)[4], (*obstz)[2];
     const int *obstsrc;
     int nobst;
@@ -209,6 +212,7 @@ float ai_drag_lane_target(const AiTrafficWorld *world,const AiCar *car,const AiD
 typedef struct {
     WRace progress; AiDrive drive; PhysManual gearbox;
     float offset,finish_at,pass_side; int blocked,finishing;
+    int eliminated; /* removed from a Lap Knockout field */
     float turn_speed; /* m/s, zero when no lane-speed limit is active */
     int drop_phase,drop_ticks; /* 0: normal, 1: validated launch, 2: airborne; bounded by the forecast */
     int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */

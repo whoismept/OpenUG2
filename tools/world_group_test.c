@@ -66,6 +66,7 @@ int main(void) {
         u32(bg+40,h);u32(bg+48,1);u16(bg+52,0);
         assert(wg_open(bov,sizeof bov,bg,sizeof bg,&bt));
         assert(wg_event_group_present(&bt,4701));
+        assert(wg_event_group_present(&bt,4701|WG_RUN_BACKWARD));
         assert(!wg_event_group_present(&bt,4702));
         assert(wg_selection_open(&bt,4701,&sel_probe) && sel_probe.count==1);
         assert(sel_probe.items[0].membership==(WG_EVENT|WG_ACTIVE));
