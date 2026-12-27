@@ -287,6 +287,8 @@ static int qr_rows(MainMenu *m, MmScreen s) {
         if (m->tracks[m->track].traffic) m->row[n++] = (OmHostRow){ 0xEB9DFC09u, "Traffic Level", t_level, 4, &r->traffic };
         if (knockout) m->row[n++] = (OmHostRow){ 0x7FD73849u, "Lap KO", t_onoff, 2, &r->lap_knockout };
     }
+    if (s == MM_QR_TRACK_OPT && m->track < m->ntracks && m->tracks[m->track].kind==N2_RACE_STREETX)
+        m->row[n++] = (OmHostRow){ 0, "Players", t_count, 2, &r->local_players };
     return n;
 }
 static int qr_options(const MainMenu *m) { return m->shown == MM_QR_MODE_OPT || m->shown == MM_QR_TRACK_OPT; }
