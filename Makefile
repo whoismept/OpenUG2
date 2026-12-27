@@ -55,10 +55,11 @@ GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h sr
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/hud_race.c src/race_intro.c src/nis_anim.c src/nis_flyover.c src/career_airport.c
-HDRS += src/race_intro.h src/nis_anim.h src/nis_flyover.h src/career_airport.h
+SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
 HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -66,17 +67,6 @@ career-test: tools/career_test.c src/career.h src/save_replace.h
 	./build/career_test build
 .PHONY: career-test
 
-career-airport-test: tools/career_airport_test.c tools/nis_test_data.h src/career_airport.c src/career_airport.h src/nis_flyover.c src/nis_flyover.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/career_airport_test.c src/career_airport.c src/nis_flyover.c -o build/career_airport_test -lm
-	./build/career_airport_test
-.PHONY: career-airport-test
-
-airport-data-test: tools/airport_data_test.c src/career_airport.c src/nis_flyover.c src/world.c src/resource.c src/world_instance.c src/world_resident.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/airport_data_test.c src/career_airport.c src/nis_flyover.c src/world.c src/resource.c src/world_instance.c src/world_resident.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c -o build/airport_data_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
-	./build/airport_data_test "$(DATA)"
-.PHONY: airport-data-test
 shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
@@ -122,28 +112,6 @@ hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src
 	$(CC) $(CFLAGS) -DSDL_MAIN_HANDLED $(filter-out -Dmain=SDL_main,$(SDL_CFLAGS)) -Isrc tools/hud_race_test.c src/hud_race.c src/hud_asset.c src/ugui/ugui_codec.c -o build/hud_race_test -lm
 	./build/hud_race_test
 .PHONY: hud-race-test
-
-# Authored race-start scene and camera decoding, with invented test assets.
-race-intro-test: tools/race_intro_test.c tools/nis_test_data.h src/asset_chunks.h src/race_intro.c src/race_intro.h src/nis_anim.c src/nis_anim.h src/nis_flyover.c src/nis_flyover.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/race_intro_test.c src/race_intro.c src/nis_anim.c src/nis_flyover.c -o build/race_intro_test -lm
-	./build/race_intro_test
-.PHONY: race-intro-test
-
-nis-data-test: tools/nis_data_test.c src/asset_chunks.h src/nfsu2.h src/race_intro.c src/race_intro.h src/nis_anim.c src/nis_anim.h src/nis_flyover.c src/nis_flyover.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/nis_data_test.c src/race_intro.c src/nis_anim.c src/nis_flyover.c -o build/nis_data_test -lm -lz
-	./build/nis_data_test
-	./build/nis_data_test build/no-such-intro-root
-	./build/nis_data_test "$(DATA)"
-.PHONY: nis-data-test
-
-nis-anim-test: tools/nis_anim_test.c tools/nis_test_data.h src/nis_anim.c src/nis_anim.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/nis_anim_test.c src/nis_anim.c -o build/nis_anim_test -lm
-	./build/nis_anim_test
-.PHONY: nis-anim-test
-
 
 .DEFAULT_GOAL := $(GAME)   # keep `make` building the binary, not the generated header
 
@@ -228,12 +196,6 @@ camera-test: tools/camera_test.c src/camera.c src/camera.h src/nfsu2.h
 	./build/camera_test docs/cleanroom-camera/test-vectors "$(DATA)" "$(FULL)"
 
 .PHONY: camera-test
-
-flyover-test: tools/flyover_test.c src/nis_flyover.c src/nis_flyover.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/flyover_test.c src/nis_flyover.c -o build/flyover_test -lm
-	./build/flyover_test
-.PHONY: flyover-test
 
 # Stage 1 drivetrain / acceleration vs docs/cleanroom-driving-physics/test-vectors
 # (docs/cleanroom-driving-physics/IMPL_DESIGN.md). Pure maths tests: no SDL/GL.
@@ -434,6 +396,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
+
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
 
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
@@ -761,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
