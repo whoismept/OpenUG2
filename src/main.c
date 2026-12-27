@@ -112,6 +112,14 @@ static void shop_prices_load(const char *dataroot) {
 static int shop_retail(int price, int fallback) { return price >= 0 ? price : fallback; }
 /* A group's level-1 price: the body pieces' own styles are not tied to retail levels yet (SHOP-02). */
 static int shop_group_l1(int group, int fallback) { return shop_retail(shop_group_price(&g_prices, group, 1), fallback); }
+/* What the part catalogue says of each design of the loaded car; kind -1 for those it does not list, the masks. */
+static ShopVinyl g_vinyl_info[4096];
+/* The 60 vinyl colours of the catalogue, and a white, black and red from them to begin with. */
+static ShopColour g_vinyl_colour[60]; static int g_vinyl_colours;
+static void vinyl_colours_reset(void) { g_dbg.vinyl_col[0]=1;g_dbg.vinyl_col[1]=0;g_dbg.vinyl_col[2]=2; }
+static void vinyl_colours_load(void) {
+    if(!g_vinyl_colours)g_vinyl_colours=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_VINYLCOLOUR,NULL,g_vinyl_colour,60);
+}
 /* Catalogue paints over 255 come out too dark: a white Peugeot in the PC game's Car Specialties shop measures 205 on
    its body where ours, in the catalogue's whitest metallic (240), measured 150. 1.37 would match that paint and 1.7
    the whitest gloss (190); which one the frame shows is not known. */
@@ -459,16 +467,51 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             if (it) for (int k = 0; k < 3; k++) it->rgb[k] = (float)colour[i].rgb[k] / 255.0f;
             shop_lock(it, 77, colour[i].level);
         }
-        shop_menu_category(m, "Vinyls");
-        shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
-        m->cat[m->ncat - 1].cam = SCAM_VINYL_LAYER0;
-        if (g_dbg.vinyl_catalog_ready && g_dbg.vinyl_names) {
+        /* the kinds in the catalogue's order, with the language file's words; the price groups run beside them */
+        static const struct { const char *title; int group; const char *icon; } kinds[SHOP_VINYL_KINDS] = {
+            {"Tear",41,"TEAR"}, {"Tear Set",42,"TEAR_SET"}, {"Stripes",43,"STRIPES"}, {"Stripes Set",44,"STRIPES_SET"},
+            {"Splash",45,"SPLASH"}, {"Splash Set",46,"SPLASH_SET"}, {"Modern",47,"MODERN"}, {"Modern Set",48,"MODERN_SET"},
+            {"Flames",49,"FLAMES"}, {"Flames Set",50,"FLAMES_SET"}, {"Lightning",51,"LIGHTNING"},
+            {"Lightning Set",52,"LIGHTNING_S"}, {"Racing",53,"RACING"}, {"Racing Set",54,"RACING_SET"}, {"Flag",56,"FLAG"},
+            {"Flag Set",57,"FLAG_SET"}, {"Tribal",58,"TRIBAL"}, {"Tribal Set",59,"TRIBAL_SET"}, {"Wild",65,"WILD"},
+            {"Wild Set",66,"WILD_SET"}, {"Hoods",67,"HOOD"}, {"Aftermarket",60,"AFTER_MARKE"}, {"Sponsor",61,"MANUFACTURE"},
+            {"Body Vinyl",64,"BODY"}, {"Unique",62,"UNIQUE"}, {"Top Layer",55,"TOP_LAYER"}, {"Art Factory",63,"ART_FACTORY"},
+            {"Contest",68,"CONTEST"} };
+        int kinds_shown = 0;
+        for (int k = 0; g_dbg.vinyl_catalog_ready && k < SHOP_VINYL_KINDS; k++) {
+            int have = 0; for (int i = 0; i < g_dbg.vinyl_count && !have; i++) have = g_vinyl_info[i].kind == k;
+            if (!have) continue;
+            kinds_shown++;
+            shop_menu_category(m, kinds[k].title);
+            snprintf(label, sizeof label, "VINYL_GROUP_%s", kinds[k].icon);
+            shop_set_icon(m->cat[m->ncat - 1].icon, label);
+            m->cat[m->ncat - 1].cam = SCAM_VINYL_LAYER0;
             shop_menu_item(m, "No Vinyl", "", SHOP_DO_VINYL, 0, 0, 0);
             for (int i = 0; i < g_dbg.vinyl_count; i++) {
+                const ShopVinyl *v = &g_vinyl_info[i]; if (v->kind != k) continue;
+                snprintf(label, sizeof label, "%s %s", v->name[0] >= '0' && v->name[0] <= '9' ? kinds[k].title : "", v->name);
                 snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
-                shop_lock(shop_menu_item(m, g_dbg.vinyl_names[i], key, SHOP_DO_VINYL, i + 1, 0, shop_group_l1(41, shop_price(SHOP_DO_VINYL, 0))), 41, 1);
+                shop_lock(shop_menu_item(m, label[0] == ' ' ? label + 1 : label, key, SHOP_DO_VINYL, i + 1, 0,
+                                         shop_retail(shop_group_price(&g_prices, kinds[k].group, v->level < 3 ? v->level : 3), shop_price(SHOP_DO_VINYL, 0))),
+                          kinds[k].group, v->level < 3 ? v->level : 3);
             }
-        } else shop_menu_item(m, "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
+        }
+        for (int c = 0; kinds_shown && c < 3 && g_vinyl_colours; c++) {   /* what the design's three weights are painted with */
+            snprintf(label, sizeof label, "Vinyl Color %d", c + 1);
+            shop_menu_category(m, label);
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VINYL_COLOR");
+            m->cat[m->ncat - 1].cam = SCAM_VINYL_LAYER0;
+            for (int i = 0; i < g_vinyl_colours; i++) {
+                snprintf(label, sizeof label, "Color %d", i + 1);
+                ShopItem *it = shop_menu_item(m, label, "", SHOP_DO_VINYLCOL, c, i, 0);
+                if (it) for (int k = 0; k < 3; k++) it->rgb[k] = (float)g_vinyl_colour[i].rgb[k] / 255.0f;
+            }
+        }
+        if (!kinds_shown) {
+            shop_menu_category(m, "Vinyls");
+            shop_set_icon(m->cat[m->ncat - 1].icon, "VISUAL_PART_VINYL");
+            shop_menu_item(m, g_dbg.vinyl_catalog_ready ? "No vinyls for this car" : "Loading - leave and enter again", "", SHOP_DO_NONE, 0, 0, 0);
+        }
     } else if (kind == SHOP_PERFORMANCE) {
         static const char *const level[4] = { "Stock", "Street", "Pro", "Extreme" };
         if (g_dbg.perf_source_available) {
@@ -567,6 +610,7 @@ static int shop_item_fitted(const ShopItem *it) {
     case SHOP_DO_NEON:     return it->a ? g_dbg.neon_on && shop_rgb_is(it->rgb, g_dbg.neon_col) : !g_dbg.neon_on;
     case SHOP_DO_PAINT:    return it->a ? g_dbg.paint_override && shop_rgb_is(it->rgb, g_dbg.paint) : !g_dbg.paint_override;
     case SHOP_DO_VINYL:    return it->a == g_dbg.vinyl_current;
+    case SHOP_DO_VINYLCOL: return it->a >= 0 && it->a < 3 && g_dbg.vinyl_col[it->a] == it->b;
     case SHOP_DO_RIMPAINT: return it->a ? g_dbg.rim_paint && shop_rgb_is(it->rgb, g_dbg.rim_color) : !g_dbg.rim_paint;
     case SHOP_DO_ENGINE:   return it->a == g_dbg.perf_power_level;
     case SHOP_DO_GEARBOX:  return it->a == g_dbg.perf_transmission_level;
@@ -716,6 +760,7 @@ static void shop_remember(const ShopItem *it) {
     case SHOP_DO_NEON:     f->neon_on = it->a != 0; memcpy(f->neon, it->rgb, sizeof f->neon); break;
     case SHOP_DO_PAINT:    f->paint_on = it->a != 0; memcpy(f->paint, it->rgb, sizeof f->paint); break;
     case SHOP_DO_VINYL:    f->vinyl = it->a; break;
+    case SHOP_DO_VINYLCOL: if (it->a >= 0 && it->a < 3) f->vcol[it->a] = it->b; break;
     case SHOP_DO_RIMPAINT: f->rim_on = it->a != 0; memcpy(f->rim, it->rgb, sizeof f->rim); break;
     case SHOP_DO_ENGINE:   f->engine = it->a; break;
     case SHOP_DO_GEARBOX:  f->gearbox = it->a; break;
@@ -746,6 +791,7 @@ static void shop_apply(const ShopItem *it) {
     case SHOP_DO_NEON:     g_dbg.neon_on = it->a != 0; if (it->a) memcpy(g_dbg.neon_col, it->rgb, sizeof g_dbg.neon_col); break;
     case SHOP_DO_PAINT:    g_dbg.paint_override = it->a != 0; if (it->a) memcpy(g_dbg.paint, it->rgb, sizeof g_dbg.paint); break;
     case SHOP_DO_VINYL:    g_dbg.vinyl_request = it->a; break;
+    case SHOP_DO_VINYLCOL: if (it->a >= 0 && it->a < 3) { g_dbg.vinyl_col[it->a] = it->b; g_dbg.vinyl_request = g_dbg.vinyl_current; } break;
     case SHOP_DO_RIMPAINT: g_dbg.rim_paint = it->a != 0; if (it->a) memcpy(g_dbg.rim_color, it->rgb, sizeof g_dbg.rim_color); break;
     case SHOP_DO_ENGINE:   g_dbg.perf_power_level = it->a; break;
     case SHOP_DO_GEARBOX:  g_dbg.perf_transmission_level = it->a; break;
@@ -844,7 +890,7 @@ DbgState g_dbg = {
     .tex_detail = 16.0f,   /* clamped to the GL maximum once the context exists */
     .vehicle_quality = 1, .paint_shine = 1, .weather_quality = 1, .road_reflections = 0, .room_reflections = 1,
     .car_reflection_rate = 2, .car_reflection_detail = 0, .car_shadow_quality = 1,
-    .paint_override = 0, .paint = { 0.68f, 0.09f, 0.08f },
+    .paint_override = 0, .paint = { 0.68f, 0.09f, 0.08f }, .vinyl_col = { 1, 0, 2 },
     .show_body = 1, .show_glass = 1, .show_lights = 1, .show_tires = 1,
     .show_misc = 1, .show_track = 1,
     .hud_hide_menu = 1,   /* only consulted under DEBUG_UI; see debug.h */
@@ -1195,6 +1241,7 @@ typedef struct {
     char alpha[128], mode[128]; int ntextures;
     CarShadow shadow;
     float body_floor; /* car_body_floor of scene: immutable after load */
+    RhiTexture vinyl; /* an opponent's design, 0 none */
 } CarSwitchCandidate;
 
 static int car_body_metrics(const N2Scene *car, float bb[6], float bloom[4][4]);
@@ -1206,6 +1253,7 @@ static void car_switch_release(CarSwitchCandidate *candidate) {
     n2_free_scene(&candidate->scene);
     for (int i = 0; i < candidate->ntextures; i++)
         if (candidate->textures[i].id) rhi_texture_destroy(candidate->textures[i]);
+    if (candidate->vinyl.id) rhi_texture_destroy(candidate->vinyl);
     free(candidate->data); free(candidate->texdata);
     free(candidate->globaltpk.blk); free(candidate->globaldata);
     memset(candidate, 0, sizeof *candidate);
@@ -1338,63 +1386,6 @@ static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const Vehi
         ? phys_vehicle_from_source(&v->physics,0,0,car->height,wb,wc->front_track,v->profile.wheel_w)
         : phys_vehicle_from_geometry(2*car->half_length,2*car->half_width,
             car->height,wb,wc->front_track,v->gpu?v->profile.wheel_w:own_tyre);
-}
-
-/* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40), by the hash of their name: the
-   rivals with cars of their own are CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35, ... */
-static int preset_car(uint32_t hash,char out[64],uint32_t *paint) {
-    for(long p=0;g_gdata && p+8<=g_glen;) {
-        uint32_t tag=n2_u32(g_gdata+p),size=n2_u32(g_gdata+p+4);
-        if((uint64_t)size>(uint64_t)(g_glen-p-8))break;
-        if(tag==0x30220u)for(long r=p+8;r+824<=p+8+(long)size;r+=824) {
-            char name[33]={0};memcpy(name,g_gdata+r+40,32);
-            if(name[0] && shop_hash(name)==hash){memcpy(out,g_gdata+r+8,32);out[32]=0;if(paint)*paint=n2_u32(g_gdata+r+328);return out[0]!=0;}
-        }
-        p+=8+(long)size;
-    }
-    return 0;
-}
-
-/* One model per opponent of the event about to start. Rivals the event names a car for drive it; the others take
-   different ones of the installed racing cars, SUVs only in SUV races and only there. A model already in its
-   slot stays loaded. */
-static void load_event_cars(const char *dataroot,char names[][64],int nnames,const char *player_car,
-        const RaceAiSourceEvent *event,int suv,int field,unsigned seed,
-        CarSwitchCandidate *visual,GpuMesh *wheels,char loaded[][64],float paint[][3]) {
-    int used[256]={0};if(nnames>256)nnames=256;
-    static ShopColour colour[120];
-    int gloss=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"GLOSS",colour,60);
-    int colours=gloss+shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"METAL",colour+gloss,60);
-    for(int k=0;k<field;k++) {
-        char want[64]="";uint32_t preset_paint=0;ShopColour own;
-        int named=event && k<event->count && preset_car(event->driver[k].preset_hash,want,&preset_paint);
-        if(!named || !shop_catalog_find_colour(g_gdata,g_glen,preset_paint,&own)) {   /* any gloss or metallic paint */
-            if(colours)own=colour[(seed*37u+(unsigned)k*53u)%(unsigned)colours];
-            else {own=(ShopColour){0};own.rgb[k%3]=216;own.rgb[(k+1)%3]=64;}
-        }
-        for(int c=0;c<3;c++)paint[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
-        if(!named) {
-            want[0]=0;
-            for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
-                int start=nnames?(int)((seed+(unsigned)k*7919u)%(unsigned)nnames):0;
-                for(int j=0;j<nnames && !want[0];j++) {
-                    int at=(start+j)%nnames;
-                    if((!turn && (used[at] || !strcmp(names[at],player_car))) ||
-                       shop_cam_is_suv(names[at])!=(suv!=0) || !car_is_player(names[at]))continue;
-                    used[at]=1;snprintf(want,sizeof want,"%s",names[at]);
-                }
-            }
-        }
-        if(!strcmp(loaded[k],want))continue;
-        car_switch_release(visual+k);loaded[k][0]=0;
-        if(wheels[k].vbo.id) {
-            rhi_buffer_destroy(wheels[k].vbo);rhi_buffer_destroy(wheels[k].nbo);rhi_buffer_destroy(wheels[k].ibo);
-            memset(wheels+k,0,sizeof wheels[k]);
-        }
-        if(!want[0])continue;
-        load_traffic_visuals(dataroot,&want,1,visual+k,wheels+k,1,"opponent");
-        if(visual[k].gpu)snprintf(loaded[k],64,"%s",want);
-    }
 }
 
 /* The roaming racers wear their models' factory colours; names as load_traffic_visuals spreads them. */
@@ -2923,6 +2914,138 @@ static unsigned char *g_vinyl_data;
 static long g_vinyl_len;
 static uint32_t g_vinyl_keys[4096];
 static char g_vinyl_names[4096][32];
+/* A design of a car's VINYLS.BIN, coloured when the player picks its colours, else with its own. <name>_MASK beside
+   it is where the design covers the paint. */
+static int vinyl_texture(const unsigned char *data,long len,const char *name,uint32_t key,int remap,
+        const float rgb[3][3],N2Tex *out) {
+    if(!data || !n2_load_car_tex_by_key(data,len,key,out))return 0;
+    if(!out->rgb || !out->alpha || out->dxt)return 1;   /* not a palette design: as it is */
+    long n=(long)out->w*out->h;
+    if(remap)shop_vinyl_colour(out->rgb,out->alpha,n,rgb);
+    char mask[64];snprintf(mask,sizeof mask,"%s_MASK",name);
+    N2Tex cover={0};
+    if(n2_load_car_tex_by_key(data,len,shop_hash(mask),&cover) && cover.rgb && cover.w==out->w && cover.h==out->h)
+        for(long i=0;i<n;i++)out->alpha[i]=cover.rgb[3*i];
+    free(cover.rgb);free(cover.alpha);free(cover.dxt);
+    return 1;
+}
+
+/* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40, then the name hashes of the parts
+   fitted), by the hash of their name: Rachel's DDAY_PLAYER_CAR, and the rivals CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35 ... */
+typedef struct { char car[33]; uint32_t paint, vinyl, colour[3]; } PresetCar;
+static int preset_car(uint32_t hash,PresetCar *out) {
+    for(long p=0;g_gdata && p+8<=g_glen;) {
+        uint32_t tag=n2_u32(g_gdata+p),size=n2_u32(g_gdata+p+4);
+        if((uint64_t)size>(uint64_t)(g_glen-p-8))break;
+        if(tag==0x30220u)for(long r=p+8;r+824<=p+8+(long)size;r+=824) {
+            char name[33]={0};memcpy(name,g_gdata+r+40,32);
+            if(!name[0] || shop_hash(name)!=hash)continue;
+            memset(out,0,sizeof *out);memcpy(out->car,g_gdata+r+8,32);
+            out->paint=n2_u32(g_gdata+r+328);out->vinyl=n2_u32(g_gdata+r+332);
+            for(int c=0;c<3;c++)out->colour[c]=n2_u32(g_gdata+r+384+4*c);
+            return out->car[0]!=0;
+        }
+        p+=8+(long)size;
+    }
+    return 0;
+}
+/* The design with this catalogue hash in a car's VINYLS.BIN: its place in the list as load_vinyl_catalog counts it, from 1. */
+static int vinyl_find(const unsigned char *data,long len,const char *car,uint32_t hash,char name[32],uint32_t *key) {
+    static uint32_t keys[4096];size_t prefix=strlen(car)+1;int place=0;
+    int raw=data?n2_car_tex_keys(data,len,keys,4096):0;
+    for(int i=0;i<raw;i++) {
+        if(!n2_car_tex_name_by_key(data,len,keys[i],name,32))continue;
+        place++;
+        if(strlen(name)>prefix && shop_hash(name+prefix)==hash){*key=keys[i];return place;}
+    }
+    return 0;
+}
+
+/* How many colours of its own choosing a design takes, by its catalogue hash. */
+static int shop_vinyl_remap(uint32_t hash) {
+    static ShopVinyl known[1024];static int n=-1;
+    if(n<0)n=shop_catalog_vinyls(g_gdata,g_glen,known,1024);
+    for(int k=0;k<n;k++)if(known[k].hash==hash)return known[k].remap;
+    return 0;
+}
+
+/* One model per opponent of the event about to start. Rivals the event names a car for drive it; the others take
+   different ones of the installed racing cars, SUVs only in SUV races and only there. A model already in its
+   slot stays loaded. */
+static void load_event_cars(const char *dataroot,char names[][64],int nnames,const char *player_car,
+        const RaceAiSourceEvent *event,int suv,int field,unsigned seed,
+        CarSwitchCandidate *visual,GpuMesh *wheels,char loaded[][64],float paint[][3]) {
+    int used[256]={0};if(nnames>256)nnames=256;
+    static ShopColour colour[120];
+    int gloss=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"GLOSS",colour,60);
+    int colours=gloss+shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"METAL",colour+gloss,60);
+    for(int k=0;k<field;k++) {
+        char want[64]="";PresetCar preset={0};ShopColour own;
+        int named=event && k<event->count && preset_car(event->driver[k].preset_hash,&preset);
+        if(named)snprintf(want,sizeof want,"%s",preset.car);
+        if(!named || !shop_catalog_find_colour(g_gdata,g_glen,preset.paint,&own)) {   /* any gloss or metallic paint */
+            if(colours)own=colour[(seed*37u+(unsigned)k*53u)%(unsigned)colours];
+            else {own=(ShopColour){0};own.rgb[k%3]=216;own.rgb[(k+1)%3]=64;}
+        }
+        for(int c=0;c<3;c++)paint[k][c]=(float)own.rgb[c]/255.0f*PAINT_GAIN;
+        if(!named) {
+            want[0]=0;
+            for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
+                int start=nnames?(int)((seed+(unsigned)k*7919u)%(unsigned)nnames):0;
+                for(int j=0;j<nnames && !want[0];j++) {
+                    int at=(start+j)%nnames;
+                    if((!turn && (used[at] || !strcmp(names[at],player_car))) ||
+                       shop_cam_is_suv(names[at])!=(suv!=0) || !car_is_player(names[at]))continue;
+                    used[at]=1;snprintf(want,sizeof want,"%s",names[at]);
+                }
+            }
+        }
+        if(!strcmp(loaded[k],want)) {
+            if(visual[k].vinyl.id && !(named && preset.vinyl)){rhi_texture_destroy(visual[k].vinyl);visual[k].vinyl=(RhiTexture){0};}
+            if(!(named && preset.vinyl) || visual[k].vinyl.id)continue;
+        }
+        car_switch_release(visual+k);loaded[k][0]=0;
+        if(wheels[k].vbo.id) {
+            rhi_buffer_destroy(wheels[k].vbo);rhi_buffer_destroy(wheels[k].nbo);rhi_buffer_destroy(wheels[k].ibo);
+            memset(wheels+k,0,sizeof wheels[k]);
+        }
+        if(!want[0])continue;
+        load_traffic_visuals(dataroot,&want,1,visual+k,wheels+k,1,"opponent");
+        if(visual[k].gpu)snprintf(loaded[k],64,"%s",want);
+        if(visual[k].gpu && named && preset.vinyl) {   /* the design it wears */
+            char path[1024],design[32];snprintf(path,sizeof path,"%s/CARS/%s/VINYLS.BIN",dataroot,want);
+            long len=0;unsigned char *data=n2_read_file(path,&len);uint32_t key=0;N2Tex tex={0};
+            float rgb[3][3]={{1,1,1},{0,0,0},{.6f,.1f,.1f}};
+            for(int c=0;c<3;c++)if(shop_catalog_find_colour(g_gdata,g_glen,preset.colour[c],&own))
+                for(int a=0;a<3;a++)rgb[c][a]=(float)own.rgb[a]/255.0f;
+            if(vinyl_find(data,len,want,preset.vinyl,design,&key) &&
+               vinyl_texture(data,len,design,key,shop_vinyl_remap(preset.vinyl),(const float(*)[3])rgb,&tex)) {
+                visual[k].vinyl=upload_tex_keyed(key,"VINYLS",&tex);
+                if(visual[k].vinyl.id)render_texture_clamp(visual[k].vinyl);
+                printf("opponent %d: %s wears %s\n",k,want,design);
+            }
+            free(tex.rgb);free(tex.alpha);free(tex.dxt);free(data);
+        }
+    }
+}
+
+/* Rachel's 350Z as its preset has it: green, with her design and tint. Its body parts and rims are not fitted yet. */
+static void loan_car_look(const char *dataroot,Garage *g) {
+    PresetCar preset;ShopColour paint;GarageFit *f;
+    shop_prices_load(dataroot);
+    if(!preset_car(shop_hash("DDAY_PLAYER_CAR"),&preset) || strcmp(preset.car,CAREER_LOAN_CAR) ||
+       !(f=garage_fit(g,CAREER_LOAN_CAR)))return;
+    if(shop_catalog_find_colour(g_gdata,g_glen,preset.paint,&paint)) {
+        f->paint_on=1;for(int c=0;c<3;c++)f->paint[c]=(float)paint.rgb[c]/255.0f;
+    }
+    char path[1024],design[32];uint32_t key;long len=0;
+    snprintf(path,sizeof path,"%s/CARS/%s/VINYLS.BIN",dataroot,preset.car);
+    unsigned char *data=n2_read_file(path,&len);
+    int place=vinyl_find(data,len,preset.car,preset.vinyl,design,&key);free(data);
+    if(place)f->vinyl=place;
+    f->spec[SPEC_TINT]=3;   /* Medium Black */
+    printf("Career: the borrowed %s in %s with %s\n",preset.car,paint.name,place?design:"no design");
+}
 
 static void clear_car_vinyl(void) {
     rhi_texture_destroy(g_car_vinyl_tex);g_car_vinyl_tex=(RhiTexture){0};
@@ -2946,6 +3069,16 @@ static void load_vinyl_catalog(const char *root,const char *car) {
             g_vinyl_keys[out]=g_vinyl_keys[i];g_dbg.vinyl_count++;
         }
     }
+    shop_prices_load(root);
+    static ShopVinyl known[1024];int nknown=shop_catalog_vinyls(g_gdata,g_glen,known,1024);
+    size_t prefix=strlen(car)+1;
+    for(int i=0;i<g_dbg.vinyl_count;i++) {
+        g_vinyl_info[i]=(ShopVinyl){.kind=-1};
+        if(strlen(g_vinyl_names[i])<=prefix)continue;
+        uint32_t hash=shop_hash(g_vinyl_names[i]+prefix);
+        for(int k=0;k<nknown;k++)if(known[k].hash==hash){g_vinyl_info[i]=known[k];break;}
+    }
+    vinyl_colours_load();
     g_dbg.vinyl_catalog_ready=1;g_dbg.vinyl_catalog_request=0;
     if(!g_dbg.vinyl_count)snprintf(g_dbg.vinyl_status,sizeof g_dbg.vinyl_status,
                                   "No vinyl designs are available for this car.");
@@ -2957,8 +3090,11 @@ static int select_car_vinyl(int choice) {
     RhiTexture next={0};
     if(choice) {
         N2Tex tex={0};
-        int loaded=g_vinyl_data && n2_load_car_tex_by_key(g_vinyl_data,g_vinyl_len,
-                                                        g_vinyl_keys[choice-1],&tex);
+        float rgb[3][3]={{.98f,.98f,.98f},{.02f,.02f,.02f},{.63f,.06f,.06f}};
+        for(int c=0;c<3;c++)if(g_dbg.vinyl_col[c]>=0 && g_dbg.vinyl_col[c]<g_vinyl_colours)
+            for(int k=0;k<3;k++)rgb[c][k]=(float)g_vinyl_colour[g_dbg.vinyl_col[c]].rgb[k]/255.0f;
+        int loaded=vinyl_texture(g_vinyl_data,g_vinyl_len,g_vinyl_names[choice-1],g_vinyl_keys[choice-1],
+                                 g_vinyl_info[choice-1].kind>=0?g_vinyl_info[choice-1].remap:0,(const float(*)[3])rgb,&tex);
         if(loaded)next=upload_tex_keyed(g_vinyl_keys[choice-1],"VINYLS",&tex);
         free(tex.rgb);free(tex.alpha);free(tex.dxt);
         if(!next.id) {
@@ -7437,7 +7573,7 @@ int main(int argc, char **argv) {
     int menu_wanted = menu_opt && (menu_screen_opt >= 0 ||
         (!shot && !sshot && !raudit && !daudit && !resident_route_audit && !resident_drive_audit && !pause_shot && !drive_trace_path));
     int menu_reopen = menu_wanted ? (menu_screen_opt >= 0 ? menu_screen_opt : MM_SPLASH) : -1;   /* screen to open next frame */
-    int menu_cursor_before = SDL_ENABLE, menu_cursor_shown = 0, menu_stock_pending = 0;
+    int menu_cursor_before = SDL_ENABLE, menu_cursor_shown = 0, menu_stock_pending = 0, career_look_pending = 0;
     static ShopPlatform shop_room = { .kind = -1 };
     ShopCamPreset shop_cam_cur = shop_cam_static[0]; int shop_cam_live = 0;   /* the shop view, eased between presets */
     float shop_cam_aim[3] = { 0, 0, 0 }, shop_cam_view = 0.0f;
@@ -9246,12 +9382,13 @@ int main(int argc, char **argv) {
             if (loaded_car[0] && !strcmp(loaded_car, g_dbg.car_name) && setup != g_fit_setup && pending_car < 0 && g_shop_want_car < 0 &&
                 fabsf(PHYS_KMH(speed)) <= 1.0f) {   /* the same car in its other setup: from stock again, dressed below next frame */
                 pending_car = selcar; car_reload_force = 1; snprintf(loaded_car, sizeof loaded_car, "?");
-            } else if (strcmp(loaded_car, g_dbg.car_name) && g_shop_want_car < 0) {
+            } else if ((strcmp(loaded_car, g_dbg.car_name) || (career_look_pending && pending_car < 0)) && g_shop_want_car < 0) {
+                career_look_pending = 0;
                 g_fit_setup = setup;
                 int first_load = !loaded_car[0];
                 snprintf(loaded_car, sizeof loaded_car, "%s", g_dbg.car_name);
                 if (!first_load) {   /* another car: its own look, not the previous car's paint and neon */
-                    g_dbg.paint_override = 0; g_dbg.neon_on = 0;
+                    g_dbg.paint_override = 0; g_dbg.neon_on = 0; vinyl_colours_reset();
                     for (int s = 0; s < SPEC_COUNT; s++) spec_set(s, 0);
                     g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
                     g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
@@ -9270,6 +9407,7 @@ int main(int argc, char **argv) {
                     if (f->paint_on >= 0) { g_dbg.paint_override = f->paint_on; memcpy(g_dbg.paint, f->paint, sizeof g_dbg.paint); }
                     if (f->neon_on >= 0) { g_dbg.neon_on = f->neon_on; memcpy(g_dbg.neon_col, f->neon, sizeof g_dbg.neon_col); }
                     if (f->rim_on >= 0) { g_dbg.rim_paint = f->rim_on; memcpy(g_dbg.rim_color, f->rim, sizeof g_dbg.rim_color); }
+                    for (int c = 0; c < 3; c++) if (f->vcol[c] >= 0) g_dbg.vinyl_col[c] = f->vcol[c];
                     if (f->vinyl >= 0) { g_dbg.vinyl_catalog_request = !g_dbg.vinyl_catalog_ready; g_dbg.vinyl_request = f->vinyl; }
                     if (f->engine >= 0) g_dbg.perf_power_level = f->engine;
                     if (f->gearbox >= 0) g_dbg.perf_transmission_level = f->gearbox;
@@ -9555,7 +9693,7 @@ int main(int argc, char **argv) {
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
                 if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
                 if (g_garage_on) { garage_new(&g_garage);
-                    if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
+                    if (loan_car >= 0) { snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR); loan_car_look(dataroot, &g_garage); }
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
                 g_offer_dirty = 1; g_career_race_ev = -1;
                 menu_stock_pending = 1;   /* the car goes back to stock */
@@ -9571,11 +9709,12 @@ int main(int argc, char **argv) {
             }
             if (menu_stock_pending) {   /* a new career's car: its own stock look, rims, parts and performance */
                 menu_stock_pending = 0;
-                g_dbg.paint_override = 0; g_dbg.neon_on = 0;
+                g_dbg.paint_override = 0; g_dbg.neon_on = 0; vinyl_colours_reset();
                 for (int sp = 0; sp < SPEC_COUNT; sp++) spec_set(sp, 0);
                 g_dbg.rim_paint = 1; g_dbg.rim_color[0] = .85f; g_dbg.rim_color[1] = .88f; g_dbg.rim_color[2] = .92f;
                 g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                 pending_car = loan_car >= 0 ? loan_car : selcar; car_reload_force = 1;
+                career_look_pending = 1;   /* and, once loaded, what the garage holds for it */
             }
         }
         if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
@@ -9623,6 +9762,7 @@ int main(int argc, char **argv) {
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {
                     if (shop_menu.first_car && career_choose_first_car(&career, chosen->key)) {   /* Rachel's car goes back */
+                        garage_remove(&g_garage, CAREER_LOAN_CAR);   /* a 350Z bought later is a stock one */
                         if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                         shop_menu.open = 0;
                         printf("Career: first car %s\n", chosen->label);
@@ -12250,7 +12390,7 @@ int main(int argc, char **argv) {
                             /* vinyl over paint: uDecal mixes uColor with the
                                texture by its own alpha, so the paint shows
                                everywhere the design is cut away. */
-                            rp.p->uUseTex = 1.0f; rp.p->uDecal = 1.0f;
+                            rp.p->uUseTex = 1.0f; rp.p->uDecal = PAINT_GAIN;
                             rhi_cmd_bind_texture(0, g_car_vinyl_tex);
                         } else rp.p->uUseTex = 0.0f;
                     }
@@ -12420,6 +12560,7 @@ int main(int argc, char **argv) {
                         rp.p->uClearcoat = draw_gpu[i].trim?0.0f:
                             fminf(1.0f,g_dbg.body_clearcoat*qcoat[vq]);
                         if(tex.id&&hasalpha&&material!=N2_MAT_DECAL)rp.p->uDecal = 1.0f;
+                        else if(!tex.id&&tv&&tv->vinyl.id){tex=tv->vinyl;rp.p->uDecal = PAINT_GAIN;}   /* as on the player's body */
                     }else if(!tex.id){
                         if(c==N2_CAR_TIRE)ug2_vec3(rp.p->uColor, .05f, .05f, .06f);
                         else if(c==N2_CAR_MECH)ug2_vec3(rp.p->uColor, .05f, .05f, .05f);
