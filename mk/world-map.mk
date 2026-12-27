@@ -1,7 +1,6 @@
 SRC += src/fe_worldmap.c src/fe_worldmap_city.c
 HDRS += src/fe_worldmap.h src/fe_worldmap_city.h
-PAUSE_TEST_SRC += src/fe_worldmap.c
-PAUSE_TEST_HDR += src/fe_worldmap.h
+PAUSE_TEST_HDR += src/fe_worldmap.c src/fe_worldmap.h
 
 # Synthetic city-map checks share the authored-view dependencies; no game data or GL context.
 MAP_TEST_SRC := src/fe_worldmap.c src/fe_worldmap_city.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c))
