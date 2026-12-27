@@ -207,13 +207,13 @@ void main(){
    Pulling the body's own diffuse back leaves that headroom for them. */
   if(uSpec>0.001) d=uAmbient*0.35+uDiffuse*0.80*nl;
 /* uDecal: paint under an alpha-masked decal atlas (badges/vinyls) --
-   texture RGB shows only where its alpha says so, paint elsewhere */
+   texture RGB, times uDecal, shows only where its alpha says so, paint elsewhere */
   vec4 t = texture2D(uTex,vUV);
 /* N2_DRAW_CUTOUT world batches and authored wheel textures. Threshold 0.5
    matches the authored railing/fence texture's own 1-bit DXT1 alpha
    (fully 0 or 255, no partial value to tune against). */
   if(uAlphaTest>0.5 && t.a<0.5) discard;
-  vec3 base = uUseTex>0.5 ? (uDecal>0.5 ? mix(uColor,t.rgb,t.a) : t.rgb) : uColor;
+  vec3 base = uUseTex>0.5 ? (uDecal>0.5 ? mix(uColor,t.rgb*uDecal,t.a) : t.rgb) : uColor;
 /* Rim paint: recolor the diffuse toward uColor while KEEPING its detail.
    Luminance drives the shade, uColor picks the metal, so a gold OEM sheet
    becomes any painted colour (silver by default) with spokes/shadows
