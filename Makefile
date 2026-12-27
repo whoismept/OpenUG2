@@ -45,7 +45,7 @@ UGUI_IMAGE_LIBS := $(shell pkg-config --libs libpng libcrypto)
 override CFLAGS += $(UGUI_CFLAGS)
 # engine modules: orchestrator + Renderer/Physics/AI/Audio/Resources/World
 GAME_UI_SRC := $(wildcard src/ugui/*.c) src/pause_menu.c src/pause_screen.c src/pause_entries.c src/gui_view.c src/gui_carousel.c src/gui_dialog.c src/gui_layout.c src/gui_timing.c src/options_menu.c src/settings.c src/controls_bind.c src/controls_menu.c src/controls_store.c src/controls_sdl.c src/frontend/frontend.c src/frontend/frontend_draw.c src/shop_ui.c src/main_menu.c
-SRC  := src/nitro_flame.c src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
+SRC  := src/main.c src/render.c src/render_params.c src/physics.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/drive_stage1.c src/contact.c src/body_response.c src/drive_contact.c src/tire_marks.c src/ai.c src/audio.c src/resource.c src/world.c src/world_instance.c src/world_resident.c src/world_mesh.c src/hud.c src/hud_asset.c src/hud_texture.c src/hud_baseline.c src/rhi_gl_state.c src/rhi_gl.c src/camera.c src/tex_override.c $(GAME_UI_SRC)
 HDRS := src/race_ai_source.h src/world_collision_rules.h src/world_collision.h src/race_log.h src/race.h src/traffic_heatmap.h src/asset_chunks.h src/car_config.h src/car_mod.h src/nfsu2.h src/render.h src/physics.h src/ai.h src/audio.h src/resource.h src/debug.h src/world.h src/world_instance.h src/world_resident.h src/world_mesh.h src/world_capture_policy.h src/world_group_reader.h src/world_scenery.h src/ground_motion.h src/hud.h src/hud_asset.h src/hud_texture.h src/hud_baseline.h src/hud_host.h src/rhi_gl_state.h src/rhi.h src/rhi_gl.h src/render_params.h src/camera.h src/tex_override.h
 HDRS += src/options_menu.h src/settings.h src/controls_bind.h src/controls_menu.h src/controls_store.h src/controls_sdl.h src/pause_menu_binding.h src/pause_menu.h src/pause_menu_layout.h src/pause_screen.h src/pause_entries.h src/gui_view.h src/gui_carousel.h src/gui_dialog.h src/gui_layout.h src/gui_timing.h src/frontend/frontend.h src/frontend/frontend_draw.h $(wildcard src/ugui/*.h)
 
@@ -54,27 +54,37 @@ GUI_ART_SRC := src/gui_timing.c src/pause_entries.c src/gui_carousel.c src/gui_d
 GUI_ART_HDR := $(wildcard src/gui_*.h) src/pause_entries.h src/pause_screen.h src/controls_bind.h src/controls_menu.h
 
 HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.h src/lateral.h src/drive_stage1.h src/contact.h src/body_response.h src/tire_marks.h src/tire_marks_drive.h
-HDRS += src/nitro_flame.h src/exhaust_flame_draw.h
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
-SRC += src/tyre_fx.c
-HDRS += src/tyre_fx_drive.h src/tyre_fx.h src/tyre_fx_draw.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/main_menu.h src/lap_records.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h
+# Sources, headers and tests of single features live in mk/, one file each.
+include $(sort $(wildcard mk/*.mk))
 
-career-test: tools/career_test.c src/career.h
+career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_test.c -o build/career_test
 	./build/career_test build
 .PHONY: career-test
 
-lap-records-test: tools/lap_records_test.c src/lap_records.h
+shop-car-choice-test: tools/shop_car_choice_test.c src/shop.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/shop_car_choice_test.c -o build/shop_car_choice_test $(LDFLAGS)
+	./build/shop_car_choice_test
+.PHONY: shop-car-choice-test
+race-caption-test: tools/race_caption_test.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_caption_test.c -o build/race_caption_test $(LDFLAGS)
+	./build/race_caption_test
+.PHONY: race-caption-test
+
+lap-records-test: tools/lap_records_test.c src/lap_records.h src/save_replace.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/lap_records_test.c -o build/lap_records_test -lm
 	./build/lap_records_test build
 .PHONY: lap-records-test
 
-shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/shop_cam.h
+shop-test: tools/shop_test.c src/shop.h src/career.h src/garage.h src/save_replace.h src/shop_cam.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/shop_test.c -o build/shop_test -lm
 	./build/shop_test build
@@ -90,6 +100,12 @@ map-bake-test: tools/map_bake_test.c src/map_bake.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/map_bake_test.c -o build/map_bake_test -lm -lz
 	./build/map_bake_test
+
+menu-track-test: tools/menu_track_test.c src/main_menu.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/menu_track_test.c -o build/menu_track_test
+	./build/menu_track_test
+.PHONY: menu-track-test
 
 hud-race-test: tools/hud_race_test.c src/hud_race.c src/hud_race.h src/hud.h src/hud_asset.c src/hud_asset.h src/ugui/ugui_codec.c
 	@mkdir -p build
@@ -113,17 +129,19 @@ check-gl:
 # names src_world_debug_120_vert / _frag (+ *_len). Regenerated when either
 # shader changes; a build-time artifact (gitignored, not committed).
 GEN := src/generated_world_debug_shaders.h src/generated_shaders.h
+# Written beside the target and renamed at the end, so a failing xxd stops the build
+# instead of leaving a partial header that looks up to date.
 src/generated_world_debug_shaders.h: src/world_debug_120.vert src/world_debug_120.frag
-	@echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" > $@
-	@xxd -i src/world_debug_120.vert >> $@
-	@xxd -i src/world_debug_120.frag >> $@
+	@( echo "/* AUTO-GENERATED from world_debug_120.vert/.frag by make -- do not edit */" && \
+	   xxd -i src/world_debug_120.vert && xxd -i src/world_debug_120.frag ) > $@.tmp && mv $@.tmp $@ || { rm -f $@.tmp; exit 1; }
 # Renderer shader sources (src/shaders/), embedded the same way: arrays named
 # src_shaders_<file>_<ext> (+ *_len), not NUL-terminated. Made static const so
 # more than one file can include the header.
 SHADERS := $(sort $(wildcard src/shaders/*.vert src/shaders/*.frag))
 src/generated_shaders.h: $(SHADERS)
-	@echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" > $@
-	@for f in $(SHADERS); do xxd -i $$f | sed 's/^unsigned/static const unsigned/' >> $@; done
+	@( echo "/* AUTO-GENERATED from src/shaders/ by make -- do not edit */" && \
+	   for f in $(SHADERS); do xxd -i $$f || exit 1; done ) > $@.raw && \
+	 sed 's/^unsigned/static const unsigned/' $@.raw > $@.tmp && mv $@.tmp $@ && rm -f $@.raw || { rm -f $@.raw $@.tmp; exit 1; }
 
 ifneq ($(WINDOWS),)
 # Preserve explicit `make nfsu2` calls while tracking the actual .exe output.
@@ -198,14 +216,6 @@ tire-marks-test: tools/tire_marks_test.c tools/test_json.h src/tire_marks.c src/
 
 .PHONY: tire-marks-test
 
-# Synthetic emitter, per-wheel state and optional installed-bundle checks.
-TYRE_FX_DATA ?=
-tyre-fx-test: src/tyre_fx_drive.h tools/tyre_fx_test.c src/tyre_fx.c src/tyre_fx.h src/nitro_flame.c src/nitro_flame.h src/asset_chunks.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/tyre_fx_test.c src/tyre_fx.c src/nitro_flame.c -o build/tyre_fx_test -lz -lm
-	./build/tyre_fx_test "$(TYRE_FX_DATA)"
-.PHONY: tyre-fx-test
-
 # GL regression of the mark pass (SPEC TM-15): hidden SDL/GL window, no game data.
 tire-marks-render-test: tools/tire_marks_render_test.c tools/test_json.h src/tire_marks.c src/tire_marks.h src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/render.h src/nfsu2.h src/generated_shaders.h
 	@mkdir -p build
@@ -260,6 +270,12 @@ world-render-test: tools/world_render_test.c src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/world_render_test.c -o build/world_render_test -lm
 	./build/world_render_test
+
+resource-list-test: tools/resource_list_test.c src/resource.c src/resource.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/resource_list_test.c src/resource.c -o build/resource_list_test -lz -lm
+	./build/resource_list_test
+.PHONY: resource-list-test
 
 world-resident-test: tools/world_resident_test.c src/world_resident.c src/world.c src/resource.c src/world_instance.c src/render.c src/render_params.c src/rhi_gl_state.c src/rhi_gl.c src/tex_override.c src/physics.c $(HDRS) src/generated_shaders.h
 	@mkdir -p build
@@ -380,6 +396,13 @@ param-layout-test: tools/param_layout_test.c src/render_params.c src/render_para
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/param_layout_test.c src/render_params.c src/rhi_gl.c src/rhi_gl_state.c -o build/param_layout_test $(SDL_LIBS) $(GL_LIBS)
 	./build/param_layout_test
+
+# Parameter upload equivalence and CPU cost, without a window or graphics driver.
+.PHONY: rhi-params-test
+rhi-params-test: tools/rhi_params_test.c src/rhi_gl.c src/rhi_gl_state.h src/render_params.c src/render_params.h src/rhi.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -ffunction-sections -fdata-sections -Isrc tools/rhi_params_test.c src/render_params.c -Wl,--gc-sections -o build/rhi_params_test
+	./build/rhi_params_test
 
 .PHONY: rhi-pipeline-test
 rhi-pipeline-test: tools/rhi_pipeline_test.c src/rhi.h src/rhi_gl.c src/rhi_gl_state.c src/rhi_gl_state.h
@@ -648,6 +671,12 @@ build/ugui_demo: tools/ugui_demo.c $(UGUI_APP) $(UGUI_SRC) src/ugui/ugui_gl.c sr
 ugui-demo: build/ugui_demo
 .PHONY: ugui-test ugui-demo
 
+ground-bucket-test: tools/ground_bucket_test.c src/world.c src/world.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/ground_bucket_test.c -Wl,--gc-sections -o build/ground_bucket_test -lm
+	./build/ground_bucket_test
+.PHONY: ground-bucket-test
+
 .PHONY: ugui-boundary-test ugui-gl-state-test
 ugui-boundary-test: tools/ugui_boundary_test.c src/ugui/ugui_anim.c src/ugui/ugui_util.c src/ugui/ugui_core.h
 	@mkdir -p build
@@ -701,6 +730,16 @@ options-menu-test: build/options_menu_test build/pause_menu_test gui-art-test
 	env -u UGUI_DATA -u NFSU2_DATA ./build/options_menu_test "$(OPTIONS_SPEC)/test-vectors-gui"
 	env -u UGUI_DATA -u NFSU2_DATA ./build/pause_menu_test options
 .PHONY: options-menu-test
+
+MAIN_MENU_TEST_SRC := $(filter-out src/ugui/ugui_gl.c,$(wildcard src/ugui/*.c)) src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC)
+build/main_menu_test: tools/main_menu_test.c tools/synth_pkgs.h src/main_menu.c $(MAIN_MENU_TEST_SRC) $(HDRS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc -ffunction-sections -fdata-sections tools/main_menu_test.c $(MAIN_MENU_TEST_SRC) -Wl,--gc-sections -o $@ $(SDL_LIBS) $(UGUI_IMAGE_LIBS) -lm -lz
+main-menu-test: build/main_menu_test
+	./build/main_menu_test
+main-menu-check: build/main_menu_test
+	./build/main_menu_test --real
+.PHONY: main-menu-test main-menu-check
 
 # Authored presentation (gui_view.c, ug_scene_app_write) against synthetic in-memory packages. GL-free.
 build/gui_view_test: tools/gui_view_test.c tools/synth_pkgs.h tools/synth_fng.h src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(GUI_ART_HDR) $(UGUI_SRC) $(UGUI_HDR)
@@ -796,18 +835,6 @@ drive-presentation-test: tools/drive_presentation_test.c src/drive_presentation.
 	$(CC) $(CFLAGS) -Isrc tools/drive_presentation_test.c src/body_response.c src/contact.c src/resistance.c src/braking.c -o build/drive_presentation_test -lm
 	./build/drive_presentation_test
 .PHONY: drive-presentation-test
-
-nitro-flame-test: tools/nitro_flame_test.c src/nitro_flame.c src/nitro_flame.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/nitro_flame_test.c src/nitro_flame.c -o build/nitro_flame_test -lm
-	./build/nitro_flame_test "$(FLAME_DATA)"
-.PHONY: nitro-flame-test
-
-exhaust-flame-test: tools/exhaust_flame_test.c tools/nitro_flame_test.c src/exhaust_flame_draw.h src/nitro_flame.c src/nitro_flame.h
-	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc tools/exhaust_flame_test.c src/nitro_flame.c -o build/exhaust_flame_test -lm
-	./build/exhaust_flame_test
-.PHONY: exhaust-flame-test
 
 DRIVE_TEST_SRC := src/drive_stage1.c src/drive_contact.c src/body_response.c src/contact.c src/drivetrain.c src/braking.c src/resistance.c src/lateral.c src/physics.c
 tire-marks-drive-test: tools/tire_marks_drive_test.c tools/drive_stage5_test.c src/tire_marks.c src/tire_marks_drive.h $(DRIVE_TEST_SRC) $(HDRS)
@@ -930,3 +957,9 @@ dir-scan-test: tools/dir_scan_test.c src/dir_scan.h
 data-path-cli-test: debug
 	sh tools/data_path_cli_test.sh ./$(GAME)
 .PHONY: data-path-cli-test
+
+data-path-test: tools/data_path_test.c src/resource.c src/data_path.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -D_GNU_SOURCE -Isrc tools/data_path_test.c src/resource.c -o build/scratch/data_path_test -lz -lm
+	./build/scratch/data_path_test
+.PHONY: data-path-test
