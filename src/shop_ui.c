@@ -5,6 +5,7 @@
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
+#include "race_message_map.h"
 #include "ugui/ugui_gl.h"
 #include "ugui/ugui_assets.h"
 #include "ugui/ugui_scene.h"
@@ -92,6 +93,9 @@ struct ShopUi {
     int bar_hover;                /* button under the pointer (0..2) or -1 */
     int race;                     /* the engage dialog offers a race, not a shop */
     int cover, cover_packs;       /* library texture + 1 of a magazine cover on show; its packs have been read */
+    int race_map, race_map_tex;
+    const char *race_map_kind;
+    char race_distance[128], race_purse[32];
     int race_accepted, race_note;   /* race_note: nothing to decline */
     char race_from[64], race_subject[96], race_msg[900];
     const ShopMail *mail; int mail_n, mail_at, mail_read, mail_direct, mail_opened, mail_lit;   /* the text messages */
@@ -177,7 +181,7 @@ static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
 static const char *package_for(const ShopUi *u, SuScreen s) {
     if (s == SU_ENGAGE && u->cover) return "UI_ShowCase_Magazine.fng";
     if (s == SU_ENGAGE && u->mail) return u->mail_read ? "UI_EngageMessageDialog.fng" : "UI_SMS_Mailbox.fng";
-    if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
+    if (s == SU_ENGAGE) return u->race ? (u->race_map ? "UI_EngageRaceDialog.fng" : "UI_EngageEventDialog.fng") : "UI_EngageShopDialog.fng";
     if (s == SU_ITEMS && sponsors(u)) return "UI_RewardsSponsor.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
@@ -351,6 +355,11 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
     if (!u->assets_open || !u->compatible) return;
     const char *name = package_for(u, s);
     int ok = gv_screen_load(&u->scr, &u->assets, name);
+    if (s == SU_ENGAGE && u->race && u->race_map && (!ok || !race_map_bind(&u->scr, &u->assets, u->race_map_tex, u->race_map_kind, u->race_distance, u->race_purse, u->race_msg))) {
+        if (u->scr.loaded) gv_screen_free(&u->scr);
+        u->race_map = 0;
+        ok = gv_screen_load(&u->scr, &u->assets, "UI_EngageEventDialog.fng");
+    }
     if (ok && s == SU_ITEMS && swatches(u)) {             /* the swatch grid: one colour per PAINT_SWATCH_k */
         gc_init(&u->car, GC_RAIL_PAUSE);
         ok = gv_carousel_bind(&u->cv, &u->scr, &u->car);
@@ -513,7 +522,7 @@ void shop_ui_destroy(ShopUi *u) {
 
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix) {
     if (!u) return;
-    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL; u->cover = 0;
+    u->menu = NULL; u->race_map = 0; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL; u->cover = 0;
     snprintf(u->race_subject, sizeof u->race_subject, "%s", subject ? subject : "");
     snprintf(u->race_msg, sizeof u->race_msg, "%s%s", name_key ? gv_text(&u->assets, name_key, name ? name : "") : name ? name : "",
              suffix ? suffix : "");
@@ -526,6 +535,20 @@ void shop_ui_open_call(ShopUi *u, const char *from, const char *subject, const c
     snprintf(u->race_from, sizeof u->race_from, "%s", from ? from : "");
     load_screen(u, SU_ENGAGE, 0);
 }
+void shop_ui_open_race_call(ShopUi *u, const char *from, const char *subject, const char *text,
+                            const ShopCareerEvent *event, int purse, int imperial) {
+    if (!u) return;
+    shop_ui_open_call(u, from, subject, text);
+    if (!event || event->ntrack < 1 || purse < 0 || !u->assets_open || !u->compatible) return;
+    RaceMapData data;
+    if (!race_map_prepare(&u->assets, event->track[0], event->kind == SHOP_RACE_URL ? 0 : event->mode,
+                          purse, imperial, &data)) return;
+    u->race_map_tex = data.tex; u->race_map_kind = data.kind;
+    snprintf(u->race_distance, sizeof u->race_distance, "%s", data.distance);
+    snprintf(u->race_purse, sizeof u->race_purse, "%s", data.purse);
+    u->race_map = 1;
+    load_screen(u, SU_ENGAGE, 0);
+}
 void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const char *text) {
     if (!u) return;
     shop_ui_open_call(u, from, subject, text);
@@ -534,7 +557,7 @@ void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const c
 }
 void shop_ui_open_mail(ShopUi *u, const ShopMail *mail, int n, int read) {
     if (!u || !mail || n < 1) return;
-    u->menu = NULL; u->race = 0; u->race_accepted = 0; u->cover = 0;
+    u->menu = NULL; u->race_map = 0; u->race = 0; u->race_accepted = 0; u->cover = 0;
     u->mail = mail; u->mail_n = n; u->mail_opened = -1; u->mail_lit = -1;
     u->mail_direct = u->mail_read = read >= 0 && read < n; u->mail_at = u->mail_read ? read : 0;
     u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
@@ -549,7 +572,7 @@ int shop_ui_open_cover(ShopUi *u, uint32_t texture) {
     }
     int t = ug_texlib_find(&u->assets.tex, texture);
     if (t < 0 || !ug_texlib_pixels(&u->assets.tex, t)) return 0;
-    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 1; u->race_from[0] = 0; u->mail = NULL; u->cover = t + 1;
+    u->menu = NULL; u->race_map = 0; u->race = 1; u->race_accepted = 0; u->race_note = 1; u->race_from[0] = 0; u->mail = NULL; u->cover = t + 1;
     u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
     load_screen(u, SU_ENGAGE, 0);
     if (!u->visual) { shop_ui_close(u); return 0; }
@@ -561,7 +584,7 @@ const char *shop_ui_text(const ShopUi *u, uint32_t key, const char *fallback) { 
 int shop_ui_take_race(ShopUi *u) { int a = u && u->race_accepted; if (u) u->race_accepted = 0; return a; }
 void shop_ui_open(ShopUi *u, ShopMenu *menu) {
     if (!u || !menu) return;
-    u->race = 0; u->mail = NULL; u->cover = 0;
+    u->race_map = 0; u->race = 0; u->mail = NULL; u->cover = 0;
     u->menu = menu;
     u->want = SU_ENGAGE;
     u->cat = 0;
@@ -596,6 +619,17 @@ void shop_ui_close(ShopUi *u) {
 void shop_ui_pointer(ShopUi *u, float x, float y, int click) {
     if (!shop_ui_is_open(u)) return;
     if (u->quit.open) { if (click) gd_pointer_click(&u->quit, x - 320.0f, y - 240.0f); return; }
+    if (u->shown == SU_ENGAGE && u->race && !u->cover && !u->mail && u->scr.loaded) {
+        UgRect bounds;
+        for (int i = 0; i < (u->race_note ? 1 : 2); i++) {
+            if (race_map_button_bounds(&u->scr.scene, u->race_map, i, &bounds) && ug_rect_hit(bounds, x - 320, y - 240)) {
+                u->engage_focus = i;
+                if (click) shop_ui_key(u, SHOP_UI_ACCEPT);
+                return;
+            }
+        }
+        return;
+    }
     int b = bar_button_at(u, x, y);
     if (u->bar.loaded) bar_glow(u, b);
     if (!click || b < 0) return;
@@ -745,7 +779,7 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     }
     if (u->shown == SU_ENGAGE && u->cover) { ug_scene_relayout(&u->scr.scene); return pick; }
     if (u->shown == SU_ENGAGE) {
-        int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
+        int l = ug_scene_find_name(&u->scr.scene, race_map_button(u->race && u->race_map, 0)), r = ug_scene_find_name(&u->scr.scene, race_map_button(u->race && u->race_map, 1));
         int want = u->engage_focus ? r : l;
         if (want >= 0 && u->scr.scene.focus != want) ug_scene_set_focus(&u->scr.scene, want);
         int ll = ug_scene_find_name(&u->scr.scene, N_ENG_LBL_L), lr = ug_scene_find_name(&u->scr.scene, N_ENG_LBL_R);
@@ -973,6 +1007,14 @@ void shop_ui_draw(ShopUi *u, int width, int height) {
         ug_cv_clear(&u->canvas);
     }
     int drew = gv_screen_draw(&u->scr, &u->ui, &u->canvas);
+    if (!drew && u->race_map && u->shown == SU_ENGAGE) {
+        int focus = u->engage_focus;
+        u->race_map = 0;
+        load_screen(u, SU_ENGAGE, 0);
+        u->engage_focus = focus;
+        ug_cv_clear(&u->canvas);
+        drew = u->visual && gv_screen_draw(&u->scr, &u->ui, &u->canvas);
+    }
     if (drew && u->quit_loaded && u->quit.open && !gv_screen_draw(&u->quit_v.scr, &u->ui, &u->canvas)) {
         fprintf(stderr, "shop: quit dialog: %s\n", u->quit_v.scr.status);
         drop_quit(u); u->quit_failed = 1;

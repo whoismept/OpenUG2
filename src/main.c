@@ -374,7 +374,7 @@ static const char *career_mode_name(const ShopCareerEvent *x) {
     return x->mode >= 0 && x->mode < 6 ? name[x->mode] : "Race";
 }
 /* The offer of a race, as its organiser puts it: one of the language file's texts for its kind, picked by the event. */
-static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *caption) {
+static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *caption, int purse, int imperial) {
     static const struct { const char *name; int texts, sponsored; } kind[8] = { {"CIRCUIT",18,11}, {"SPRINT",15,10}, {"STREET",14,10}, {"",0,0},
         {"DRAG",12,8}, {"DRIFT",13,11}, {"URL",12,0}, {"SUV",9,0} };
     int k = x->kind == SHOP_RACE_URL ? 6 : x->suv ? 7 : x->mode >= 0 && x->mode < 6 ? x->mode : 0, spon = x->kind == SHOP_RACE_SPONSOR && kind[k].sponsored;
@@ -385,7 +385,7 @@ static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *c
     snprintf(line, sizeof line, "%s - %s, Stage %d", career_mode_name(x), shop_ui_text(ui, shop_hash(key), caption), x->stage);
     challenge_fill(shop_ui_text(ui, shop_hash("SMS_SUBJECT_HEADER"), "Subject: %s"), line, subject, sizeof subject);
     snprintf(key, sizeof key, "ENGAGE_%s%s_RANDOM_%d", spon ? "SPON_" : "", kind[k].name, texts ? 1 + (int)(x->hash % (uint32_t)texts) : 0);
-    shop_ui_open_call(ui, from, subject, shop_ui_text(ui, shop_hash(key), caption));
+    shop_ui_open_race_call(ui, from, subject, shop_ui_text(ui, shop_hash(key), caption), x, purse, imperial);
 }
 /* Keep only the unique parts of one price group in a shop's menu, free to take. */
 static int shop_keep_uniques(ShopMenu *m, int group) {
@@ -8379,7 +8379,9 @@ int main(int argc, char **argv) {
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* a career race: the retail engage dialog */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name),
+                                 g_career_data.ev[g_offer_ev[race_near]].prize + career_sponsor_pay(&career, &g_career_data.ev[g_offer_ev[race_near]]),
+                                 hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units));
                 g_career_race_ev = g_offer_ev[race_near];
                 printf("Career: offered %s\n", g_career_data.ev[g_career_race_ev].name);
                 continue;
@@ -9888,7 +9890,9 @@ int main(int argc, char **argv) {
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near < 0 && race_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 /* beside a career race marker: -2 shows its engage dialog, -1 and up accept it */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name),
+                                 g_career_data.ev[g_offer_ev[race_near]].prize + career_sponsor_pay(&career, &g_career_data.ev[g_offer_ev[race_near]]),
+                                 hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units));
                 g_career_race_ev = g_offer_ev[race_near];
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 shop_open_opt = -1000;   /* once */
