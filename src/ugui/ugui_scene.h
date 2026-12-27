@@ -44,6 +44,7 @@ struct UgScene {
     int saved_focus;
     uint32_t appq[32]; int aqh, aqt;
     const UgStrTab *strings;
+    int tie_reverse;             /* reverse equal-depth file order */
     int pc_build;                /* 1: hide console-only, show PC-only objects */
     int depth;
     int *order;                  /* draw order (back to front) */

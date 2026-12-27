@@ -148,13 +148,16 @@ static void ai_contact_world(AiCar *car,const float old[3],const AiTrafficWorld 
     }
 }
 
-static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
+static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world,
+                            const AiCar *player,AiSoundContact *sound) {
     float bb[6];ai_contact_bounds(a,bb);
     float thud=0;
     /* Recheck this pair after the world blocks a separation correction. */
     for(int pass=0;pass<8;pass++) {
         float olda[3]={a->pos[0],a->pos[1],a->pos[2]};
         float oldb[3]={b->pos[0],b->pos[1],b->pos[2]};
+        float rvx=a->vel[0]-b->vel[0],rvy=a->vel[1]-b->vel[1];
+        float pvx=player?player->vel[0]:0,pvy=player?player->vel[1]:0;
         float hit=phys_car_contacts(a->pos,a->vel,a->spd,a->head,bb,a->mass,b,1);
         g_ai_perf.pairs++;
         if(!hit)break;
@@ -166,6 +169,19 @@ static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
         float targeta[3]={a->pos[0],a->pos[1],a->pos[2]};
         float targetb[3]={b->pos[0],b->pos[1],b->pos[2]};
         float nx=targetb[0]-oldb[0],ny=targetb[1]-oldb[1],len=hypotf(nx,ny);
+        if (sound && len>1e-6f && (a==player || b==player)) {
+            float ux=nx/len,uy=ny/len;
+            float inward=fmaxf(0,(rvx*ux+rvy*uy)*PHYS_TICKRATE);
+            float delta=fabsf((player->vel[0]-pvx)*ux+(player->vel[1]-pvy)*uy)*PHYS_TICKRATE;
+            if (!sound->other || delta>sound->normal_delta) {
+                sound->other=a==player?b:a;
+                sound->normal_delta=delta;
+                sound->inward=inward; sound->tangent=fabsf(rvx*uy-rvy*ux)*PHYS_TICKRATE;
+                sound->radial_a=cosf(a->head)*ux+sinf(a->head)*uy;
+                sound->radial_b=cosf(b->head)*ux+sinf(b->head)*uy;
+                sound->hit=hit;
+            }
+        }
         ai_contact_world(a,olda,world);ai_contact_world(b,oldb,world);
         if(len>1e-6f) {
             nx/=len;ny/=len;
@@ -194,8 +210,9 @@ static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
     return thud;
 }
 
-float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
-                       const AiCar *player) {
+float ai_car_contacts_sound(AiCar *const cars[],int count,const AiTrafficWorld *world,
+                            const AiCar *player,AiSoundContact *sound) {
+    if (sound) memset(sound,0,sizeof *sound);
     float thud=0;int touched=0;
     /* ponytail: bounded all-pairs relaxation for the local vehicle pool. Use
        contact islands if traffic grows; impossible enclosures stay bounded. */
@@ -204,7 +221,7 @@ float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
     for(int pass=0;pass<passes;pass++) {
         int contacts=0;g_ai_perf.passes++;
         for(int i=0;i<count;i++)for(int j=i+1;j<count;j++) {
-            float hit=ai_car_contact(cars[i],cars[j],world);
+            float hit=ai_car_contact(cars[i],cars[j],world,player,sound);
             if(hit) {
                 contacts=1;touched=1;
                 if(cars[i]==player || cars[j]==player)thud=fmaxf(thud,hit);
@@ -230,6 +247,11 @@ float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
         }
     }
     return thud;
+}
+
+float ai_car_contacts(AiCar *const cars[], int count, const AiTrafficWorld *world,
+                      const AiCar *player) {
+    return ai_car_contacts_sound(cars,count,world,player,NULL);
 }
 
 static int ai_load_loop(const char *dataroot, const char *circuit, N2Path *aipath) {

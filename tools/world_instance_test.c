@@ -330,6 +330,50 @@ static long add_leaf(unsigned char *buf, long pos, unsigned long magic,
     return pos + 8 + body_len;
 }
 
+static void test_empty_prototype(void) {
+    enum { KEY = 0x12345678 };
+    unsigned char model[512], header[192], mesh[68], filler[8];
+    memset(header, 0, sizeof header); memset(mesh, 0, sizeof mesh);
+    memset(filler, 0x11, sizeof filler);
+    put_u32(header + 0x10, KEY);
+    for (int i = 0; i < 3; i++) {
+        put_u32(header + 32 + 4*i, 0x7f7fffff);
+        put_u32(header + 48 + 4*i, 0xff7fffff);
+    }
+    memcpy(header + 0xa4, "AN_EMPTY_MODEL", sizeof "AN_EMPTY_MODEL");
+    put_u32(mesh + 8, 16);
+    for (int kind = 0; kind < 10; kind++) {
+        long n = 0;
+        n = add_leaf(model, n, 0x00134011u, header, sizeof header);
+        long texture = n;
+        n = add_leaf(model, n, 0x00134012u, filler, kind == 7 ? sizeof filler : 0);
+        long container = n; n += 8;
+        n = add_leaf(model, n, 0x00134900u, mesh, sizeof mesh);
+        n = add_leaf(model, n, 0x00134b01u, filler, sizeof filler);
+        n = add_leaf(model, n, 0x00134b02u, filler, sizeof filler);
+        n = add_leaf(model, n, 0x00134b03u, filler, sizeof filler);
+        put_u32(model + container, 0x80134100u);
+        put_u32(model + container + 4, (unsigned long)(n - container - 8));
+        if (kind == 1) put_u32(model + 8 + 32, 0); /* bad bounds */
+        if (kind == 2) put_u32(model + container + 8 + 8 + 52, 1); /* geometry count */
+        if (kind == 3) model[n - 1] = 0; /* non-filler index */
+        if (kind == 4) n--; /* truncated leaf */
+        if (kind == 6) model[container + 8 + 8 + sizeof mesh + 8] = 0; /* non-filler vertex */
+        if (kind == 7) model[texture + 8] = 0; /* nonempty texture list */
+        if (kind == 8) put_u32(model + texture, 0x00134013u); /* missing texture leaf */
+        if (kind == 9) n = add_leaf(model, n, 0x00134012u, filler, 0); /* duplicate */
+        WInstLibrary library = {0}; WInstStats stats = {0};
+        WInstPlacement placement = {0}; placement.model_keys[0] = kind == 5 ? KEY + 1 : KEY;
+        winst_collect_model(&library, model, 0, n, NULL, 0);
+        const WInstProto *proto = winst_library_resolve(&library, &placement, "AN_EMPTY_MODEL", &stats);
+        if (kind == 0) {
+            assert(proto && proto->scene.count == 0 && stats.missing_models == 0);
+            assert(stats.keyed_models == 1);
+        } else assert(!proto && stats.missing_models == 1);
+        winst_library_free(&library);
+    }
+}
+
 static void make_instance_record(unsigned char record[64], int type,
                                  float x0, float y0, float x1, float y1) {
     memset(record, 0, 64);
@@ -1492,6 +1536,7 @@ static void test_common_key_submesh_resolution(void) {
 }
 
 int main(void) {
+    test_empty_prototype();
     test_scenery_event_assembly();
     test_selection_never_hides_ground();
     test_ground_prototype_follows_its_instance_transform();
