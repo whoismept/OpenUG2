@@ -266,6 +266,12 @@ int main(int argc, char **argv) {
         won_set[nwon++] = 0x1001u;
         shop_progress(&c, test_won, NULL, &g);
         CHECK(g.stage == 3, "its last event passes stage 2");
+        {   /* the last event of stage 2 begins backward: it has to be offered like any other */
+            g.stage = 2; nwon = 0; c.ev[1].backward[0] = 1; c.cap[2][0] = 3;
+            int out[4], n = shop_career_offers(&c, &g, test_won, NULL, out, 4), seen = 0;
+            for (int i = 0; i < n; i++) seen |= out[i] == 1;
+            CHECK(n == 3 && seen, "a race that starts backward is offered");
+        }
         g.stage = 2;
         ShopUnlockLevel u = { 100, 300, 2, 2, (2u << 16) | 1u }; char why[48];
         g.stage = 2;
@@ -278,6 +284,31 @@ int main(int argc, char **argv) {
         CHECK(shop_unlocked(&f, &c, &g, why, sizeof why), "found at its stage unlocks");
         ShopUnlockLevel z = { 100, 300, 6, 1, 0 };
         CHECK(shop_unlocked(&z, &c, &g, why, sizeof why), "kind 6 is open from the start");
+    }
+    /* a career event's trigger in the city: the record of its name and of type 13, centre, height and road point */
+    {
+        static unsigned char d[8 + 8 + 8 + 100 * 3]; uint32_t w; memset(d, 0x11, sizeof d);
+        w = 0x80034147u; memcpy(d, &w, 4); w = sizeof d - 8; memcpy(d + 4, &w, 4);
+        w = 0x3414Au; memcpy(d + 8, &w, 4); w = sizeof d - 16; memcpy(d + 12, &w, 4);
+        for (int k = 0; k < 3; k++) {
+            unsigned char *r = d + 24 + 100 * k; memset(r, 0, 100);
+            float at[2] = { 100.0f * (float)k, -5 }, z = 7; int32_t road[2] = { 100 * k + 9, -20 };
+            w = k ? 13 : 14; memcpy(r, &w, 4); memcpy(r + 4, at, 8); memcpy(r + 20, &z, 4);
+            w = k == 2 ? 0xBB : 0xAA; memcpy(r + 48, &w, 4); memcpy(r + 52, road, 8); r[64] = 4; r[66] = 100;
+        }
+        float p[3], road[2];
+        CHECK(shop_event_place(d, (long)sizeof d, 0xAA, p, road) && p[0] == 100 && p[1] == -5 && p[2] == 7 && road[0] == 109 && road[1] == -20,
+              "a race's place: its own trigger, not the shop's of that name");
+        CHECK(shop_event_place(d, (long)sizeof d, 0xBB, p, road) && p[0] == 200, "found past other records");
+        CHECK(!shop_event_place(d, (long)sizeof d, 0xCC, p, road) && !shop_event_place(d, (long)sizeof d, 0, p, road) &&
+              !shop_event_place(NULL, 0, 0xAA, p, road), "no trigger, no place");
+        d[24 + 66] = 0;
+        CHECK(!shop_event_place(d, (long)sizeof d, 0xAA, p, road), "a record without a size ends the search");
+        static ShopCareer c; memset(&c, 0, sizeof c); c.nev = 3; c.cap[1][0] = 3;
+        for (int k = 0; k < 3; k++) { c.ev[k].stage = 1; c.ev[k].ntrack = 1; c.ev[k].hash = 0x2000u + (uint32_t)k; c.ev[k].cond = 1; c.ev[k].place = k < 2 ? 5 : 6; }
+        ShopProgress g; memset(&g, 0, sizeof g); g.stage = 1; int out[4];
+        CHECK(shop_career_offers(&c, &g, NULL, NULL, out, 4) == 2 && out[0] == 0 && out[1] == 2, "one race waits at a place");
+        g.stage = 0; CHECK(shop_career_offers(&c, &g, NULL, NULL, out, 4) == 0, "none before stage 1");
     }
     /* garage: the specialties survive a save and load; a line without them still reads */
     {

@@ -139,16 +139,19 @@ static ShopProgress shop_progress_of(const Career *career) {
     shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
     return g;
 }
-/* Career races offered in free roam (SHOP-11): open, not won, forward first stage, by the stage's caps. */
+/* Career races offered in free roam (SHOP-11): open, not won, by the stage's caps. */
 #define CAREER_OFFERS 64
+#define CAREER_ENGAGE_M 6.5f   /* half the authored 8 m square, and 2.5 m for the car's own length */
 static int g_offer_n, g_offer_ev[CAREER_OFFERS], g_offer_world[CAREER_OFFERS], g_offer_region[CAREER_OFFERS], g_offer_dirty = 1;
 static const char *const career_region[8] = { "L4RA", "L4RB", "L4RC", "L4RD", "L4RF", "L4RG", "L4RH", "L4RR" };
 /* A career race in another region's scene (SHOP-11): the event waiting for the switch, and where to
    come back to in the free-roam city afterwards. */
 static int g_career_switch_ev = -1, g_career_away, g_career_return_pending;
+static int g_career_beside;   /* a race of this city is on: afterwards back beside its marker */
 static float g_career_return_pos[3], g_career_return_heading;
 static char g_career_home[64];
-static float g_offer_pos[CAREER_OFFERS][3];
+static float g_offer_pos[CAREER_OFFERS][3], g_offer_road[CAREER_OFFERS][2];   /* the marker, and the road beside it */
+static unsigned char *g_place_data; static long g_place_len;   /* the city's PathsFreeRoam.bin: its triggers */
 static int g_career_race_ev = -1;   /* the career event being raced, or -1 */
 static unsigned char *g_marker_data[8]; static long g_marker_len[8]; static int g_markers_loaded;
 static void career_offers_update(const char *dataroot, const Career *career, const World *world, const char *track) {
@@ -162,25 +165,30 @@ static void career_offers_update(const char *dataroot, const Career *career, con
         static const char *const reg[8] = { "L4RA", "L4RB", "L4RC", "L4RD", "L4RF", "L4RG", "L4RH", "L4RR" };
         for (int r = 0; r < 8; r++) { char path[1024]; snprintf(path, sizeof path, "%s/TRACKS/ROUTES%s/TrackPosMarkersAll.bin", dataroot, reg[r]);
             g_marker_data[r] = n2_read_file(path, &g_marker_len[r]); }
+        const char *stem = !strncmp(g_career_home, "STREAM", 6) ? g_career_home + 6 : "L4RA";
+        char path[1024]; snprintf(path, sizeof path, "%s/TRACKS/ROUTES%s/PathsFreeRoam.bin", dataroot, stem);
+        g_place_data = n2_read_file(path, &g_place_len);
     }
     ShopProgress g = shop_progress_of(career);
-    int ev[CAREER_OFFERS], n = shop_career_offers(&g_career_data, &g, shop_event_won, (void *)career, 1, ev, CAREER_OFFERS);
+    int ev[CAREER_OFFERS], n = shop_career_offers(&g_career_data, &g, shop_event_won, (void *)career, ev, CAREER_OFFERS);
     for (int i = 0; i < n; i++) {
         const ShopCareerEvent *x = &g_career_data.ev[ev[i]];
         int wi = -1;
         for (int k = 0; k < world->city.nev; k++) if (world->city.ev[k].id == x->track[0]) { wi = k; break; }
         float pos[3]; int ok = 0, r = 0;
-        for (; r < 8 && !ok; r++) ok = g_marker_data[r] && shop_start_line(g_marker_data[r], g_marker_len[r], x->track[0], 0, pos);
+        for (; r < 8 && !ok; r++) ok = g_marker_data[r] && shop_start_line(g_marker_data[r], g_marker_len[r], x->track[0], x->backward[0], pos);
         if (!ok) continue;   /* no start line */
         r--;
-        /* a track of another region races in that region's scene; its marker stands on the city's ground
-           at the start line, or the race is not offered here */
-        if (wi < 0) {
+        /* the marker stands on the event's own trigger in the city, wherever the race itself is run; a set
+           without that trigger has it on the start line, where a track of another region needs city ground above */
+        float road[2] = { pos[0], pos[1] };
+        if (!shop_event_place(g_place_data, g_place_len, x->place, pos, road) && wi < 0) {
             WGroundHit gh;
             if (world_ground_hit(&world->neighborhood.scene, pos[0], pos[1], pos[2] + 3.0f, &gh) == WSURF_NONE || fabsf(gh.z - pos[2]) > 40.0f) continue;
             pos[2] = gh.z;   /* the city's surface over the venue (the venues lie below it, e.g. the stadium at 6.6 m under 21 m) */
         }
         g_offer_ev[g_offer_n] = ev[i]; g_offer_world[g_offer_n] = wi; g_offer_region[g_offer_n] = r;
+        memcpy(g_offer_road[g_offer_n], road, sizeof road);
         memcpy(g_offer_pos[g_offer_n], pos, sizeof pos); g_offer_n++;
     }
     printf("Career: stage %d, %d races offered\n", g.stage, g_offer_n);
@@ -3074,10 +3082,8 @@ static int event_circuit(const char *troot, const char *region, int id) {
     return 0;
 }
 
-/* 1 when the region's markers hold a backward starting grid for event `id` (0x34146, as world.c reads it). Not the
-   drag strips: backward their opponents meet obstacles, or find no clear grid at all. */
-static int event_reversible(const char *troot, const char *region, int id, int kind) {
-    if (kind == N2_RACE_DRAG) return 0;
+/* 1 when the region's markers hold a backward starting grid for event `id` (0x34146, as world.c reads it). */
+static int event_reversible(const char *troot, const char *region, int id) {
     static char have[64]; static unsigned char *d; static long len;
     if (strcmp(have, region)) {
         char path[1200]; snprintf(path, sizeof path, "%s/ROUTES%s/TrackPosMarkersAll.bin", troot, region + 6);
@@ -3858,7 +3864,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     const int runtime_scenery_event = world2
-        ? wg_runtime_selection(scenery_preview_set, scenery_event, want_event_id)
+        ? wg_runtime_selection(scenery_preview_set, scenery_event, want_event_id > 0 && want_backward ? want_event_id | WG_RUN_BACKWARD : want_event_id)
         : 0;
     /* --shot-static (Milestone 77): a STATIC world capture. Reuses --shot's
        capture tail, but every dynamic subsystem below is gated off it — no
@@ -8117,7 +8123,11 @@ int main(int argc, char **argv) {
                 if (g_career_away) {   /* back to the city the race was offered in */
                     for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], g_career_home)) pending_track = k;
                     g_career_return_pending = 1; g_career_away = 0;
+                } else if (g_career_beside) {
+                    memcpy(carpos, g_career_return_pos, sizeof carpos); heading = g_career_return_heading; g_ride_ready = 0;
+                    vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading);
                 }
+                g_career_beside = 0;
                 if (!quick_ev) menu_reopen = MM_MAIN;
                 printf("pause: Quit to Main Menu\n");
             }
@@ -8395,7 +8405,7 @@ int main(int argc, char **argv) {
                         const ShopCareerEvent *x = &g_career_data.ev[g_career_switch_ev];
                         int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == x->track[0]) wi = k;
                         int laps = x->laps[0] > 0 ? x->laps[0] : 2;
-                        if (wi >= 0 && world_race_start(&world, troot, wi, laps) > 0) {
+                        if (wi >= 0 && world_race_start_way(&world, troot, wi, laps, x->backward[0]) > 0) {
                             race_place_on_grid(&world, &scene, carpos, &heading);
                             race_prepare_pending = 1; ai_race = 1; nai = 0;
                             race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
@@ -8548,7 +8558,7 @@ int main(int argc, char **argv) {
             (!shot || want_event_id || daudit || resident_drive_audit) && !sstatic &&
             (!capture_policy.freeze_motion || resident_route_audit || resident_drive_audit);
         int wanted_scenery=world.city.mode==MODE_RACE_EVENT && world.city.active_ev>=0
-            ?world.city.ev[world.city.active_ev].id:runtime_scenery_event;
+            ?world.city.ev[world.city.active_ev].id|(world.city.ev[world.city.active_ev].backward?WG_RUN_BACKWARD:0):runtime_scenery_event;
         if(world.city.mode==MODE_FREEROAM && !scenery_preview_set)wanted_scenery=-1;
         if(resident_enabled && wanted_scenery!=resident_args.scenery_event) {
             world_resident_job_cancel(&resident_job);
@@ -9102,11 +9112,11 @@ int main(int argc, char **argv) {
             int roam = !g_customizing && race_state == 1 && !ai_race && !world.city.race.active && (!shot || shop_open_opt != -3) && !main_menu_is_open(main_menu);
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
-            race_near = -1;   /* a career race's start line within reach (SHOP-11) */
+            race_near = -1;   /* a career race's marker within reach (SHOP-11): its 8 m square and half a car */
             if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world, trackname); }
             for (int i = 0; roam && career_on && shop_near < 0 && i < g_offer_n; i++) {
                 float dx = g_offer_pos[i][0] - ground_pos[0], dy = g_offer_pos[i][1] - ground_pos[1];
-                if (dx*dx + dy*dy < 15.0f*15.0f && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
+                if (fabsf(dx) < CAREER_ENGAGE_M && fabsf(dy) < CAREER_ENGAGE_M && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
             }
             if (!roam && !g_customizing && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (career_on && !career_on_loan(&career)) loan_guided = 0;
@@ -9193,7 +9203,7 @@ int main(int argc, char **argv) {
         if (quick_start) {
             quick_start = 0;
             int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == quick_ev) wi = k;
-            if (wi >= 0 && world_race_start_way(&world, troot, wi, quick_race.laps + 1, quick_race.reverse && event_reversible(troot, trackname, quick_ev, world.city.ev[wi].info.kind)) > 0) {
+            if (wi >= 0 && world_race_start_way(&world, troot, wi, quick_race.laps + 1, quick_race.reverse && event_reversible(troot, trackname, quick_ev)) > 0) {
                 race_place_on_grid(&world, &scene, carpos, &heading);
                 race_prepare_pending = 1; ai_race = 1; nai = 0;
                 race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
@@ -9247,7 +9257,7 @@ int main(int argc, char **argv) {
                             if (!g_gdata || !n2_event_info(g_gdata, g_glen, id, &info) || info.kind == N2_RACE_UNKNOWN || info.length <= 0) continue;
                             if (!event_region(troot, tracklist, ntrack, id, region, sizeof region)) continue;
                             quick_track[nquick_track++] = (MmTrack){ id, info.kind, info.length,
-                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill), event_reversible(troot, region, id, info.kind), { "", "" } };
+                                event_circuit(troot, region, id), race_has_traffic(info.kind, info.downhill), event_reversible(troot, region, id), { "", "" } };
                         }
                         static ShopMenu all; shop_menu_begin(&all, 0, SHOP_CARLOT); shop_menu_category(&all, "Cars");
                         for (int k = 0; k < ncars && nquick_car < 256; k++) {
@@ -9454,11 +9464,15 @@ int main(int argc, char **argv) {
         if (shop_ui && shop_ui_take_race(shop_ui) && g_career_race_ev >= 0) {   /* Accept: the career race starts */
             int wi = -1, region = 0, slot = -1; const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             for (int i = 0; i < g_offer_n; i++) if (g_offer_ev[i] == g_career_race_ev) { wi = g_offer_world[i]; region = g_offer_region[i]; slot = i; }
+            if (slot >= 0) {   /* where to go on driving afterwards: at the marker, facing the road */
+                memcpy(g_career_return_pos, g_offer_pos[slot], sizeof g_career_return_pos);
+                float rx = g_offer_road[slot][0] - g_offer_pos[slot][0], ry = g_offer_road[slot][1] - g_offer_pos[slot][1];
+                g_career_return_heading = hypotf(rx, ry) > 2 ? atan2f(ry, rx) : heading;
+            }
             if (wi < 0 && slot >= 0) {   /* another region: load its scene, then start there */
                 char want[64]; snprintf(want, sizeof want, "STREAM%s", career_region[region]);
                 int ti = -1; for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], want)) ti = k;
                 if (ti >= 0) {
-                    memcpy(g_career_return_pos, g_offer_pos[slot], sizeof g_career_return_pos); g_career_return_heading = heading;
                     g_career_switch_ev = g_career_race_ev; pending_track = ti;
                     printf("Career: %s needs %s\n", x->name, want);
                 } else { printf("Career: %s: no scene %s\n", x->name, want); g_career_race_ev = -1; }
@@ -9466,11 +9480,12 @@ int main(int argc, char **argv) {
             }
             if (slot != -2) {
             int laps = x->laps[0] > 0 ? x->laps[0] : 2;
-            if (wi >= 0 && world_race_start(&world, troot, wi, laps) > 0) {
+            if (wi >= 0 && world_race_start_way(&world, troot, wi, laps, x->backward[0]) > 0) {
                 race_place_on_grid(&world, &scene, carpos, &heading);
                 race_prepare_pending = 1; ai_race = 1; nai = 0;
                 race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
                 stage1_drive_reset(&g_stage1, vel, heading);
+                g_career_beside = slot >= 0;
                 printf("Career: %s started on track %d, %d laps\n", x->name, x->track[0], laps);
             } else { printf("Career: %s could not start\n", x->name); g_career_race_ev = -1; }
             }
@@ -9489,7 +9504,11 @@ int main(int argc, char **argv) {
             if (g_career_away) {
                 for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], g_career_home)) pending_track = k;
                 g_career_return_pending = 1; g_career_away = 0;
+            } else if (g_career_beside) {
+                memcpy(carpos, g_career_return_pos, sizeof carpos); heading = g_career_return_heading; g_ride_ready = 0;
+                vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
             }
+            g_career_beside = 0;
             g_offer_dirty = 1;
         }
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);

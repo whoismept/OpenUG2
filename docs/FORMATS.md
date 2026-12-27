@@ -437,7 +437,7 @@ free-roam groups and `SMOKEABLE`. Do not treat every group as race-only.
 
 The six RB start/finish graphics are **not** in this override table and carry
 zero placement flags. Thus group membership alone cannot hide every venue's
-race graphic. Neither direction-specific flag bits, runtime state changes,
+race graphic. The direction bits are described under M140 below; neither runtime state changes
 nor career-stage activation is proven here. The placement's `+0x1c` is **not**
 a global override index (6,430/6,431 RA reverse-link attempts fail); join by
 the override's section and placement fields instead.
@@ -469,8 +469,14 @@ or shared-with-ordinary memberships still win. L4RA demo-only panels at section
 619, rows 26/27 blocked the supported Circuit 4001 road; the shared selection fix
 lets its three test opponents finish without removing ordinary walls.
 Model names, whole sections and undecoded flag bits
-are not visibility rules. In particular, forward/backward graphics in a selected
-event remain together, and RB's six ungrouped graphics remain present.
+are not visibility rules.
+
+Two placement flag bits are decoded: `0x04` stands only when the race runs
+forward, `0x08` only when it runs backward. Across RA, RB, RF and RG they occur on nothing
+but the start/finish graphics, which exist twice and are named for it:
+`4164_FW_StartFinGraphic` carries `0x14`, `4164_BW_StartFinGraphic` `0x18`
+(`0x34`/`0x38` in RG). The selection hides the other direction's pair;
+RB's six ungrouped graphics have no flags and remain present.
 
 The builder checks every override target in the chosen home bundle, including
 targets outside the viewing radius: section/row/type bounds, matching copied
@@ -1105,6 +1111,22 @@ not entire padded records. Census over the shipped regions: **105 events
 `ROUTESL4RR` have no numeric event Paths files and empty `RoutesFreeRoam`
 route bodies in this dump. This does not prove absence of runtime AI there.
 
+### `0x3414a` — triggers of the city (`PathsFreeRoam.bin`)
+
+In the `0x80034147` container, `0x11` filler, then records of their own size:
+
+```
++0  u32 type        +4 f32 X  +8 f32 Y   +12/+16 f32 direction   +20 f32 Z
++24 u32, +28 u32    +32 4*f32 bounds (min X, min Y, max X, max Y)
++48 u32 name hash   +52/+56/+60 i32 a point on the road beside it, whole metres
++64 u16 corners     +66 u16 record size   +68 2*f32 per corner
+```
+
+L4RA has 671. Type 13 (196) is a career event's place, an 8 m square: all 117
+names of the career event records' `+40` are among them, and their Z is within
+0.6 m of the city's ground. Type 14 (23) is a shop's: its centre is 1.1–4.4 m
+from the shop's own marker effect, one to one. The other types are not decoded.
+
 ### `0x34146` — start grids (`TrackPosMarkers*.bin`)
 
 8-byte `0x11` filler, then **48-byte records**:
@@ -1124,7 +1146,9 @@ authored heading at `+32`; legacy unnamed grids derive heading from the course.
 `+8` is the marker-name hash (`h=0xffffffff; h=h*33+c`) and `+12` the slot index
 within that name. Measured names: `ForwardStartingPosition` (`0x8e55c895`, 8
 slots), `ForwardStartLine` (`0x6a56b90a`, 1), `BackwardStartingPosition`
-(`0x8f90f7bf`, 8) and `BackwardStartLine` (`0xeec70374`, 1). In all 35 events
+(`0x8f90f7bf`, 8) and `BackwardStartLine` (`0xeec70374`, 1); open courses also
+have `ForwardFinishLine` (`0xc96cd7fd`) and `BackwardFinishLine` (`0xdbe66fa7`),
+slot 1 — each other's start lines. In all 35 events
 whose two grids are at different ends, the Forward grid is the one at gate 0.
 On divided freeway circuits (L4RA 4001–4006, 4083) the two grids sit on opposite
 carriageways; the Backward one starts the field across the median. The loader
@@ -1133,7 +1157,21 @@ index. A backward race (Quick Race's Track Direction, `--event N --reverse`)
 keeps only the Backward ones, turned 180 degrees on circuits and at the far end
 on sprints, reads its lanes from `Routes<id>B.bin` instead of `...F.bin`, and
 walks the outline from its end. The fallback accepts unnamed positions; StartLine markers are always
-excluded. Four-car fields prefer four abreast, then two rows of two; six-car
+excluded.
+
+The line markers are where a race is counted: a circuit laps at its start line,
+an open course ends at its finish line, and the painted
+`<event>_FW/BW_StartFinGraphic` placements stand on the same spots. The ends of
+the `0x3414c` outline do not: they are up to 231 m off on sprints, 803 m on
+drags and 829 m on circuits, while the lines lie on the driven course (within
+11 m; about 20 m on the divided freeways) except at one end of 4107, 4123, 4127,
+4144, 4145 and 4179 and on 4004. `world_race_bind_course` puts the first and
+last gate on them and keeps the outline's own points only between them; a line
+farther from the course than the gate is wide is ignored.
+
+A marker's height can be stale (0 over a road at -6.6 for 4201 backward, 130 over
+one at -2 for 4211). The road is then the only one under it, or the topmost if it lies
+within 10 m below the marker. Four-car fields prefer four abreast, then two rows of two; six-car
 URL fields use three rows of two. The player occupies the last selected slot.
 The entire formation must pass ground, wheel support, body clearance,
 non-overlap and course-entry checks before placement.
