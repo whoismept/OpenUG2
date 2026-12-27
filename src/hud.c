@@ -698,6 +698,17 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
   if(k==HR_BANNER){memset(h->tint_rgba,255,4);h->tint_on=1;}
   text(h,i,buf,w,height);h->tint_on=0;n->justification=justification;h->text_offset[0]=h->text_offset[1]=0;
  }
+ /* What the race paid, under the closing words and in their letters. */
+ int over=h->race_nodes[HR_BANNER];
+ if(over>=0&&s->prize>0&&s->race_phase==HUD_RACE_FINISHED){
+  const char *purse=style_language_text(h->packs[1].data,h->packs[1].len,0x2ca40d1fu);
+  char line[96];snprintf(line,sizeof line,"%.60s %ld",purse?purse:"Purse:",s->prize);
+  static const unsigned char green[4]={202,244,138,255};
+  HaNode *n=h->package.nodes+over;HaNode saved=*n;
+  n->size[0]*=.65f;n->size[1]*=.65f;h->text_offset[1]=26;
+  memcpy(h->tint_rgba,green,4);h->tint_on=1;text(h,over,line,w,height);
+  h->tint_on=0;h->text_offset[1]=0;*n=saved;
+ }
  /* The leaderboard: the own name in the colour of the row's authored highlight script. */
  int place[RACE_BOARD_ROWS],rows=board_places(h,s,place);
  for(int k=0;k<rows;k++){

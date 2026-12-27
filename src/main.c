@@ -15282,11 +15282,6 @@ int main(int argc, char **argv) {
                 draw_text(&quad, &rp, b, -text_width(b,0.035f)/2, 0.0f, 0.035f, 0.052f);
             }
         }
-        if (career_pay > 0 && race_state == 2 && !draw_menu_hud && !pr_is_open(postrace)) {   /* the HUD has no prize line */
-            char b[32]; snprintf(b, sizeof b, "PRIZE %d", career_pay);
-            ug2_vec3(rp.p->uColor, 0.3f, 0.95f, 0.4f);
-            draw_text(&quad, &rp, b, -text_width(b,0.03f)/2, 0.30f, 0.03f, 0.045f);
-        }
 
         g_dbg.nav = world.city.nav; g_dbg.nnav = world.city.nnav;
         g_dbg.navedge = world.city.navedge; g_dbg.nnavedge = world.city.nnavedge;
@@ -15526,6 +15521,7 @@ int main(int argc, char **argv) {
                 }
                 hs.lap_knockout=event_race && knockout.count;
                 hs.knocked_out=hs.lap_knockout && !knockout.alive[0];
+                hs.prize=race_state==2?career_pay:0;
                 hs.route_next = -1;
                 if (event_race && wr->ngate > 1) {
                     /* Use the validated event course; gates remain the fallback
