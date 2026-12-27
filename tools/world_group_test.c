@@ -78,6 +78,26 @@ int main(void) {
         free(sel_probe.items);memset(&sel_probe,0,sizeof sel_probe);
     }
 
+    /* Start and finish graphics carry the direction they belong to. */
+    fixture(ov,g);
+    {
+        const char *own="BARRIERS_1";uint32_t h=0xffffffffu;
+        memset(g+8,0,32);strcpy((char *)g+8,own);
+        for(const char *c=own;*c;c++)h=h*33u+(unsigned char)*c;
+        u32(g+40,h);
+        for(int flag=0x04;flag<=0x0c;flag+=4) {
+            u16(ov+4,0x210|flag);
+            assert(wg_open(ov,sizeof ov,g,sizeof g,&t));
+            for(int backward=0;backward<2;backward++) {
+                assert(wg_selection_open(&t,backward?1|WG_RUN_BACKWARD:1,&sel_probe));
+                assert(wg_selection_visible(&sel_probe,sel_probe.items[0].section,sel_probe.items[0].row)==
+                       (flag==0x0c || flag==(backward?WG_FLAG_BACKWARD:WG_FLAG_FORWARD)));
+                free(sel_probe.items);
+            }
+        }
+        assert(!wg_selection_open(&t,WG_RUN_BACKWARD,&sel_probe) && !wg_selection_open(&t,0x20001,&sel_probe));
+    }
+
     /* Career and demo-only closures must not block an isolated retail race or
        free roam (no career: the whole city is open). Shared placements stay. */
     const char *isolated_closures[]={"BARRIERS_CAREER0","BARRIERS_CAREER4","BARRIERS_DEMO"};
