@@ -1111,11 +1111,30 @@ not entire padded records. Census over the shipped regions: **105 events
 `ROUTESL4RR` have no numeric event Paths files and empty `RoutesFreeRoam`
 route bodies in this dump. This does not prove absence of runtime AI there.
 
+### `0x80034602` — part catalogue (`GLOBALB.BUN`)
+
+| leaf | content |
+|---|---|
+| `0x34604` | 12,167 rows of 14 bytes: `u32` name hash, `u8` type `+4`, level in the top three bits of `+5`, `u16` name offset / 4 `+8`, `u16` attribute list `+10` (`0xffff` none) |
+| `0x34606` | name pool |
+| `0x3460c` | `u16` lists: a count, then that many indices into `0x34605` |
+| `0x34605` | `u32` key hash, `u32` value |
+
+Colours have the attributes `RED`, `GREEN`, `BLUE` (0–255). Type 48 are paints,
+their finish in `BRAND_NAME`: `GLOSS` 60 (level 1), `METAL` 60 (level 2), `PEARL`
+30 (level 3), `RIM`, `CALIPER`, `HOSE` and `MUFFLER` 60 each over the three levels —
+one page of `UI_Paint.fng` has 60 swatches. Type 49 is vinyl colours (60), 54
+neon (11, and the same 11 pulsing at level 3), 56 headlight bulbs, 65 twelve accent
+colours. A car's `0x34600` record names its two factory paints at `+0x84C` and
+`+0x850`: the 350Z's first is a burnt orange, the Supra's white, the RX-8's red.
+
 ### `0x30220` — preset cars (`GLOBALB.BUN`)
 
 32 records of 824 bytes: `+8` char[32] car folder, `+40` char[32] preset name
-(`CALEB_GTO`, `NIKKI_MUSTANGGT`, `DDAY_PLAYER_CAR`, ...), then hashes of the parts
-fitted, not decoded. A career event record (`0x34A11`, 136 bytes) names its
+(`CALEB_GTO`, `NIKKI_MUSTANGGT`, `DDAY_PLAYER_CAR`, ...), then from `+72` the name
+hashes of the parts fitted, one per slot: front and rear bumper at `+80` and `+84`,
+paint at `+328`, vinyl at `+332`, vinyl colours from `+384`. The other slots are not
+all named yet. A career event record (`0x34A11`, 136 bytes) names its
 opponents from `+64`: 12 bytes each, `u16` name in the string pool, `u16` 3,
 `u32` preset name hash (`RANDOM` for most), three skill bytes (easy, medium,
 hard) and one catch-up flag; `+124` is how many.

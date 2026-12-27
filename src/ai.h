@@ -191,6 +191,7 @@ typedef struct {
     int segment, direction, stalled, finished, failed, loop, turns;
     float start, progress, length, checkpoint, error, target[2], target_heading, target_kmh, error_limit;
 } AiDrive;
+extern float g_ai_visual_colour[N_ROAM_VISUALS][3];
 typedef struct { float throttle, steer; int handbrake; } AiDriveInput;
 int ai_drive_route_valid(const N2Path *path);
 int ai_drive_init(AiDrive *drive, const N2Path *path, const float pos[3], float heading);
