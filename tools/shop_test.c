@@ -369,6 +369,18 @@ int main(int argc, char **argv) {
         CHECK(shop_catalog_colours(d, (long)sizeof d, SHOP_CAT_NEON, NULL, c, 4) == 0, "a list running past its end has no colour");
         CHECK(shop_catalog_find_colour(d, (long)sizeof d, 0x501u, &one) && one.hash == 0x501u && !shop_catalog_find_colour(d, (long)sizeof d, 0x503u, &one) &&
               !shop_catalog_find_colour(d, (long)sizeof d, 0, &one), "paints by their name hash");
+        rows[4] = SHOP_CAT_VINYL; rows[5] = 3 << 5 | 26;   /* the first row as a design: its list has no REMAP */
+        ShopVinyl v[4];
+        CHECK(shop_catalog_vinyls(d, (long)sizeof d, v, 4) == 1 && v[0].kind == 26 && v[0].level == 3 && v[0].remap == 0 && v[0].hash == 0x500u &&
+              !strcmp(v[0].name, "RED_A"), "a design: kind, level, name, its own colours");
+        w = shop_hash("REMAP"); memcpy(pairs + 8 * 3, &w, 4); w = 1; memcpy(pairs + 8 * 3 + 4, &w, 4);
+        w = shop_hash("NUMREMAPCOLOURS"); memcpy(pairs + 8 * 2, &w, 4); w = 2; memcpy(pairs + 8 * 2 + 4, &w, 4);
+        CHECK(shop_catalog_vinyls(d, (long)sizeof d, v, 4) == 1 && v[0].remap == 2, "and one that takes two of the player's");
+        unsigned char px[12] = { 255,0,0, 0,100,0, 50,50,0, 9,9,9 }, al[4] = { 255, 100, 100, 0 };
+        const float pick[3][3] = { { 1, 0, 0 }, { 0, 0, 1 }, { 0, 1, 0 } };
+        shop_vinyl_colour(px, al, 4, pick);
+        CHECK(px[0] == 255 && px[2] == 0 && px[3] == 0 && px[5] == 255 && px[6] == 128 && px[8] == 128 && px[9] == 0,
+              "weights over alpha: one colour, the other, half of each, nothing where it is clear");
         CHECK(shop_catalog_level(d, (long)sizeof d, 48, "blue") == 2 && shop_catalog_level(d, (long)sizeof d, 48, "green") == -1, "levels by name, whatever the case");
     }
     /* a career event's trigger in the city: the record of its name and of type 13, centre, height and road point */
@@ -400,11 +412,12 @@ int main(int argc, char **argv) {
     {
         Garage g; garage_new(&g);
         GarageFit *f = garage_fit(&g, "RX8");
-        f->spec[SPEC_TINT] = 9; f->spec[SPEC_HEADLIGHT] = 4;
+        f->spec[SPEC_TINT] = 9; f->spec[SPEC_HEADLIGHT] = 4; f->vcol[1] = 59;
         CHECK(garage_save(&g, "build/garage_spec.sav") == 1, "garage with specialties saves");
         Garage h; CHECK(garage_load(&h, "build/garage_spec.sav") == 1, "and loads");
         const GarageFit *r = garage_find(&h, "RX8");
         CHECK(r && r->spec[SPEC_TINT] == 9 && r->spec[SPEC_HEADLIGHT] == 4 && r->spec[SPEC_DOORS] == -1, "specialties kept");
+        CHECK(r && r->vcol[0] == -1 && r->vcol[1] == 59, "and the vinyl's colours");
         garage_fit(&h, "MIATA"); garage_fit(&h, "A3");
         CHECK(garage_remove(&h, "RX8") && !garage_find(&h, "RX8") && h.n == 2 && garage_find(&h, "MIATA") && garage_find(&h, "A3") && !garage_remove(&h, "RX8"), "a removed car leaves the others");
         FILE *o = fopen("build/garage_old.sav", "w");
