@@ -216,6 +216,7 @@ typedef struct {
     const char (*vinyl_names)[32];
     int vinyl_count, vinyl_current, vinyl_request;
     int vinyl_catalog_request, vinyl_catalog_ready;
+    int vinyl_col[3];      /* its colours: places among the catalogue's 60 vinyl colours */
     char vinyl_status[128];
 
     /* Blue shop: fitted package levels and source-derived power/gearbox

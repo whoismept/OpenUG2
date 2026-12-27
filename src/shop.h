@@ -259,7 +259,9 @@ static int shop_site_near(const ShopSite *s, int n, const float p[3], float radi
 
 /* What buying an item does; main.c applies it. */
 enum { SHOP_DO_NONE, SHOP_DO_KIT, SHOP_DO_PART, SHOP_DO_RIM, SHOP_DO_NEON, SHOP_DO_PAINT,
-       SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL, SHOP_DO_PERFORMANCE, SHOP_DO_DYNO };
+       SHOP_DO_VINYL, SHOP_DO_RIMPAINT, SHOP_DO_ENGINE, SHOP_DO_GEARBOX, SHOP_DO_CAR, SHOP_DO_SPECIAL,
+       SHOP_DO_VINYLCOL,   /* a: which of the vinyl's colours, b: the catalogue colour */
+       SHOP_DO_PERFORMANCE, SHOP_DO_DYNO };
 
 /* An owned car can be on show without being the chosen one, so accepting it always counts. */
 static inline int shop_choice_already_fitted(int action, int fitted) {
@@ -287,7 +289,7 @@ static int shop_price(int action, int level) {
     }
 }
 
-#define SHOP_MAX_CATS 16
+#define SHOP_MAX_CATS 48   /* the graphics shop: finishes, rims, 28 kinds of vinyl and their colours */
 static void shop_set_icon(char dst[24], const char *name) { snprintf(dst, 24, "%s", name ? name : ""); }
 #define SHOP_MAX_ITEMS 2048   /* a car's vinyl catalogue alone can list several hundred */
 typedef struct {
@@ -503,7 +505,7 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
 /* A colour of the catalogue. Paints are type 48 with the finish as their brand attribute: GLOSS (60, level 1),
  * METAL (60, level 2), PEARL (30, level 3), RIM (10 + 20 + 30 of levels 1 to 3), CALIPER, HOSE, MUFFLER; neon is
  * type 54. RGB as stored, 0..255. */
-enum { SHOP_CAT_PAINT = 48, SHOP_CAT_NEON = 54 };
+enum { SHOP_CAT_PAINT = 48, SHOP_CAT_VINYLCOLOUR = 49, SHOP_CAT_VINYL = 50, SHOP_CAT_NEON = 54 };
 typedef struct { uint32_t hash; char name[24]; int level; unsigned char rgb[3]; } ShopColour;
 static int shop_catalog_colour(const ShopCatalog *c, long row, ShopColour *out) {
     uint32_t v[3]; const char *name = shop_catalog_name(c, row);
@@ -526,12 +528,41 @@ static int shop_catalog_colours(const unsigned char *d, long len, int type, cons
     }
     return n;
 }
+/* A vinyl design (type 50). The low five bits of +5 are its kind, 0 Tear .. 28; `remap` is how many colours the
+ * player picks for it (0: it has its own). `hash` is that of its texture's name without the car (TEAR_163A). */
+#define SHOP_VINYL_KINDS 28
+typedef struct { uint32_t hash; char name[28]; int kind, level, remap; } ShopVinyl;
+static int shop_catalog_vinyls(const unsigned char *d, long len, ShopVinyl *out, int cap) {
+    ShopCatalog c; int n = 0;
+    if (!shop_catalog_open(d, len, &c)) return 0;
+    for (long r = 0; r + 14 <= c.nrec && n < cap; r += 14) {
+        uint32_t on = 0, colours = 0;
+        if (c.rec[r + 4] != SHOP_CAT_VINYL) continue;
+        ShopVinyl *v = &out[n++]; const char *name = shop_catalog_name(&c, r); size_t k = 0;
+        shop_catalog_attribute(&c, r, "REMAP", &on); shop_catalog_attribute(&c, r, "NUMREMAPCOLOURS", &colours);
+        v->hash = shop_rd_u32(c.rec + r); v->kind = c.rec[r + 5] & 31; v->level = c.rec[r + 5] >> 5;
+        v->remap = on && colours <= 3 ? (int)colours : 0;
+        for (; name && name[k] && k + 1 < sizeof v->name; k++) v->name[k] = (unsigned char)name[k] < 127 && (unsigned char)name[k] >= 32 ? name[k] : ' ';
+        v->name[k] = 0;
+    }
+    return n;
+}
+/* The pixels of a design with `remap` colours are weights: red for the first colour, green for the second, blue for
+ * the third, each times the alpha; black stays black. */
+static void shop_vinyl_colour(unsigned char *rgb, const unsigned char *alpha, long n, const float colour[3][3]) {
+    for (long i = 0; i < n; i++) {
+        unsigned char *p = rgb + 3 * i; float sum[3] = { 0, 0, 0 };
+        for (int c = 0; c < 3 && alpha[i]; c++)
+            for (int k = 0; k < 3; k++) sum[k] += (float)p[c] / (float)alpha[i] * colour[c][k];
+        for (int k = 0; k < 3; k++) p[k] = (unsigned char)(sum[k] >= 1 ? 255 : 255 * sum[k] + .5f);
+    }
+}
 /* The colour with this name hash, as presets and car records refer to paints. */
 static int shop_catalog_find_colour(const unsigned char *d, long len, uint32_t hash, ShopColour *out) {
     ShopCatalog c;
     if (!hash || !shop_catalog_open(d, len, &c)) return 0;
     for (long r = 0; r + 14 <= c.nrec; r += 14)
-        if (shop_rd_u32(c.rec + r) == hash && c.rec[r + 4] == SHOP_CAT_PAINT) return shop_catalog_colour(&c, r, out);
+        if (shop_rd_u32(c.rec + r) == hash && (c.rec[r + 4] == SHOP_CAT_PAINT || c.rec[r + 4] == SHOP_CAT_VINYLCOLOUR)) return shop_catalog_colour(&c, r, out);
     return 0;
 }
 
