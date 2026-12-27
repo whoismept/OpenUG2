@@ -48,7 +48,6 @@
 #include "map_bake.h"     /* city minimap detail levels */
 #include "graphics_policy.h"
 #include "career.h"
-#include "career_closures.h"
 #include "shop.h"
 #include "shop_ui.h"
 #include "main_menu.h"
@@ -230,6 +229,7 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
     }
 }
 static unsigned char *load_global_car_data(const char *root, long *len);
+#include "career_closures.h"
 /* Car Specialties options, named as the car part pool in GLOBALB names them (SHOP-09). */
 static const char *const spec_headlight[] = { "Stock", "Xenon", "Bright White", "Bright Xenon", "Bright Red", "Bright Blue",
                                              "Bright Green", "Bright Purple", "Bright Yellow" };
