@@ -3,9 +3,12 @@
  * thread reads them — benign float races. */
 #ifndef OPENUG2_AUDIO_H
 #define OPENUG2_AUDIO_H
+#define AUDIO_DRIVING_SOUNDS 1
 
 #include <SDL.h>
 #include <stdint.h>
+
+#define AUDIO_RACE_SOUNDS 1
 
 /* --- engine synth: 3 RPM bands (idle/powerband/scream) crossfaded by RPM,
  * timbre + volume shaped by load. All bands pitch-track the same engine
@@ -101,11 +104,25 @@ void eng_gearbox_step(float speed_frac, float throttle, float dt,
  * recordings are the named Gnsu20 files (SOUND/ENGINE/GIN_*.gin). */
 int audio_bank_for_car(const char *carname);
 
+/* Optional collision samples. Game thread: start after audio_init, stop
+ * before closing the device. Missing banks retain the synthesized thud. */
+void audio_race_start(SDL_AudioDeviceID device, const char *root);
+void audio_race_stop(void);
+
 /* Load the game's engine sound bank (SOUND/ENGINE/CAR_%02d_ENG_MB_SPU.abk)
  * into g_engine's idle/accel/decel bands, freeing any previous bank. Call
  * BEFORE audio_init (no locking). Returns loops decoded (7), 0 = synth. */
 int audio_load_engine_bank(const char *dataroot, int carbank);
 
+/* Optional menu bus. Start after audio_init; stop before closing the device.
+ * Game thread only. gain is master times effects, default 1 until Audio options
+ * are implemented. The engine and music buses have independent ownership. */
+void audio_menu_start(SDL_AudioDeviceID device, const char *root);
+void audio_menu_volume(float gain);
+void audio_menu_stop(void);
+/* Freeze driving audio while menu interaction remains audible. */
+void audio_pause(SDL_AudioDeviceID device, int paused);
+#define AUDIO_HAS_BUS_PAUSE 1
 /* Load the car's native Gnsu20 sweeps: scans SOUND/ENGINE for GIN_*.gin
  * whose filename contains the car folder name (accel) and its _DCL/Decel
  * variant (decel; falls back to the accel sweep if absent). Call BEFORE
@@ -114,18 +131,6 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
-/* Optional menu bus. Start after audio_init; stop before closing the device.
- * Game thread only. gain is master times effects, default 1 until Audio options
- * are implemented. The engine and music buses have independent ownership. */
-void audio_menu_start(SDL_AudioDeviceID device, const char *root);
-void audio_menu_volume(float gain);
-void audio_menu_stop(void);
-/* Optional collision samples. Game thread: start after audio_init, stop
- * before closing the device. Missing banks retain the synthesized thud. */
-void audio_race_start(SDL_AudioDeviceID device, const char *root);
-void audio_race_stop(void);
-/* Freeze driving audio while menu interaction remains audible. */
-void audio_pause(SDL_AudioDeviceID device, int paused);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
 
 #endif
