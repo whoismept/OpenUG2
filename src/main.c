@@ -42,6 +42,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "touch_controls.h"
 #include "physics.h"
 #include "drag_shift_rules.h"
+#include "drift_drive.h"
 #include "drive_stage1.h"
 #include "drive_trace.h"
 #include "player_motion.h"
@@ -8403,6 +8404,7 @@ int main(int argc, char **argv) {
     if (!sstatic && !capture_policy.freeze_motion)
         race_place_on_grid(&world, &scene, carpos, &heading0);
     float heading = heading0, speed = 0.0f, vel[2] = {0,0};
+    DriftDrive drift_drive = {0};   /* the player's car in a drift event */
     float steer_filtered = 0.0f;
     PlayerMotion player_motion={.awaiting_drive=1};
     float cam[3] = { spawn[0], spawn[1], spawn[2]+5 };
@@ -11265,7 +11267,7 @@ int main(int argc, char **argv) {
         gc.look_back=race_state!=3 && (arg_look_back || (beam_keys && driving_keys && cx_action_down(&g_cx,ks,CB_ACT_LOOK_BACK)));
         cam_set_look_back(&gc.cam,gc.look_back);
         AiCar live_pose={.pos={carpos[0],carpos[1],carpos[2]},.vel={vel[0],vel[1]},.head=heading,.spd=speed,
-            .wheel_angle=player_wheel_angle,.steer=steer_filtered,.ride=g_ride,.ride_ready=g_ride_ready};
+            .wheel_angle=player_wheel_angle,.steer=drift_drive.live?drift_drive_wheels(drift_drive_angle(vel,heading),steer_filtered):steer_filtered,.ride=g_ride,.ride_ready=g_ride_ready};
         if(stage1_active)memcpy(live_pose.wheel_steer,g_stage1.wheel_angle,sizeof live_pose.wheel_steer);
         /* Loads, grid placement and debug moves can happen outside ticks. */
         int pose_snap=!pose_ready || sim_reset || presentation_snap || memcmp(live_pose.pos,pose_now.pos,sizeof live_pose.pos) ||
@@ -11542,7 +11544,7 @@ int main(int argc, char **argv) {
         int hold_settle=stage1_active && race_state==1 && start_settle && !player_motion_allowed;
         if(!player_motion_allowed) {
             throttle=start_rev && driving_keys?fmaxf(0,cx_throttle(&g_cx,ks)):0;
-            steer=steer_filtered=0;handbrake=1;
+            steer=steer_filtered=0;handbrake=1;drift_drive=(DriftDrive){0};
             vel[0]=vel[1]=speed=0;
             if(!start_rev && !hold_settle && (g_stage1.dynamic_initialized || g_stage1.prepared))
                 stage1_drive_reset(&g_stage1,vel,heading);
@@ -11585,7 +11587,10 @@ int main(int argc, char **argv) {
                     ordinary_session&&race_state==0&&!race_prepare_pending);
                 dmag=stage1_drive_step(&g_stage1,carpos,vel,&heading,&speed,
                     throttle,steer_filtered,handbrake,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
-            } else dmag = phys_drive_step(carpos, vel, &heading, &speed,
+            } else if(world.city.race.active && world.city.race.kind==N2_RACE_DRIFT)
+                dmag=drift_drive_step(&drift_drive,carpos,vel,&heading,&speed,
+                    throttle,steer_filtered,handbrake,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
+            else dmag = phys_drive_step(carpos, vel, &heading, &speed,
                                  throttle, steer_filtered, handbrake,
                                  &surf_now, &driven,g_ride_ready?&g_ride:NULL);
             g_phys_tune.top_kmh = saved_top;
@@ -12612,7 +12617,7 @@ int main(int argc, char **argv) {
         /* Consume edge inputs once, including after zero-tick render frames. */
         drag_shift=drag_change=0;
         pose_now=(AiCar){.pos={carpos[0],carpos[1],carpos[2]},.vel={vel[0],vel[1]},.head=heading,.spd=speed,
-            .wheel_angle=player_wheel_angle,.steer=steer_filtered,.ride=g_ride,.ride_ready=g_ride_ready};
+            .wheel_angle=player_wheel_angle,.steer=drift_drive.live?drift_drive_wheels(drift_drive_angle(vel,heading),steer_filtered):steer_filtered,.ride=g_ride,.ride_ready=g_ride_ready};
         if(stage1_active)memcpy(pose_now.wheel_steer,g_stage1.wheel_angle,sizeof pose_now.wheel_steer);
         dynamic_now=drive_presentation_capture(&g_stage1);
         if(!dynamic_before.valid)dynamic_before=dynamic_now;
@@ -15344,7 +15349,7 @@ int main(int argc, char **argv) {
             HudState hs; memset(&hs, 0, sizeof hs);
             LocalHudContext local_hud = {&world.city.race, &render_player, render_ais, race_drivers, nai, racetimer};
             hud_frame.draw = lp_hud_frame_draw; hud_frame.draw_user = &local_hud;
-            hs.speed_kmh = PHYS_KMH(speed);
+            hs.speed_kmh = PHYS_KMH(drift_drive.live ? hypotf(vel[0], vel[1]) : speed);   /* sideways counts in a slide */
             hs.imperial_units = hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units);
             hs.skin_index = hud_skin;
             /* Translate +X/CCW host heading to the provisional north/clockwise HUD boundary. */

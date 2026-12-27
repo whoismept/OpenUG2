@@ -10,6 +10,7 @@
 #endif
 
 #include "ai.h"
+#include "drift_drive.h"
 #include "physics.h"   /* PHYS_MAXSPD paces the AI against the player's cap */
 #include "world.h"     /* grid-accelerated ground query */
 #include "ground_motion.h"
@@ -21,7 +22,11 @@ AiContactHook g_ai_contact_hook;
 void ai_render_pose(AiCar *out,const AiCar *before,const AiCar *after,float alpha) {
     AiCar pose=*after;
     float t=fmaxf(0,fminf(1,alpha));
-    if(t==1){*out=pose;return;} /* deterministic captures keep the exact tick */
+    pose.slide=before->slide+t*(after->slide-before->slide);
+    if(t==1) { /* deterministic captures keep the exact tick */
+        if(pose.slide!=0){pose.steer=drift_drive_wheels(pose.slide,pose.steer);pose.head+=pose.slide;}
+        *out=pose;return;
+    }
     for(int k=0;k<3;k++)pose.pos[k]=before->pos[k]+t*(after->pos[k]-before->pos[k]);
     for(int k=0;k<2;k++)pose.vel[k]=before->vel[k]+t*(after->vel[k]-before->vel[k]);
     pose.head=before->head+t*atan2f(sinf(after->head-before->head),cosf(after->head-before->head));
@@ -33,6 +38,7 @@ void ai_render_pose(AiCar *out,const AiCar *before,const AiCar *after,float alph
     pose.ride.roll=before->ride.roll+t*(after->ride.roll-before->ride.roll);
     pose.ride.body_roll=before->ride.body_roll+t*(after->ride.body_roll-before->ride.body_roll);
     for(int k=0;k<4;k++)pose.ride.compression[k]=before->ride.compression[k]+t*(after->ride.compression[k]-before->ride.compression[k]);
+    if(pose.slide!=0){pose.steer=drift_drive_wheels(pose.slide,pose.steer);pose.head+=pose.slide;}   /* a drift rival's body stands across its line */
     *out=pose;
 }
 
@@ -3688,9 +3694,14 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
         input.throttle=ai_throttle(car->target_speed,car->spd);
     race_back_away(cars,driver,k,count,player,world,&input);
     float before[3]={car->pos[0],car->pos[1],car->pos[2]};
+    float before_head=car->head;
     int collision=race_vehicle_step(car,driver,input,world);
+    int sliding=driver->progress.kind==N2_RACE_DRIFT && !driver->progress.finished && !driver->back_ticks && car->ride.contact_mask;
+    car->slide=driver->progress.kind==N2_RACE_DRIFT ? drift_rival_angle(car->slide,
+        sliding?remainderf(car->head-before_head,6.283185307f)*PHYS_TICKRATE:0,car->spd*PHYS_TICKRATE,
+        driver->source_scale>0?driver->source_scale:.85f) : 0;
     if(!driver->progress.finished && driver->progress.kind==N2_RACE_DRIFT)race_drift_step(&driver->progress.drift,
-        car->vel,car->head,hypotf(car->pos[0]-before[0],car->pos[1]-before[1]),
+        car->vel,car->head+car->slide,hypotf(car->pos[0]-before[0],car->pos[1]-before[1]),
         car->ride.contact_mask!=0,collision,1/PHYS_TICKRATE);
     world_race_progress_update(&driver->progress,circuit,car->pos[0],car->pos[1]);
     if(driver->progress.finished && !driver->finishing){driver->finishing=1;driver->finish_at=driver->drive.progress;}

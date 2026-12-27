@@ -32,6 +32,7 @@ struct AiCar {
     PhysRideState ride;
     PhysRideSupport support;
     int ride_ready;
+    float slide;          /* a drift rival's body against its line, radians, nose left positive; 0 elsewhere */
     float wheel_steer[2]; /* actual player front angles for render interpolation */
     int render_visible; /* renderer's last conservative frustum test; never simulation input */
 };
