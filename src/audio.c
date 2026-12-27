@@ -12,6 +12,7 @@
 #include "sfx_fe.h"
 #include "gui_nav.h"
 #include <string.h>
+#include "car_sounds_host.h"
 
 typedef struct { void (*fill)(void *, int16_t *, int); void *user; } AudioCallbackSlot;
 static AudioCallbackSlot audio_source, audio_music, audio_menu;
@@ -68,6 +69,7 @@ static MixLevels audio_read_mix_levels(const char *root) {
 }
 
 void audio_race_start(SDL_AudioDeviceID device, const char *root) {
+    car_audio_start(device, root);
     if (!device || race_device) return;
     SfxGame *sounds = sfg_create(root, 44100);
     if (!sounds) return;
@@ -85,6 +87,7 @@ void audio_race_start(SDL_AudioDeviceID device, const char *root) {
 }
 
 void audio_race_stop(void) {
+    car_audio_stop();
     if (!race_device) return;
     SDL_LockAudioDevice(race_device);
     SfxGame *sounds = race_sounds;
@@ -170,6 +173,7 @@ void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink) {
     SDL_LockAudioDevice(device);
     audio_source.fill = sink ? sink->fill : NULL;
     audio_source.user = sink ? sink->user : NULL;
+    car_audio_clear();
     SDL_UnlockAudioDevice(device);
 }
 
@@ -239,6 +243,7 @@ void audio_menu_volume(float gain) {
 }
 
 void audio_pause(SDL_AudioDeviceID device, int paused) {
+    car_audio_pause(device, paused);
     if (!device) return;
     if (device != menu_device) { SDL_PauseAudioDevice(device, paused); return; }
     SDL_LockAudioDevice(device);
@@ -772,6 +777,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         if (v > 32767) v = 32767; if (v < -32768) v = -32768;
         out[i] = (int16_t)v;
     }
+    car_audio_render(out, n, vol * vol_sfx);
 #ifdef AUDIO_RACE_SOUNDS
     sfg_render(race_sounds, &effects, out, n);
 #endif

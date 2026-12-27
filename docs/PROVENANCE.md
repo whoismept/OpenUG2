@@ -60,6 +60,12 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | HUD-12 | Glow speed 0.82 ms per unit (fitted to captures) | fixture | `src/hud_asset.h` | capture set 5 |
 | HUD-13 | D-pad centre figure omitted (lookup key unknown) | unknown | — | C1-9 |
 
+## Car sounds
+
+| ID | Item | Status | Code | Ref |
+|---|---|---|---|---|
+| CAR-SOUND-01 | Looking into the original program established the nitrous startup, release and two held recording roles, upgrade bank selection, gain quantization, envelopes, pitch and delay fields, and engine-relative mix output with its first voice attenuation. Samples, descriptors and levels are read from the player's NOS banks and mix map; missing files are silent. Choices: upstream's existing legacy nitrous state uses the stock bank because it has no fitted nitrous upgrades; Master and Sound Effects options scale it; pause, menus, films, finish and reset discard voices. Random pitch jitter, moving mix modifiers and exact pan remain unimplemented; no new loudness value is chosen. | data / choice | `src/car_sounds_host.h`, `src/car_sounds.h` | Reference driving-sound evidence, Nitrous and induction |
+
 ## Settings backend
 
 | ID | Item | Status | Code | Ref |
