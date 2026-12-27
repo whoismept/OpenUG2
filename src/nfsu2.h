@@ -3936,11 +3936,25 @@ static N2Tpk n2_tpk_open(const unsigned char *d, long len) {
     }
     return t;
 }
-/* Collect every record hash (@+0x18) across all blocks. Returns the count. */
+/* Collect every record hash (@+0x18) across all blocks. Returns the count. The records are the 0x7c-byte rows
+ * of the block's 0x33310004 leaf. Only a block without one is searched for names: read that way every pack lost
+ * records, a byte of the hash table before them passing for a name's first letter (151 of STREAML4RA's 1836:
+ * window lights, signs, the asphalt of the speedway), and their surfaces took another texture of the object. */
 static int n2_tpk_keys(const unsigned char *d, N2Tpk t, uint32_t *keys, int maxk) {
     int n = 0;
     for (int b = 0; b < t.nblk && n < maxk; b++) {
         long hbeg = t.blk[b].hbeg, hend = hbeg + t.blk[b].hsize;
+        int table = 0;
+        for (long p = hbeg; p + 8 <= hend;) {
+            uint32_t tag = n2_u32(d + p), size = n2_u32(d + p + 4);
+            if (size > (uint64_t)(hend - p - 8)) break;
+            if (tag == 0x33310004u && size && size % 0x7c == 0) {
+                table = 1;
+                for (long r = p + 8; r < p + 8 + (long)size && n < maxk; r += 0x7c) keys[n++] = n2_u32(d + r + 0x24);
+            }
+            p += 8 + (long)size;
+        }
+        if (table) continue;
         for (long i = hbeg; i + 0x40 < hend && n < maxk; i++) {
             if (!((d[i] >= 'A' && d[i] <= 'Z') ||
                   (d[i] >= '0' && d[i] <= '9'))) continue;
