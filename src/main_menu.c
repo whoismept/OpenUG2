@@ -50,7 +50,7 @@ static const uint32_t hb_text[6] = { 0xB8A7C6CCu, 0xB8A7C6CDu, 0xB8A7C6CEu, 0xB8
 static const uint32_t hb_glow[6] = { 0xE0AE8220u, 0xA444D16Eu, 0xA444D16Fu, 0xA444D171u, 0xA444D170u, 0xA444D172u };
 
 /* One carousel entry: its icon (stored texture name), label and what it does. */
-typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_CUSTOMIZE, DO_FREE } MmDo;
+typedef enum { DO_NONE, DO_CAREER, DO_RESUME, DO_NEW, DO_OPTIONS, DO_QUICK, DO_CUSTOMIZE, DO_PROFILES, DO_SELECT, DO_CREATE, DO_DELETE, DO_FREE } MmDo;
 typedef struct { const char *icon; uint32_t key; const char *en; MmDo act; } MmEntry;
 
 /* The main menu in the order of the PC build (SPEC 6.4 / 15.9). Career, Quick Race, Customize and Options work; the
@@ -146,7 +146,6 @@ struct MainMenu {
     GuiDialog dlg; int dlg_kind;
     GvDialog dlg_v; int dlg_loaded, dlg_failed, dlg_dimmed;
     MmAction pending;
-    int launching;
     /* Quick Race */
     const MmTrack *tracks; int ntracks;
     const MmCar *cars; int ncars;
@@ -157,6 +156,7 @@ struct MainMenu {
     int filter[2], cust;          /* Quick Race's and Customize's filter (-1 not chosen yet); the one in use */
     int shop;                     /* Customize: the shop last chosen */
     int list[256], nlist, off;    /* the mode's tracks, and the carousel's window over them */
+    int launching;
     MmRace *race;                 /* lent by the host */
     OptionsMenu opt; GvList opt_v;
     OmHostRow row[4];
@@ -274,7 +274,13 @@ static int qr_options(const MainMenu *m) { return m->shown == MM_QR_MODE_OPT || 
 static const char *qr_track_name(const MainMenu *m, int track);
 static int cars_available(const MainMenu *m) { return m->cars && m->ncars > 0; }
 static int car_screen(const MainMenu *m) { return m->shown == MM_QR_CAR || m->shown == MM_CUST_CAR; }
-static int qr_available(const MainMenu *m) { return m->cars && m->ncars > 0; }
+static int qr_available(const MainMenu *m) {
+#ifdef MM_HAS_FREE_RUN
+    return m->cars && m->ncars > 0;
+#else
+    return m->tracks && m->ntracks > 0 && m->cars && m->ncars > 0;
+#endif
+}
 static void qr_list(MainMenu *m) {
     m->nlist = 0;
     for (int i = 0; i < m->ntracks && m->nlist < (int)(sizeof m->list / sizeof m->list[0]); i++)
@@ -345,16 +351,30 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
     m->shown = s;
     m->pointer_wait = 1;
     build_entries(m, s);
+    /* Keep keyboard/pad navigation live when authored art is missing. */
     gc_init(&m->car, GC_RAIL_HUB);
-    int disabled[GC_MAX] = { 0 };
-    for (int i = 0; i < m->n; i++)
-        disabled[i] = m->entry[i].act == DO_NONE ||
-                      (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m));
-    gc_set_entries(&m->car, m->n, disabled);
-    if (focus >= 0 && focus < m->n && !disabled[focus]) gc_snap_to(&m->car, focus);
+    int disabled_logic[GC_MAX] = {0};
+    for (int i = 0; i < m->n; i++) {
+        disabled_logic[i] = m->entry[i].act == DO_NONE ||
+            (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m));
+#ifdef MM_HAS_PROFILES
+#ifndef MM_HAS_FREE_RUN
+        disabled_logic[i] |= (m->entry[i].act == DO_QUICK && !qr_available(m));
+#endif
+        disabled_logic[i] |= (m->entry[i].act == DO_PROFILES || m->entry[i].act == DO_SELECT) && !m->profiles;
+#endif
+    }
+    gc_set_entries(&m->car, m->n, disabled_logic);
+#if defined(MM_HAS_PROFILES) && !defined(MM_HAS_FREE_RUN)
+    if (focus >= 0 && focus < m->n) gc_snap_to(&m->car, focus);
+#else
+    if (focus >= 0 && focus < m->n && !disabled_logic[focus]) gc_snap_to(&m->car, focus);
+#endif
+#ifdef MM_HAS_FREE_RUN
     if (s == MM_QR_TRACK) qr_window(m, focus);
     if (s == MM_QR_MODE_OPT || s == MM_QR_TRACK_OPT)
         om_open_host(&m->opt, s == MM_QR_MODE_OPT ? OM_SCREEN_QR_MODE : OM_SCREEN_QR_TRACK, m->row, qr_rows(m, s));
+#endif
     if (s == MM_QR_CAR || s == MM_CUST_CAR) cars_open(m, s == MM_CUST_CAR);
     if (!m->assets_open || !m->compatible) return;
     if (s == MM_OPTIONS) { m->visual = 1; return; }   /* the host draws the option screens; only the bar is here */
@@ -402,8 +422,7 @@ static void load_screen(MainMenu *m, MmScreen s, int focus) {
         ok = gv_carousel_bind(&m->cv, &m->scr, &m->car);
         if (ok) {
             int disabled[GC_MAX] = { 0 };
-            for (int i = 0; i < m->n; i++) disabled[i] = m->entry[i].act == DO_NONE ||
-                                                           (m->entry[i].act == DO_CUSTOMIZE && !cars_available(m));
+            for (int i = 0; i < m->n; i++) disabled[i] = disabled_logic[i];
             gc_set_entries(&m->car, m->n, disabled);
             if (focus >= 0 && focus < m->n && !disabled[focus]) gc_snap_to(&m->car, focus);
             for (int k = m->n; k < m->cv.nslots; k++) m->scr.scene.nodes[m->cv.slot[k]].app_hidden = 1;

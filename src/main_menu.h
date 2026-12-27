@@ -36,8 +36,9 @@ static inline int mm_track_eligible(int kind, int mode, const char *name) {
 typedef struct MainMenu MainMenu;
 enum { MM_LEFT, MM_RIGHT, MM_UP, MM_DOWN, MM_ACCEPT, MM_BACK, MM_DELETE };
 typedef enum { MM_SPLASH, MM_MAIN, MM_CAREER, MM_OPTIONS, MM_QR_MODE, MM_QR_TRACK, MM_QR_CAR,
-               MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP } MmScreen;
-typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE, MM_DELETE_CAR, MM_FREE_RUN } MmAction;
+               MM_QR_MODE_OPT, MM_QR_TRACK_OPT, MM_CUST_CAR, MM_CUST_SHOP, MM_PROFILE, MM_PROFILE_PICK, MM_PROFILE_NAME } MmScreen;
+typedef enum { MM_NONE = 0, MM_RESUME_CAREER, MM_NEW_CAREER, MM_QUIT, MM_OPEN_OPTIONS, MM_OPTIONS_BACK, MM_QUICK_RACE, MM_CUSTOMIZE, MM_DELETE_CAR,
+               MM_PROFILE_LOAD, MM_PROFILE_CREATE, MM_PROFILE_DELETE, MM_FREE_RUN } MmAction;
 
 /* What Quick Race offers, lent by the host. kind is race.h's N2_RACE_*. */
 typedef struct {
@@ -57,6 +58,7 @@ enum { MM_CARS_STOCK, MM_CARS_MINE, MM_CARS_CAREER, MM_CAR_FILTERS };
 
 /* Quick Race's settings, each an index into the texts its row shows. */
 #define MM_MAX_LAPS 10
+#define MM_HAS_FREE_RUN 1
 typedef struct {
     int opponents[2];       /* count - 1, of up to 3; [1] of up to 5 in the Underground Racing League */
     int difficulty;         /* easy, medium, hard */
@@ -95,10 +97,7 @@ void main_menu_key(MainMenu *m, int key);
 int  main_menu_pointer(MainMenu *m, float x, float y, int click);
 int  main_menu_dialog_open(const MainMenu *m);      /* a confirmation is up and owns the input */
 void main_menu_options_done(MainMenu *m);           /* the option screens have closed: the main menu again */
-/* Advances the screens; returns what the player chose. The menu has closed for every action except the
- * two of the option screens, MM_OPEN_OPTIONS (open them) and MM_OPTIONS_BACK (the bar's Back: one back),
- * MM_DELETE_CAR (delete the customized car shown, then main_menu_cars_changed), and MM_FREE_RUN
- * (the menu stays open until main_menu_free_run_result). */
+/* Advances the screens; option, customized-car deletion, profile and Free Run host requests keep the menu open. */
 MmAction main_menu_update(MainMenu *m, float seconds);
 void main_menu_draw(MainMenu *m, int width, int height);
 const char *main_menu_status(const MainMenu *m);
