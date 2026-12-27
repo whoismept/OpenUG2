@@ -78,6 +78,7 @@ typedef struct {
     int   route_next;         /* index of the armed gate, -1 = none */
 
     /* --- navigation --- */
+    int gps_destination_active, gps_satellite_state;
     int   nav_marker_3d;      /* the host already drew the solid direction arrow */
     int   nav_active;         /* a destination is set AND a route was solved */
     float nav_target_x, nav_target_y;
