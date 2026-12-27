@@ -138,6 +138,7 @@ int audio_load_engine_bank(const char *dataroot, int carbank);
  * are implemented. The engine and music buses have independent ownership. */
 void audio_menu_start(SDL_AudioDeviceID device, const char *root);
 void audio_menu_volume(float gain);
+void audio_gps_connected(void);
 void audio_menu_stop(void);
 /* Freeze driving audio while menu interaction remains audible. */
 void audio_pause(SDL_AudioDeviceID device, int paused);

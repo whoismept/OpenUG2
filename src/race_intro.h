@@ -6,9 +6,16 @@
 #include "nis_flyover.h"
 
 #define RACE_INTRO_CARS 6
+#define RACE_INTRO_FLASHES 128
+typedef struct {
+    unsigned slots; /* one bit per local human grid slot */
+    int primary_slot, views, suv_event, hydraulics_level, alternate_masks;
+} RaceIntroContext;
 /* Only the authored scene before StartCountdown. The host owns the countdown. */
 typedef struct {
     int ready, running, scene, track, a, b, c, cars, tick, npath;
+    int flash_tail, nflash, flash_tick[RACE_INTRO_FLASHES];
+    unsigned char flash_on[RACE_INTRO_FLASHES];
     int slot[RACE_INTRO_CARS]; /* player, then opponents */
     NisAnchor anchor;
     NisFlyoverTrack camera;
@@ -16,6 +23,8 @@ typedef struct {
 } RaceIntro;
 int race_intro_select(RaceIntro *ri, const uint8_t *common, size_t size, int event_id,
                       int type, int cars, int slot1, unsigned seed);
+int race_intro_select_players(RaceIntro *ri, const uint8_t *common, size_t size, int event_id,
+                              int type, int cars, const RaceIntroContext *ctx, unsigned seed);
 int race_intro_timing(RaceIntro *ri, const uint8_t *scene, size_t size);
 /* Loads selection, camera, all car paths and the forward start-line marker.
  * Missing or unsupported data leaves an inactive scene, with no fallback delay. */
@@ -23,6 +32,16 @@ int race_intro_timing(RaceIntro *ri, const uint8_t *scene, size_t size);
 typedef unsigned char *(*RaceIntroRead)(const char *path, long *length);
 int race_intro_load(RaceIntro *ri, const char *root, const char *region, int event_id,
                     int cars, int slot1, unsigned seed, RaceIntroRead read_file);
+/* Validate actor resources during preparation; only called for actor-bearing openings. */
+typedef int (*RaceIntroValidate)(const unsigned char *scene, size_t size);
+/* Try the local opening first, then the previous camera flight on failure.
+ * alternate_masks also selects the backward start-line marker for the opening. */
+int race_intro_load_context(RaceIntro *ri, const char *root, const char *region, int event_id,
+                            int cars, int slot1, unsigned seed, RaceIntroRead read_file,
+                            const RaceIntroContext *ctx, RaceIntroValidate validate);
+/* Bounded preparation-time parse; sampling uses 60 Hz simulation ticks. */
+int race_intro_flash_parse(RaceIntro *ri, const char *text, size_t size);
+float race_intro_flash(const RaceIntro *ri, int tick);
 int race_intro_grid_slot(const float (*grid)[3], int count, const float pos[3]);
 void race_intro_start(RaceIntro *ri);
 void race_intro_skip(RaceIntro *ri);

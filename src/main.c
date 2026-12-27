@@ -425,7 +425,7 @@ static const char *career_mode_name(const ShopCareerEvent *x) {
     return x->mode >= 0 && x->mode < 6 ? name[x->mode] : "Race";
 }
 /* The offer of a race, as its organiser puts it: one of the language file's texts for its kind, picked by the event. */
-static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *caption) {
+static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *caption, int purse, int imperial) {
     static const struct { const char *name; int texts, sponsored; } kind[8] = { {"CIRCUIT",18,11}, {"SPRINT",15,10}, {"STREET",14,10}, {"",0,0},
         {"DRAG",12,8}, {"DRIFT",13,11}, {"URL",12,0}, {"SUV",9,0} };
     int k = x->kind == SHOP_RACE_URL ? 6 : x->suv ? 7 : x->mode >= 0 && x->mode < 6 ? x->mode : 0, spon = x->kind == SHOP_RACE_SPONSOR && kind[k].sponsored;
@@ -436,7 +436,7 @@ static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *c
     snprintf(line, sizeof line, "%s - %s, Stage %d", career_mode_name(x), shop_ui_text(ui, shop_hash(key), caption), x->stage);
     challenge_fill(shop_ui_text(ui, shop_hash("SMS_SUBJECT_HEADER"), "Subject: %s"), line, subject, sizeof subject);
     snprintf(key, sizeof key, "ENGAGE_%s%s_RANDOM_%d", spon ? "SPON_" : "", kind[k].name, texts ? 1 + (int)(x->hash % (uint32_t)texts) : 0);
-    shop_ui_open_call(ui, from, subject, shop_ui_text(ui, shop_hash(key), caption));
+    shop_ui_open_race_call(ui, from, subject, shop_ui_text(ui, shop_hash(key), caption), x, purse, imperial);
 }
 /* Keep only the unique parts of one price group in a shop's menu, free to take. */
 static int shop_keep_uniques(ShopMenu *m, int group) {
@@ -1254,6 +1254,7 @@ static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, c
 #include "tex_override.h" /* --tex-overrides DIR: optional HD DDS replacements */
 #include "world_capture_policy.h"
 #include "race_intro.h"
+#include "race_intro_host.h"
 #include "host_countdown_intro.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
@@ -7350,6 +7351,7 @@ int main(int argc, char **argv) {
     float drag_lane=0,drag_lanes[WORLD_MAXGRID];int drag_lanen=0,drag_shift=0,drag_change=0;
     int shift_tap=0;   /* 1 up, 2 down: a press shorter than a frame still changes gear */
     int race_prepare_pending=world.city.race.active;
+    int race_intro_restart=0;
     actor_presence.livefn = knockout_actor_present; actor_presence.live_user = &knockout;
     /* load_circuit also REWRITES spawn/heading0 to the circuit start; a static
        capture must keep the region's own showcase spawn, so skip it entirely. */
@@ -8907,7 +8909,9 @@ int main(int argc, char **argv) {
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* a career race: the retail engage dialog */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name),
+                                 g_career_data.ev[g_offer_ev[race_near]].prize + career_sponsor_pay(&career, &g_career_data.ev[g_offer_ev[race_near]]),
+                                 hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units));
                 g_career_race_ev = g_offer_ev[race_near];
                 printf("Career: offered %s\n", g_career_data.ev[g_career_race_ev].name);
                 continue;
@@ -9331,7 +9335,7 @@ int main(int argc, char **argv) {
                 int again = world.city.race.ev;
                 if (world_race_start_way(&world, troot, again, world.city.race.maxlaps, world.city.ev[again].backward) > 0) {
                     race_place_on_grid(&world, &scene, carpos, &heading);
-                    race_prepare_pending = 1; ai_race = 1; nai = 0; g_dbg.gps_n = 0;
+                    race_prepare_pending = 1; race_intro_restart = 1; ai_race = 1; nai = 0; g_dbg.gps_n = 0;
                     race_state = 0; racetimer = 0; speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
                     stage1_drive_reset(&g_stage1, vel, heading);
                     tour_race_again(&g_tour);
@@ -10205,6 +10209,7 @@ int main(int argc, char **argv) {
         if (ng_field_ready(&g_net)) {
         if(race_prepare_pending && race_state==0 && !resident_job && !candidate_resident) {
             lp_stop(&g_cx);
+            int intro_restart=race_intro_restart; race_intro_restart=0;
             sim_reset=1;drag_shift=drag_change=0;race_prepare_pending=0;g_dbg.race_error[0]=0;
             knockout=(LapKnockout){0};
             if(!race_place_on_grid(&world,&scene,carpos,&heading)) {
@@ -10316,10 +10321,19 @@ int main(int argc, char **argv) {
                     }
                     ai_race=1;racetimer=0;speed=vel[0]=vel[1]=0;g_ride_ready=0;
                     stage1_drive_reset(&g_stage1,vel,heading);
-                    race_intro.ready = race_intro.running = 0;
-                    if (!deterministic_sim && !shotframes_set && !sstatic && !capture_policy.freeze_motion &&
-                        race_intro_load(&race_intro,dataroot,event->reg,event->id,nai+1,
-                            race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,carpos)+1,(unsigned)event->id,n2_read_file)) {
+                    race_intro.ready = race_intro.running = race_intro.flash_tail = 0;
+                    int intro_slot=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,carpos)+1;
+                    RaceIntroContext intro_ctx={intro_slot>0?1u<<(intro_slot-1):0, intro_slot,
+                        g_p2.active?2:1, career_ev && career_ev->suv, g_dbg.spec[SPEC_HYDRAULICS], event->backward};
+                    if (g_p2.active && nai>0) {
+                        int slot=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,ais[0].pos);
+                        if (slot>=0) intro_ctx.slots |= 1u<<slot;
+                    }
+                    /* a different film each time; every player of a network race sees the same camera flight */
+                    unsigned intro_seed=g_net.on?(unsigned)event->id:(unsigned)((SDL_GetPerformanceCounter()*0x9E3779B97F4A7C15ull)>>33);
+                    if ((g_net.on || !intro_restart) && !deterministic_sim && !shotframes_set && !sstatic && !capture_policy.freeze_motion &&
+                        race_intro_load_context(&race_intro,dataroot,event->reg,event->id,nai+1,
+                            intro_slot,intro_seed,n2_read_file,g_net.on?NULL:&intro_ctx,race_intro_validate_people)) {
                         race_intro.ready = world_race_grid_ground(&scene,event,race_intro.anchor.pos,&race_intro.anchor.pos[2]);
                         for (int k=0;k<=nai;k++) {
                             race_intro.slot[k]=race_intro_grid_slot(world.city.race.grid,world.city.race.ngrid,k?ais[k-1].pos:carpos);
@@ -10637,7 +10651,9 @@ int main(int argc, char **argv) {
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near < 0 && race_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 /* beside a career race marker: -2 shows its engage dialog, -1 and up accept it */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name),
+                                 g_career_data.ev[g_offer_ev[race_near]].prize + career_sponsor_pay(&career, &g_career_data.ev[g_offer_ev[race_near]]),
+                                 hud_imperial || (g_cx.profile && !g_cx.profile->gameplay.speedo_units));
                 g_career_race_ev = g_offer_ev[race_near];
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 shop_open_opt = -1000;   /* once */
@@ -15098,6 +15114,8 @@ int main(int argc, char **argv) {
             }
         }
 
+        if (race_intro_cinematic(&race_intro) || race_intro.flash_tail) race_intro_draw_flash(&rp,&quad,race_intro_flash(&race_intro,race_intro.tick));
+
         /* race banners: 3-2-1 countdown, then a finish banner + place pips */
         rhi_cmd_bind_pipeline(ovp->screen);   /* screen space, no depth test */
         rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f;
@@ -15331,6 +15349,7 @@ int main(int argc, char **argv) {
                in free-roam dress during a perfectly real armed event. */
             const WRace *wr = &world.city.race;
             int event_race = wr->active;
+            hs.style_enabled = event_race && ai_race && !g_net.on && wr->kind != N2_RACE_DRIFT;
             int outrun=-1;
             if(!event_race && !ai_race && outrun_slot>=0 && outrun_slot<nai &&
                traffic_routes[outrun_slot].racer) { /* a fallen rival is no longer present */
@@ -15465,6 +15484,7 @@ int main(int argc, char **argv) {
             hs.map_icons = hs.racing && !timed ? NULL : shop_icons; hs.map_icon_n = hs.racing && !timed ? 0 : shop_icon_n;
 
             gps_guide_hud(gps_guide, &hs);
+            if (gps_guide_connected_event(gps_guide, hs.racing || g_net.on)) audio_gps_connected();
             /* Context and sample inputs (hud_host.h). Free roam supplies the
                career/free-roam context and the career.h balance; messages and the
                tank stay absent unless --hud-preview supplies labelled samples. */

@@ -712,7 +712,7 @@ void main_menu_key(MainMenu *m, int key) {
     int selected = focused(m);
     if ((m->shown == MM_MAIN || m->shown == MM_CAREER || m->shown == MM_QR_MODE) &&
         selected >= 0 && (m->entry[selected].act == DO_NONE ||
-        (m->entry[selected].act == DO_QUICK && !qr_available(m)))) {
+        (m->shown == MM_QR_MODE && m->entry[selected].act == DO_QUICK && !qr_available(m)))) {   /* Free Run needs no race */
         gui_nav_notify(GUI_NAV_REFUSED); return;
     }
     gui_nav_notify(GUI_NAV_ACCEPT);

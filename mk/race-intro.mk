@@ -33,3 +33,18 @@ HDRS += src/host_hud_frame.h
 HDRS += src/host_countdown.h src/host_countdown_intro.h
 
 HDRS += src/host_event_filter.h
+
+HDRS += src/race_intro_host.h
+
+race-intro-variants-test: tools/race_intro_variants_test.c tools/nis_test_data.h src/race_intro.c src/race_intro.h src/nis_anim.c src/nis_flyover.c src/nis_char.c src/nis_skel.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/race_intro_variants_test.c src/race_intro.c src/nis_anim.c src/nis_flyover.c src/nis_char.c src/nis_skel.c -o build/race_intro_variants_test -lm -lz
+	./build/race_intro_variants_test
+	./build/race_intro_variants_test "$(DATA)"
+.PHONY: race-intro-variants-test
+
+race-intro-host-test: tools/race_intro_host_test.c src/race_intro_host.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/race_intro_host_test.c -o build/race_intro_host_test -lm
+	./build/race_intro_host_test
+.PHONY: race-intro-host-test
