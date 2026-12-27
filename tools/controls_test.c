@@ -251,14 +251,14 @@ static void test_pad_defaults(void) {
         for (int j = 20; j < 32; j++) CHECK(d.binding[j] == 0, "known device %s:%s binding[%d]", jstrv(c, "vid"), jstrv(c, "pid"), j);
     }
     /* the guid survives a reset to defaults */
-    CbPadInfo info = { 0, 0, 4, 0x3, 0 };
+    CbPadInfo info = { .buttons = 4, .axes_mask = 0x3 };
     StInputDevice d;
     memset(&d, 0, sizeof d);
     memset(d.guid, 0xAB, 16);
     cb_pad_defaults(&d, &info);
     CHECK(d.guid[0] == 0xAB && d.guid[15] == 0xAB, "defaults keep the guid");
     /* a device without axes keeps the open defaults and no assigned flag */
-    CbPadInfo noax = { 0, 0, 4, 0, 0 };
+    CbPadInfo noax = { .buttons = 4 };
     cb_pad_defaults(&d, &noax);
     CHECK(!d.assigned[0] && !d.assigned[3] && d.combined_mode == 1 && d.axis[3] == 4, "no axes: open defaults only");
     jfree(v);
