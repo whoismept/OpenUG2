@@ -3694,7 +3694,7 @@ static int n2_load_car_tex_from_slots(const unsigned char *d,long len,
             int w = rec[0x38] | rec[0x39] << 8, h = rec[0x3a] | rec[0x3b] << 8;
             uint32_t fmt = n2_u32(rec + 0x84);
             if (w >= 8 && h >= 8 && w <= 2048 && h <= 2048 &&
-                n2_u32(rec + 0x18) == key && rec[0] >= 'A' && rec[0] <= 'Z') {
+                n2_u32(rec + 0x18) == key && ((rec[0] >= 'A' && rec[0] <= 'Z') || (rec[0] >= '0' && rec[0] <= '9'))) {   /* 350Z_... */
                 long n = (long)w * h;
                 if (fmt == 0x31545844) {                         /* "DXT1" */
                     long blocks=(long)((w+3)/4)*((h+3)/4)*8;
@@ -3716,23 +3716,17 @@ static int n2_load_car_tex_from_slots(const unsigned char *d,long len,
                     memcpy(t->dxt, raw, t->dxtlen);
                     free(raw); return 1;
                 }
-                if (n + 144 <= dec) {
-                    /* palette indices (vinyls). The palette ships ALL-ZERO —
-                       the game recolors vinyls from the player's colours —
-                       so synthesize a dark cut-vinyl look: most-frequent
-                       index = transparent background. */
-                    long hist[256] = {0};
-                    for (long i = 0; i < n; i++) hist[raw[i]]++;
-                    int bg = 0;
-                    for (int i = 1; i < 256; i++) if (hist[i] > hist[bg]) bg = i;
+                /* Palette indices (vinyls): 256 B G R A colours follow the mip chain, where the record's two
+                   file offsets (+0x24 pixels, +0x28 palette) say. The byte count of the pixels ends 64 bytes
+                   earlier and reads as an all-zero palette. */
+                uint32_t pal = n2_u32(rec + 0x28) - n2_u32(rec + 0x24);
+                if (n + 144 <= dec && (long)pal >= n && (long)pal + 1024 + 144 <= dec) {
                     t->w = w; t->h = h;
                     t->rgb = (unsigned char *)malloc(n * 3);
                     t->alpha = (unsigned char *)malloc(n);
                     for (long i = 0; i < n; i++) {
-                        int ix = raw[i];
-                        unsigned char v = (unsigned char)(20 + (ix & 15) * 8);
-                        t->rgb[i*3] = v; t->rgb[i*3+1] = v; t->rgb[i*3+2] = v;
-                        t->alpha[i] = ix == bg ? 0 : 255;
+                        const unsigned char *c = raw + pal + 4 * raw[i];
+                        t->rgb[i*3] = c[2]; t->rgb[i*3+1] = c[1]; t->rgb[i*3+2] = c[0]; t->alpha[i] = c[3];
                     }
                     free(raw); return 1;
                 }
