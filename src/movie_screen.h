@@ -10,9 +10,14 @@ extern "C" {
 #endif
 
 typedef struct MovieScreen MovieScreen;
+/* Services input state before the movie consumes each event. */
+typedef void (*MsEventHandler)(void *user, const SDL_Event *event);
+void ms_set_event_handler(MsEventHandler handler, void *user);
 
 MovieScreen *ms_open(const char *dataroot, const char *name);
 void ms_close(MovieScreen *ms);
+/* Owns and closes ms, including NULL. Returns 0 on window close, otherwise 1. */
+int ms_play(MovieScreen *ms, SDL_AudioDeviceID device);
 const char *ms_name(const MovieScreen *ms);
 
 int ms_audio(MovieScreen *ms, SDL_AudioDeviceID adev);
