@@ -3,6 +3,7 @@
  * thread reads them — benign float races. */
 #ifndef OPENUG2_AUDIO_H
 #define OPENUG2_AUDIO_H
+#define AUDIO_DRIVING_SOUNDS 1
 
 #include <SDL.h>
 #include <stdint.h>
@@ -87,6 +88,8 @@ void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
 
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
+extern volatile float g_road_mps;   /* road sample pitch input */
+extern volatile int g_sfx_gear;    /* current gear for shift samples */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
 extern volatile float g_vol_master, g_vol_engine, g_vol_tire, g_vol_sfx;   /* the Audio options, 0..1 */
