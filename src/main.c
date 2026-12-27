@@ -208,7 +208,7 @@ static float g_run_left, g_run_far, g_run_goal[3], g_roam_seconds;   /* seconds 
 #define CHALLENGE_REACH_M 12.0f   /* within the authored square of the place, and the car's own length */
 static char g_mail_notice[96]; static Uint32 g_mail_notice_until;
 static ShopMail g_mail[CAREER_MESSAGES]; static uint32_t g_mail_hash[CAREER_MESSAGES]; static int g_mail_n;
-static char g_mail_from[CAREER_MESSAGES][64], g_mail_subject[CAREER_MESSAGES][96], g_mail_body[CAREER_MESSAGES][900];
+static char g_mail_from[CAREER_MESSAGES][64], g_mail_subject[CAREER_MESSAGES][96], g_mail_body[CAREER_MESSAGES][1280];
 static int career_flag(const Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_owns(c, k); }
 static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_grant(c, k); }
 static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
