@@ -449,10 +449,13 @@ static int shop_perf_price(const ShopPriceBook *b, int cat, int level) {
     return sum;
 }
 
-/* Level (0..7) of the first catalogue part of `type` named `name` (case-insensitive), or -1. */
-static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
-    const unsigned char *pool = NULL, *rec = NULL; long npool = 0, nrec = 0;
-    for (long p = 0; d && p + 8 <= len;) {   /* the catalogue container's two leaves */
+/* The part catalogue of GLOBALB (0x80034602). Rows (0x34604) of 14 bytes: u32 name hash, u8 type +4, level in the
+ * top three bits of +5, u16 name offset / 4 +8 into the pool (0x34606), u16 +10 index of its attributes in 0x3460C
+ * (0xffff none): there a count and that many u16 indices of (key hash, value) pairs in 0x34605. */
+typedef struct { const unsigned char *pool, *rec, *pair, *list; long npool, nrec, npair, nlist; } ShopCatalog;
+static int shop_catalog_open(const unsigned char *d, long len, ShopCatalog *c) {
+    memset(c, 0, sizeof *c);
+    for (long p = 0; d && p + 8 <= len;) {
         uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
         long s = p + 8, e = s + (long)size;
         if (e > len || e < s) break;
@@ -460,24 +463,75 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
             for (long q = s; q + 8 <= e;) {
                 uint32_t t2 = shop_rd_u32(d + q), z2 = shop_rd_u32(d + q + 4);
                 if (q + 8 + (long)z2 > e) break;
-                if (t2 == 0x34606u) { pool = d + q + 8; npool = z2; }
-                if (t2 == 0x34604u) { rec = d + q + 8; nrec = z2; }
+                if (t2 == 0x34606u) { c->pool = d + q + 8; c->npool = z2; }
+                if (t2 == 0x34604u) { c->rec = d + q + 8; c->nrec = z2; }
+                if (t2 == 0x34605u) { c->pair = d + q + 8; c->npair = z2; }
+                if (t2 == 0x3460Cu) { c->list = d + q + 8; c->nlist = z2; }
                 q += 8 + (long)z2;
             }
             break;
         }
         p = e;
     }
-    if (!pool || !rec || !name) return -1;
-    for (long r = 0; r + 14 <= nrec; r += 14) {
-        if (rec[r + 4] != type) continue;
-        long o = (long)(rec[r + 8] | rec[r + 9] << 8) * 4;
-        if (o >= npool) continue;
-        const char *s = (const char *)pool + o; size_t k = 0;
-        while (o + (long)k < npool && s[k] && name[k] && toupper((unsigned char)s[k]) == toupper((unsigned char)name[k])) k++;
-        if (o + (long)k < npool && !s[k] && !name[k]) return rec[r + 5] >> 5;
+    return c->pool && c->rec;
+}
+static const char *shop_catalog_name(const ShopCatalog *c, long row) {
+    long o = (long)(c->rec[row + 8] | c->rec[row + 9] << 8) * 4;
+    return o < c->npool && memchr(c->pool + o, 0, (size_t)(c->npool - o)) ? (const char *)c->pool + o : NULL;
+}
+static int shop_catalog_attribute(const ShopCatalog *c, long row, const char *key, uint32_t *value) {
+    long at = (long)(c->rec[row + 10] | c->rec[row + 11] << 8);
+    if (at == 0xffff || !c->pair || !c->list || 2 * at + 2 > c->nlist) return 0;
+    uint32_t want = shop_hash(key); int n = c->list[2 * at] | c->list[2 * at + 1] << 8;
+    for (int k = 1; k <= n && 2 * (at + k) + 2 <= c->nlist; k++) {
+        long p = 8L * (c->list[2 * (at + k)] | c->list[2 * (at + k) + 1] << 8);
+        if (p + 8 <= c->npair && shop_rd_u32(c->pair + p) == want) { *value = shop_rd_u32(c->pair + p + 4); return 1; }
+    }
+    return 0;
+}
+static int shop_catalog_level(const unsigned char *d, long len, int type, const char *name) {
+    ShopCatalog c;
+    if (!shop_catalog_open(d, len, &c) || !name) return -1;
+    for (long r = 0; r + 14 <= c.nrec; r += 14) {
+        const char *s = c.rec[r + 4] == type ? shop_catalog_name(&c, r) : NULL; size_t k = 0;
+        while (s && s[k] && name[k] && toupper((unsigned char)s[k]) == toupper((unsigned char)name[k])) k++;
+        if (s && !s[k] && !name[k]) return c.rec[r + 5] >> 5;
     }
     return -1;
+}
+/* A colour of the catalogue. Paints are type 48 with the finish as their brand attribute: GLOSS (60, level 1),
+ * METAL (60, level 2), PEARL (30, level 3), RIM (10 + 20 + 30 of levels 1 to 3), CALIPER, HOSE, MUFFLER; neon is
+ * type 54. RGB as stored, 0..255. */
+enum { SHOP_CAT_PAINT = 48, SHOP_CAT_NEON = 54 };
+typedef struct { uint32_t hash; char name[24]; int level; unsigned char rgb[3]; } ShopColour;
+static int shop_catalog_colour(const ShopCatalog *c, long row, ShopColour *out) {
+    uint32_t v[3]; const char *name = shop_catalog_name(c, row);
+    if (!shop_catalog_attribute(c, row, "RED", &v[0]) || !shop_catalog_attribute(c, row, "GREEN", &v[1]) ||
+        !shop_catalog_attribute(c, row, "BLUE", &v[2]) || v[0] > 255 || v[1] > 255 || v[2] > 255) return 0;
+    out->hash = shop_rd_u32(c->rec + row); out->level = c->rec[row + 5] >> 5;
+    size_t n = 0; for (; name && name[n] && n + 1 < sizeof out->name; n++) out->name[n] = name[n];
+    out->name[n] = 0;
+    for (int k = 0; k < 3; k++) out->rgb[k] = (unsigned char)v[k];
+    return 1;
+}
+/* The colours of one type and, with `brand`, one finish, in the order of the catalogue. Returns how many. */
+static int shop_catalog_colours(const unsigned char *d, long len, int type, const char *brand, ShopColour *out, int cap) {
+    ShopCatalog c; int n = 0;
+    if (!shop_catalog_open(d, len, &c)) return 0;
+    for (long r = 0; r + 14 <= c.nrec && n < cap; r += 14) {
+        uint32_t b = 0;
+        if (c.rec[r + 4] != type || (brand && (!shop_catalog_attribute(&c, r, "BRAND_NAME", &b) || b != shop_hash(brand)))) continue;
+        n += shop_catalog_colour(&c, r, &out[n]);
+    }
+    return n;
+}
+/* The colour with this name hash, as presets and car records refer to paints. */
+static int shop_catalog_find_colour(const unsigned char *d, long len, uint32_t hash, ShopColour *out) {
+    ShopCatalog c;
+    if (!hash || !shop_catalog_open(d, len, &c)) return 0;
+    for (long r = 0; r + 14 <= c.nrec; r += 14)
+        if (shop_rd_u32(c.rec + r) == hash && c.rec[r + 4] == SHOP_CAT_PAINT) return shop_catalog_colour(&c, r, out);
+    return 0;
 }
 
 /* ---- career progress and part unlocks (PROVENANCE SHOP-03) ---------------------------------- *
@@ -505,6 +559,7 @@ typedef struct {
     int mode;            /* +15: 0 circuit (URL and SUV too), 1 sprint, 2 street X, 3 GPS, 4 drag, 5 drift */
     int hidden, suv;     /* +127 not on the map; +13 an SUV race */
     int backward[4], laps[4];   /* each stage's direction (low bit of +26) and lap field (+27) */
+    uint32_t place;             /* +40: name of its trigger in the city's PathsFreeRoam.bin */
 } ShopCareerEvent;
 typedef struct { uint32_t hash; int type, stage; } ShopWorldShop;
 typedef struct {
@@ -547,7 +602,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 long o = b[0] | b[1] << 8; size_t k = 0;
                 while (o + (long)k < npool && pool[o + k] && k + 1 < sizeof x->name) { x->name[k] = (char)pool[o + k]; k++; }
                 x->name[k] = 0;
-                x->hash = shop_rd_u32(b + 8); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
+                x->hash = shop_rd_u32(b + 8); x->place = shop_rd_u32(b + 40); x->stage = b[55]; x->cond = b[12]; memcpy(x->param, b + 16, 4);
                 x->kind = strstr(x->name, "_URL_") ? SHOP_RACE_URL : strstr(x->name, "_SPON_") ? SHOP_RACE_SPONSOR : SHOP_RACE_REGULAR;
                 int nst = b[126] >= 1 && b[126] <= 4 ? b[126] : 4;
                 for (int t = 0; t < nst; t++) {
@@ -671,23 +726,50 @@ static int shop_mode_cap_column(int mode) {
     static const int col[6] = { 0, 4, 2, -1, 1, 3 };
     return mode >= 0 && mode < 6 ? col[mode] : -1;
 }
-/* The career races offered now: open, not yet won, not GPS errands, forward first stage when
-   `forward_only`, at most the stage's cap per mode (taken in table order, earlier stages first).
-   Writes event indices; returns how many. */
+/* The career races offered now: open, not yet won, not GPS errands, one at a place, at most the stage's
+   cap per mode (taken in table order, earlier stages first). Writes event indices; returns how many. */
 static int shop_career_offers(const ShopCareer *c, const ShopProgress *g, int (*won)(uint32_t, void *), void *ctx,
-                              int forward_only, int *out, int cap_out) {
+                              int *out, int cap_out) {
     int n = 0, used[5] = {0};
     for (int s = 1; c && g && s <= g->stage; s++)
         for (int i = 0; i < c->nev && n < cap_out; i++) {
             const ShopCareerEvent *x = &c->ev[i];
             int col = shop_mode_cap_column(x->mode);
-            if (x->stage != s || col < 0 || !x->ntrack || (forward_only && x->backward[0])) continue;
+            if (x->stage != s || col < 0 || !x->ntrack) continue;
             if ((won && won(x->hash, ctx)) || !shop_event_open(c, x, g, won, ctx)) continue;
             int limit = c->cap[g->stage][col] > 0 ? c->cap[g->stage][col] : 1;
             if (used[col] >= limit) continue;
+            int taken = 0; for (int k = 0; k < n; k++) taken |= x->place && c->ev[out[k]].place == x->place;
+            if (taken) continue;   /* half the places serve two or more events in turn */
             used[col]++; out[n++] = i;
         }
     return n;
+}
+/* Where a career event waits in the city: a trigger of TRACKS/ROUTES<region>/PathsFreeRoam.bin (container
+   0x80034147, chunk 0x3414A, 0x11 filler; records of +66 u16 bytes: type +0, centre +4/+8/+20, name +48, a
+   whole-metre point on the road beside it +52..+60, corner count +64, corners from +68). Type 13 is a race's,
+   14 a shop's: the shops' own markers stand on the centres of theirs. Returns 1, the centre and the road point. */
+static int shop_event_place(const unsigned char *d, long len, uint32_t name, float xyz[3], float road[2]) {
+    for (long p = 0; d && name && p + 8 <= len;) {
+        uint32_t tag = shop_rd_u32(d + p), size = shop_rd_u32(d + p + 4);
+        long s = p + 8, e = s + (long)size;
+        if (e > len || e < s) break;
+        if (tag == 0x80034147u) { p = s; continue; }
+        if (tag == 0x3414Au) {
+            long r = s;
+            while (r < e && d[r] == 0x11) r++;
+            for (long step; r + 68 <= e; r += step) {
+                step = d[r + 66] | d[r + 67] << 8;
+                if (step < 68 || r + step > e) break;
+                if (shop_rd_u32(d + r) != 13 || shop_rd_u32(d + r + 48) != name) continue;
+                xyz[0] = shop_rd_f32(d + r + 4); xyz[1] = shop_rd_f32(d + r + 8); xyz[2] = shop_rd_f32(d + r + 20);
+                road[0] = (float)(int32_t)shop_rd_u32(d + r + 52); road[1] = (float)(int32_t)shop_rd_u32(d + r + 56);
+                return isfinite(xyz[0]) && isfinite(xyz[1]) && isfinite(xyz[2]);
+            }
+        }
+        p = e;
+    }
+    return 0;
 }
 /* Start line of a track from a TRACKS/ROUTES<region>/TrackPosMarkersAll.bin buffer: chunk 0x34146,
    0x11 filler, 48-byte markers (name hash +8, xyz +16/+20/+24, track +36); ForwardStartLine or
