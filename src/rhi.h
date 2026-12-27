@@ -474,9 +474,9 @@ void rhi_viewport(int32_t viewport[4]);
  * equation, the array-buffer and element-buffer bindings, which vertex
  * attribute arrays are enabled, and the pointer description (size, type,
  * normalization, stride, offset, source buffer) of attributes
- * 0..RHI_MAX_VERTEX_ATTRIBS-1. GL also preserves logical vertex/index
- * buffers and vertex offsets used by the next draw. Helpers
- * that bind their own pipelines save it on entry and restore it on exit, so
+ * 0..RHI_MAX_VERTEX_ATTRIBS-1. GL also preserves pending vertex/index bindings
+ * and stream offsets. Helpers that bind their own pipelines save it on entry
+ * and restore it on exit, so
  * callers that still draw with ambient state (HUD, frontend, debug UI) get
  * theirs back. Restore sends only what differs. Not included: stencil
  * functions and the cull face (set by every pipeline that uses them), the

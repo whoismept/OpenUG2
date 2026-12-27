@@ -4882,6 +4882,7 @@ int main(int argc, char **argv) {
     if (video_driver && (!strcmp(video_driver, "offscreen") || !strcmp(video_driver, "dummy")))
         window_flags &= ~(uint32_t)SDL_WINDOW_VULKAN;
 #endif
+    SpeedBlur speed_blur = {0};
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
@@ -4892,7 +4893,6 @@ int main(int argc, char **argv) {
     { RhiDeviceDesc dev = { RHI_BACKEND_DEFAULT,
                             shot || ai_drive_audit || !vsync_saved() ? 0u : (uint32_t)RHI_DEVICE_VSYNC, win };
       if (rhi_device_create(&dev) != RHI_OK) return 1; }
-    SpeedBlur speed_blur = {0};
     const RhiCaps *caps = rhi_caps();
     printf("anti-aliasing: %d sample(s) per pixel (most %d)\n", samples > caps->max_samples ? caps->max_samples : samples > 1 ? samples : 1, caps->max_samples);
     { int32_t dw,dh; const int32_t *limit = caps->max_viewport;
