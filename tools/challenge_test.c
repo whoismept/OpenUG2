@@ -49,6 +49,13 @@ int main(int argc, char **argv) {
     challenge_time(105, t, sizeof t); CHECK(!strcmp(t, "1:45 minutes"), "%s", t); challenge_time(120, t, sizeof t); CHECK(!strcmp(t, "2 minutes"), "%s", t);
     challenge_fill("You've got %s, %d%% sure", "2 minutes", t, sizeof t); CHECK(!strcmp(t, "You've got 2 minutes, %d%% sure"), "%s", t);
     challenge_fill("%s", "%n%n%s", t, sizeof t); CHECK(!strcmp(t, "%n%n%s"), "a word is not a format"); challenge_fill("no slot", "x", t, 5); CHECK(!strcmp(t, "no s"), "cut to fit: %s", t);
+    {   /* a cover's two printed layers, by the magazine's title key */
+        unsigned char m[8 + 112] = { 0 }; uint32_t v[2] = { 0x30231u, 112 }; memcpy(m, v, 8);
+        for (int k = 0; k < 28; k++) { uint32_t x = 1000u + (uint32_t)k; memcpy(m + 8 + 4 * k, &x, 4); }
+        CHECK(challenge_cover(m, sizeof m, 1000, 0) == 1006 && challenge_cover(m, sizeof m, 1000, 1) == 1007, "a street cover's layers");
+        CHECK(challenge_cover(m, sizeof m, 5, 0) == 0 && challenge_cover(m, 20, 1000, 0) == 0 && challenge_cover(NULL, 0, 1000, 0) == 0, "no such magazine, a cut file, no file");
+        v[0] = 0x30230u; memcpy(m, v, 4); CHECK(challenge_cover(m, sizeof m, 1000, 0) == 1011, "a front end cover's layer");
+    }
     if (argc > 1 && argv[1][0]) {
         char path[1024]; long len = 0, nplace = 0; int fps = 0;
         snprintf(path, sizeof path, "%s/GLOBAL/GLOBALB.BUN", argv[1]); unsigned char *glob = n2_read_file(path, &len);
@@ -60,6 +67,14 @@ int main(int argc, char **argv) {
             CHECK(ok, "%s: no star or no destination in the city", c->name);
             float kmh = hypotf(b[0] - a[0], b[1] - a[1]) / (float)c->seconds * 3.6f; fps++;
             CHECK(ok && kmh > 10 && kmh < 200, "%s: %.0f km/h as the crow flies", c->name, kmh);
+        }
+        for (int i = 0; i < d.n; i++) if (d.c[i].type == CHALLENGE_SHOWCASE) {
+            uint32_t art = 0;
+            for (int k = 0; k < 2 && !art; k++) {
+                long nt = 0; snprintf(path, sizeof path, "%s/FRONTEND/MAGAZINES_%s.BIN", argv[1], k ? "FRONTEND" : "SHOWCASE");
+                unsigned char *t2 = n2_read_file(path, &nt); art = challenge_cover(t2, nt, d.c[i].title, 0); free(t2);
+            }
+            CHECK(art, "%s: no cover picture", d.c[i].name);
         }
         printf("challenge_test: %d shipped drives checked\n", fps); free(glob); free(city);
     }
