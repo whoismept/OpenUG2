@@ -25,6 +25,7 @@
 #include <limits.h>
 #include <SDL.h>
 
+#include "mix_levels.h"
 #include "nfsu2.h"
 #include "car_mod.h"
 #include "render.h"
@@ -38,7 +39,6 @@
 #include "tire_marks_drive.h"
 #include "ai.h"
 #include "audio.h"
-#include "mix_levels.h"
 #include "resource.h"
 #include "world.h"
 #include "world_resident.h"
@@ -8147,9 +8147,9 @@ int main(int argc, char **argv) {
              * anyway the game resumes. */
             else if (pause_action != FE_ACTION_RESUME)
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
+            audio_pause(adev, 0);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            audio_pause(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
