@@ -12,3 +12,9 @@ postrace-check: build/postrace_check
 	./build/postrace_check
 	./build/postrace_check "$(DATA)"
 .PHONY: postrace-test postrace-check
+
+HDRS += src/host_event_filter.h
+
+HDRS += src/host_hud_frame.h
+
+HDRS += src/host_finish_policy.h src/host_return_policy.h src/postrace_return_policy.h
