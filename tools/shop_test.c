@@ -326,6 +326,9 @@ int main(int argc, char **argv) {
         {   /* the last event of stage 2 begins backward: it has to be offered like any other */
             g.stage = 2; nwon = 0; c.ev[1].backward[0] = 1; c.cap[2][0] = 3;
             int out[4], n = shop_career_offers(&c, &g, test_won, NULL, out, 4), seen = 0;
+            CHECK(n == 2, "no sponsor signed: its race is not offered");
+            for (int s = 0; s < 8; s++) { g.signed_on[s] = 1; for (int k = 0; k < 3; k++) g.sponsor_ev[s][k] = k; }
+            n = shop_career_offers(&c, &g, test_won, NULL, out, 4);
             for (int i = 0; i < n; i++) seen |= out[i] == 1;
             CHECK(n == 3 && seen, "a race that starts backward is offered");
         }
