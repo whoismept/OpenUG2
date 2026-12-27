@@ -779,6 +779,23 @@ int texture_record_tests(void) {
     printf("\n  T texture-record decode: authored format/draw-mode bytes\n");
     texture_record_rejection_tests();
 
+    /* The hash table in front of the records can look like a name; the record leaf says where they are. */
+    {
+        unsigned char b[8 + 32 + 8 + 2 * 0x7c] = {0}; uint32_t w;
+        w = 0x33310002u; memcpy(b, &w, 4); w = 32; memcpy(b + 4, &w, 4);
+        b[8 + 31] = 'A';                                  /* 24 bytes on: a zero, as after a name */
+        w = 0x33310004u; memcpy(b + 40, &w, 4); w = 2 * 0x7c; memcpy(b + 44, &w, 4);
+        for (int k = 0; k < 2; k++) {
+            unsigned char *r = b + 48 + k * 0x7c; memcpy(r + 0x0c, k ? "SECOND" : "FIRST", 6);
+            w = 0x7000u + (uint32_t)k; memcpy(r + 0x24, &w, 4);
+        }
+        N2TpkBlk blk = {.hbeg = 0, .hsize = sizeof b}; N2Tpk pack = {.blk = &blk, .nblk = 1};
+        uint32_t keys[4] = {0};
+        chk("every record of the leaf is listed, the first included",
+            n2_tpk_keys(b, pack, keys, 4) == 2 && keys[0] == 0x7000u && keys[1] == 0x7001u);
+        chk("and no more than asked for", n2_tpk_keys(b, pack, keys, 1) == 1);
+    }
+
     /* Digit-leading names are valid HUD texture records, not padding. Cover
        enumeration and decoding with synthetic BGRA palettes and pixel indices. */
     for (int digit = 0; digit < 10; ++digit) {
