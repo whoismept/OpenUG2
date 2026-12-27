@@ -58,6 +58,7 @@ static const OmText t_map[3] = { { OM_KEY_OFF, "Off" }, { 0xF75595F2u, "Static" 
 static const OmText t_camera[4] = { { 0xC3E9AE58u, "Bumper" }, { 0x414F19D7u, "Hood" }, { 0x5AE3441Fu, "Close" }, { 0x1EA4CEC2u, "Far" } };
 #define VOLUME_STEPS 21          /* 0.0 .. 1.0 in steps of 0.05 */
 static const OmField k_field[] = {
+    { OM_SCREEN_PLAYER, 0xD31407E7u, "Transmission", offsetof(StProfile, player[0].transmission), t_transmission, 2 },
     { OM_SCREEN_AUDIO, 0x26782C3Eu, "Master Volume", offsetof(StProfile, audio.master), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xFD487543u, "Sound Effects Volume", offsetof(StProfile, audio.sfx), NULL, VOLUME_STEPS },
     { OM_SCREEN_AUDIO, 0xA2B1F888u, "Engine Volume", offsetof(StProfile, audio.engine), NULL, VOLUME_STEPS },
@@ -65,7 +66,6 @@ static const OmField k_field[] = {
     { OM_SCREEN_GAMEPLAY, 0xF86A6272u, "Speedometer Units", offsetof(StProfile, gameplay.speedo_units), t_units, 2 },
     { OM_SCREEN_GAMEPLAY, 0x9FA5EC9Eu, "Race Map Mode", offsetof(StProfile, gameplay.race_map_mode), t_map, 3 },
     { OM_SCREEN_GAMEPLAY, 0xC6269082u, "Explore Map Mode", offsetof(StProfile, gameplay.explore_map_mode), t_map, 3 },
-    { OM_SCREEN_PLAYER, 0xD31407E7u, "Transmission", offsetof(StProfile, player[0].transmission), t_transmission, 2 },
     { OM_SCREEN_PLAYER, 0xAC148579u, "Gauges", offsetof(StProfile, player[0].gauges), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },
