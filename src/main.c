@@ -43,6 +43,7 @@
 #include "world_resident.h"
 #include "world_mesh.h"   /* F3 prelight/normal/wireframe debug pipeline */
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
+#include "host_hud_frame.h"
 #include "hud_race.h"
 #include "gps_guide.h"
 #include "gps_marker.h"
@@ -7596,6 +7597,7 @@ int main(int argc, char **argv) {
     int camera_history_mode=-1;
     int heat_ticks=0,heat_running=0;
     char heat_context[160]={0};
+    HostHudFrame hud_frame = {0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
@@ -8307,9 +8309,9 @@ int main(int argc, char **argv) {
                     fprintf(stderr, "track switch failed for %s; keeping %s\n",
                             next_track, trackname);
                 } else {
-                    gps_guide_cancel(gps_guide, &g_dbg);
                     WorldCity old_city = world.city;
                     WorldResident *old_resident = NULL;
+                    gps_guide_cancel(gps_guide, &g_dbg);
                     world_resident_activate(&active_resident, &next_resident);
                     old_resident = next_resident;
                     world.neighborhood = active_resident->world;
@@ -9025,6 +9027,7 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
@@ -9370,7 +9373,6 @@ int main(int argc, char **argv) {
             }
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
-                gps_guide_cancel(gps_guide, &g_dbg);
                 career_new(&career);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
@@ -9380,6 +9382,7 @@ int main(int argc, char **argv) {
                     if (loan_car >= 0) snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR);
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
                 g_offer_dirty = 1; g_career_race_ev = -1;
+                gps_guide_cancel(gps_guide, &g_dbg);
                 menu_stock_pending = 1;   /* the car goes back to stock */
                 if (strcmp(trackname, boot_track)) {   /* the city it started in */
                     for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], boot_track)) pending_track = k;
@@ -13159,6 +13162,8 @@ int main(int argc, char **argv) {
             g_dbg.zone_count = world.city.ndist;
         }
 
+        GpsHudContext gps_hud = {&gps_marker, &gps_marker_tried, dataroot, MVP, passmode==0};
+        hud_frame.prepare = gps_hud_frame_prepare; hud_frame.prepare_user = &gps_hud;
         if (hud && hud_dest_set) {      /* one-shot, same request a click makes */
             hud_dest_set = 0;
             g_dbg.gps_want_x = hud_dest[0]; g_dbg.gps_want_y = hud_dest[1];
@@ -13359,11 +13364,7 @@ int main(int argc, char **argv) {
                 hud_host_preview_apply(&hs, hud_preview_tank);
             }
             hud_last_state = hs;
-            if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) {
-                gps_marker_hud(&gps_marker,&gps_marker_tried,dataroot,MVP,
-                    passmode==0,&hs);
-                hud_draw(hud, &rp, &quad, &hs, W, H);
-            }
+            if (!frame_policy.hud_blocked && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) host_hud_draw(&hud_frame, hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
@@ -14279,10 +14280,10 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
     pause_menu_destroy(pause_menu);
     if (opt_store_open) st_reg_close(&opt_store);
+    gps_guide_free(gps_guide); gps_marker_free(gps_marker);
 #ifdef DEBUG_UI
     dbgui_shutdown();
 #endif
-    gps_guide_free(gps_guide); gps_marker_free(gps_marker);
     hud_free(&hud);        /* releases its textures; safe when never created */
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);

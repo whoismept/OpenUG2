@@ -378,6 +378,18 @@ static void gps_marker_hud(GpsMarker **marker,int *tried,const char *root,
     s->nav_marker_3d=gps_marker_draw(*marker,mvp,s->nav_bearing);
 }
 
+typedef struct {
+    GpsMarker **marker;
+    int *tried;
+    const char *root;
+    const float *mvp;
+    int show;
+} GpsHudContext;
+static void gps_hud_frame_prepare(void *user, HudState *state) {
+    GpsHudContext *c = user;
+    gps_marker_hud(c->marker, c->tried, c->root, c->mvp, c->show, state);
+}
+
 #endif /* GPS_MARKER_NO_GPU */
 
 #endif /* OPENUG2_GPS_MARKER_H */

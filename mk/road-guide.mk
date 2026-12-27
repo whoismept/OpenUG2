@@ -35,3 +35,5 @@ gps-route-bench: tools/gps_route_bench.c src/gps_retail.c src/road_sectors.c src
 	@./build/gps_route_bench; status=$$?; if [ $$status -ne 77 ]; then exit $$status; fi
 
 .PHONY: gps-marker-render-test gps-retail-goal-test gps-route-test gps-marker-test gps-guide-test gps-route-bench
+
+HDRS += src/host_hud_frame.h
