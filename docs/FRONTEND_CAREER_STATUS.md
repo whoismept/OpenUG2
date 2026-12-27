@@ -238,7 +238,7 @@ signing and for URL wins, and picks three of the stage's sponsor races
 (PROVENANCE CAR-12).
 
 Still open: the rest of the opening (the airport start, the garage and the
-first races as authored events), taking the cover's photo, DVD covers, profiles, and the
+first races as authored events), setting up a cover's picture, DVD covers, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories
