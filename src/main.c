@@ -238,22 +238,25 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
     static const char *const icon[N2_PART_COUNT] = {
         "VISUAL_PART_FRONT_BUMPE", "VISUAL_PART_REAR_BUMPER", "VISUAL_PART_SIDE_SKIRT", "VISUAL_PART_HOOD",
         "VISUAL_PART_HEAD_LIGHTS", "VISUAL_PART_TAIL_LIGHTS", "VISUAL_PART_HOOD", "VISUAL_PART_TRUNK_AUDIO",
-        "VISUAL_PART_SPOILER", "VISUAL_PART_MUFFLERTIP", "VISUAL_PART_ROOF_SCOOP" };
+        "VISUAL_PART_SPOILER", "VISUAL_PART_MUFFLERTIP", "VISUAL_PART_ROOF_SCOOP", "VISUAL_PART_BODY" };
     char title[40]; snprintf(title, sizeof title, "%s", n2_part_labels[p]);
     shop_menu_category(m, title);
     shop_set_icon(m->cat[m->ncat - 1].icon, icon[p]);
     static const int cam[N2_PART_COUNT] = { SCAM_FRONT_BUMPER, SCAM_REAR_BUMPER, SCAM_SKIRT, SCAM_HOOD, SCAM_HEADLIGHT,
-        SCAM_BRAKELIGHT, SCAM_ENGINE, SCAM_TRUNK_AUDIO, SCAM_SPOILER, SCAM_EXHAUST, SCAM_ROOF };   /* SHOP-12 */
+        SCAM_BRAKELIGHT, SCAM_ENGINE, SCAM_TRUNK_AUDIO, SCAM_SPOILER, SCAM_EXHAUST, SCAM_ROOF, SCAM_WIDE_BODY };   /* SHOP-12 */
     m->cat[m->ncat - 1].cam = cam[p];
     const N2PartMenu *menu = g_dbg.mod_parts + p;
     for (int i = 0; i < menu->count; i++) {
         int v = menu->options[i].value; char key[48] = "";
         int stock = !v || !strncasecmp(menu->options[i].label, "stock", 5);
         if (!stock) snprintf(key, sizeof key, "%s/PART/%d/%d", car, p, v);
-        static const int group[N2_PART_COUNT] = { 18, 17, 16, 11, 15, 14, -1, 30, 12, 21, 20 };   /* retail price groups */
+        static const int group[N2_PART_COUNT] = { 18, 17, 16, 11, 15, 14, -1, 30, 12, 21, 20, -1 };   /* retail price groups */
         ShopItem *it = shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v,
-                       stock ? 0 : group[p] >= 0 ? shop_group_l1(group[p], shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
+                       stock || p == N2_PART_WIDE ? 0 : group[p] >= 0 ? shop_group_l1(group[p], shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
         shop_lock(it, group[p], 1);
+        if (it && p == N2_PART_WIDE && !stock && !g_unlock_all && g_shop_career && !career_owns(g_shop_career, it->key)) {
+            it->locked = 1; snprintf(it->why, sizeof it->why, "Win 11 outruns in stage 5");   /* a unique reward, never on sale */
+        }
     }
 }
 static unsigned char *load_global_car_data(const char *root, long *len);
@@ -1094,14 +1097,17 @@ static int load_rim_style(const unsigned char *wldata, long wllen,
     N2CarConfig wcfg = {.hood_style=style,.wheel_style_id=style};   /* STYLEnn selects the rim */
     int n = n2_load_car(wldata, wllen, lib, wkeys, nwkeys, &wcfg);
     if (n <= 0) goto failed;
-    n = n2_rim_select_tier(lib);
+    n = n2_rim_select_size(wldata, lib, fitR);
     if (n <= 0) goto failed;
     if (lib->meshes[0].vkind != 2 || lib->meshes[0].vnum != style) goto failed;
     for (int i=0;i<n;i++) n2_prepare_wheel_mesh(&lib->meshes[i]);
     int triangles=0;
     for (int i=0;i<n;i++) triangles+=lib->meshes[i].nidx/3;
-    printf("  rim tier: %u, %d slices, %d source triangles per hub\n",
-           lib->meshes[0].tierid,n,triangles);
+    char size_name[64]="";
+    if(lib->meshes[0].car_source)n2_car_mesh_name(wldata,lib->meshes[0].car_source,
+        lib->meshes[0].car_source+n2_u32(wldata+lib->meshes[0].car_source-4),size_name);
+    printf("  rim tier: %u %s, %d slices, %d source triangles per hub\n",
+           lib->meshes[0].tierid,size_name,n,triangles);
     for (int i=0;i<n;i++) n2_open_wheel_backing(lib,i);
     /* Fit the selected library size to THIS car's wheel. Scale every rim
        submesh (they share the origin) to the car's stock-wheel radius fitR,
@@ -1295,7 +1301,10 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
         candidate->nkeys+=n2_tpk_keys(candidate->globaldata,candidate->globaltpk,
                                       candidate->keys+candidate->nkeys,2048-candidate->nkeys);
     candidate->config.body_kit = 0;
-    if (g_visual_parts) for (int p = 0; p < N2_PART_SPOILER; p++) candidate->config.parts[p] = g_visual_parts[p];
+    if (g_visual_parts) {
+        for (int p = 0; p < N2_PART_SPOILER; p++) candidate->config.parts[p] = g_visual_parts[p];
+        candidate->config.parts[N2_PART_WIDE] = g_visual_parts[N2_PART_WIDE];
+    }
     n2_car_skin_use(name, candidate->texdata, candidate->texlen);
     if (!candidate->data || candidate->len <= 0 ||
         n2_load_car_colored(candidate->data, candidate->len, &candidate->scene,
@@ -1305,8 +1314,8 @@ static int prepare_car_switch(CarSwitchCandidate *candidate,
         !car_body_metrics(&candidate->scene, candidate->bb, candidate->bloom)) {
         car_switch_release(candidate); return 0;
     }
-    if (g_visual_parts && g_visual_parts[N2_PART_SPOILER])   /* after the measurements: a wing is no part of the body's size */
-        n2_mod_attach(dataroot, candidate->data, candidate->len, N2_PART_SPOILER, g_visual_parts[N2_PART_SPOILER], &candidate->scene);
+    for (int p = N2_PART_SPOILER; g_visual_parts && p <= N2_PART_SCOOP; p++)   /* after the measurements: a wing is no part of the body's size */
+        if (g_visual_parts[p]) n2_mod_attach(dataroot, candidate->data, candidate->len, p, g_visual_parts[p], &candidate->scene);
     candidate->nmesh = candidate->scene.count;
     candidate->stock_wheel = n2_car_prepare_wheels(&candidate->scene);
     candidate->gpu = upload_scene(&candidate->scene);
@@ -1681,6 +1690,10 @@ static int prepare_body_kit(BodyKitCandidate *kit,
     for(int i=0;i<active->count;i++) {
         const N2Mesh*m=&active->meshes[i];
         if(!m->famkey || ((m->vkind==1 || m->vkind==2) && m->vnum!=0))continue;
+        if(config->parts[N2_PART_WIDE] && m->car_source) {   /* these are in the wide body */
+            char name[64];n2_car_mesh_name(data,m->car_source,m->car_source+n2_u32(data+m->car_source-4),name);
+            if(n2_wide_covers(name))continue;
+        }
         int found=0;
         for(int j=0;j<kit->scene.count;j++) {
             const N2Mesh *candidate=kit->scene.meshes+j;
@@ -1699,7 +1712,7 @@ static int prepare_body_kit(BodyKitCandidate *kit,
         for(int j=0;j<kit->ntextures;j++)if(kit->keys[j]==tk)seen=1;
         if(seen)continue;
         N2Tex t={0};int loaded=texdata && n2_load_car_tex_by_key(texdata,texlen,tk,&t);
-        if(!loaded && tk==N2_TEX_LICENSEPLATE) {
+        if(!loaded) {   /* the plate, and the carbon fibre of wide bodies */
             long bytes=0;unsigned char *global=load_global_car_data(dataroot,&bytes);
             if(global) {
                 N2Tpk tpk=n2_tpk_open(global,bytes);
@@ -2941,18 +2954,20 @@ static int vinyl_texture(const unsigned char *data,long len,const char *name,uin
 /* The preset cars of GLOBALB (0x30220, 824-byte records: car folder +8, name +40, then the name hashes of the parts
    fitted), by the hash of their name: Rachel's DDAY_PLAYER_CAR, and the rivals CALEB_GTO, NIKKI_MUSTANGGT, TOM_G35 ... */
 typedef struct { char car[33]; uint32_t paint, vinyl, colour[3]; int parts[N2_PART_COUNT]; char rim[24]; int rim_style; } PresetCar;
-/* Its body parts and rims, from the names the hashes can only be of: <car>_KITnn_..., <car>_STYLEnn_...,
-   SPOILER_STYLEnn, <brand>_STYLEnn_<inch>_<width>. Wide bodies, exhausts and roof scoops are left out. */
+/* Its body parts and rims, from the names the hashes can only be of: <car>_KITnn_..., <car>_KITWnn_BODY, <car>_STYLEnn_...,
+   SPOILER_, EXHAUST_ and ROOF_STYLEnn, <brand>_STYLEnn_<inch>_<width>. ROOF_STYLE00 is none. */
 static void preset_parts(const unsigned char *slot,PresetCar *out) {
     static const struct { int slot,part,kind; const char *form; } part[]={
         {2,N2_PART_FRONT,1,"%s_KIT%02d_FRONT_BUMPER"},{3,N2_PART_REAR,1,"%s_KIT%02d_REAR_BUMPER"},{12,N2_PART_SKIRT,1,"%s_KIT%02d_SKIRT"},
         {10,N2_PART_HOOD,2,"%s_STYLE%02d_HOOD"},{10,N2_PART_HOOD,2,"%s_STYLE%02d_HOOD_CF"},{15,N2_PART_HEADLIGHT,2,"%s_STYLE%02d_HEADLIGHT"},
-        {16,N2_PART_TAILLIGHT,2,"%s_STYLE%02d_BRAKELIGHT"},{13,N2_PART_SPOILER,3,""} };
+        {16,N2_PART_TAILLIGHT,2,"%s_STYLE%02d_BRAKELIGHT"},{7,N2_PART_WIDE,1,"%s_KITW%02d_BODY"},{13,N2_PART_SPOILER,1000,"SPOILER_STYLE%02d"},
+        {17,N2_PART_EXHAUST,4000,"EXHAUST_STYLE%02d_LEVEL1"},{8,N2_PART_SCOOP,5000,"ROOF_STYLE%02d"},{8,N2_PART_SCOOP,5100,"ROOF_STYLE%02d_DUAL"},
+        {8,N2_PART_SCOOP,5200,"ROOF_STYLE%02d_OFFSET"} };
     char name[64];
     for(int p=0;p<(int)(sizeof part/sizeof *part);p++)for(int n=1;n<60;n++) {
-        if(part[p].kind==3)snprintf(name,sizeof name,"SPOILER_STYLE%02d",n);else snprintf(name,sizeof name,part[p].form,out->car,n);
+        if(part[p].kind>=1000)snprintf(name,sizeof name,part[p].form,n);else snprintf(name,sizeof name,part[p].form,out->car,n);
         if(shop_hash(name)!=n2_u32(slot+4*part[p].slot))continue;
-        out->parts[part[p].part]=part[p].kind==3?1000+n:(part[p].kind-1)*100+n+1;break;
+        out->parts[part[p].part]=part[p].kind>=1000?part[p].kind+n:(part[p].kind-1)*100+n+1;break;
     }
     static const char *const brand[]={"5ZIGEN","ADVAN","AVUS","BBS","DAVIN","DONZ","ENKEI","FOXX","GIANELLE","GIOVANNA","KAIZER","KONIG","LEXANI",
         "LOWENHART","MOMO","NFSU","OASIS","OZ","RACINGHART","ROTA","SPINNER","VOLK","WELDWHEEL","WORK"};
@@ -3074,7 +3089,7 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
     }
 }
 
-/* Rachel's 350Z as its preset has it: green, with her design, tint, parts and rims; its wide body is not fitted. */
+/* Rachel's 350Z as its preset has it: green, with her design, tint, wide body, parts and rims. */
 static void loan_car_look(const char *dataroot,Garage *g) {
     PresetCar preset;ShopColour paint;GarageFit *f;
     shop_prices_load(dataroot);
@@ -8795,10 +8810,14 @@ int main(int argc, char **argv) {
                     if(modification[part].options[i].value==value)found=1;
                 if(!found)error="That part is not available for this car.";
                 else next.parts[part]=value;
+                if(carcfg.parts[N2_PART_WIDE] && (part==N2_PART_FRONT || part==N2_PART_REAR || part==N2_PART_SKIRT))   /* the original's words */
+                    error="You must remove your wide body kit before you can install these parts.";
             } else {
                 cursor=-1;
                 for(int i=0;i<nkit_ids;i++)if(kit_ids[i]==requested)cursor=i;
                 if(cursor<0)error="That kit is not available for this car.";
+                else if(requested && carcfg.parts[N2_PART_WIDE])
+                    error="You must remove your wide body kit before you can install these parts.";
                 next.body_kit=requested;
                 for(int p=0;p<N2_PART_SPOILER;p++)
                     if(p!=N2_PART_AUDIO && p!=N2_PART_ENGINE)next.parts[p]=0;
