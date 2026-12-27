@@ -1,6 +1,6 @@
 /* controls_sdl_test -- the SDL side of the Controls feature (src/controls_sdl.c) against an SDL virtual
  * joystick: device discovery and defaults, frame samples for the capture, the driving lookups, and
- * persistence across cx_shutdown/cx_init. Headless (joystick subsystem only). If this SDL has no virtual
+ * persistence across cx_shutdown/cx_init. Headless (controller and joystick subsystems only). If this SDL has no virtual
  * joystick support the test skips. User directories are redirected to build/controls_sdl_tmp.
  * Exit code is nonzero if any check fails. */
 #include <stdio.h>
@@ -28,12 +28,110 @@ static int find_virtual(const CxInput *c) {
     return -1;
 }
 
+/* Real SDL mapping and event translation, including paired joystick/controller events. */
+static void mapped_frame(CxInput *c, int pad, int axis, Sint16 value, uint32_t expected,
+                         int left, int right) {
+    CHECK(SDL_JoystickSetVirtualAxis(c->joy[pad], axis, value) == 0, "set mapped axis");
+    SDL_GameControllerUpdate();
+    SDL_Event e;
+    uint32_t edges = 0;
+    int counts[2] = {0, 0}, raw_events = 0, mapped_events = 0;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_JOYAXISMOTION && e.jaxis.which == SDL_JoystickInstanceID(c->joy[pad])) raw_events++;
+        if (e.type == SDL_CONTROLLERAXISMOTION && e.caxis.which == SDL_JoystickInstanceID(c->joy[pad])) mapped_events++;
+        uint32_t got = cx_joy_edges(c, &e);
+        if (got & (1u << CB_ACT_SHIFT_DOWN)) counts[0]++;
+        if (got & (1u << CB_ACT_SHIFT_UP)) counts[1]++;
+        edges |= got;
+        CHECK(cx_joy_edges(c, &e) == 0, "repeated axis event has no second edge");
+        if (e.type == SDL_JOYAXISMOTION) CHECK(got == 0, "raw axis event has no mapped edge");
+    }
+    if (expected) CHECK(raw_events && mapped_events, "press delivers both joystick and controller events");
+    CHECK(edges == expected && counts[0] <= 1 && counts[1] <= 1,
+          "mapped edges: got %x (%d/%d), expected %x", edges, counts[0], counts[1], expected);
+    CbPadSample sample;
+    cx_sample(c, pad, &sample);
+    CHECK(cx_action_down(c, NULL, CB_ACT_SHIFT_DOWN) == left &&
+          !!(sample.buttons & (1u << 14)) == left, "mapped left trigger held/sample = %d", left);
+    CHECK(cx_action_down(c, NULL, CB_ACT_SHIFT_UP) == right &&
+          !!(sample.buttons & (1u << 15)) == right, "mapped right trigger held/sample = %d", right);
+}
+
+static void mapped_tests(CxInput *c) {
+    static const char *maps[] = {
+        "leftx:a0~,righty:a3~,lefttrigger:a4~,righttrigger:a5~",
+        "leftx:+a0,righty:-a3,lefttrigger:-a2,righttrigger:+a2"
+    };
+    for (int m = 0; m < 2; m++) {
+        int vi = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+        CHECK(vi >= 0, "mapping test virtual controller attached");
+        if (vi < 0) return;
+        char guid[33], mapping[512];
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(vi), guid, sizeof guid);
+        snprintf(mapping, sizeof mapping, "%s,Mapped test,a:b0,%s,", guid, maps[m]);
+        CHECK(SDL_GameControllerAddMapping(mapping) >= 0, "install mapping %d: %s", m, SDL_GetError());
+        cx_init(c);
+        int p = find_virtual(c);
+        CHECK(p >= 0 && c->gc[p] && c->b.pad[p].info.std, "mapped controller opened");
+        if (p < 0) { cx_shutdown(c); SDL_JoystickDetachVirtual(vi); continue; }
+        for (int i = 0; i < CB_MAX_PADS; i++) if (i != p) c->b.pad[i].present = 0;
+        cb_pad_defaults(&c->b.pad[p].dev, &c->b.pad[p].info);
+        /* SDL initialises full-range virtual triggers at -32768. Reversed rest is +32767. */
+        SDL_JoystickSetVirtualAxis(c->joy[p], 4, m ? 0 : 32767);
+        SDL_JoystickSetVirtualAxis(c->joy[p], 5, m ? 0 : 32767);
+        SDL_GameControllerUpdate();
+        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+        memset(c->vbtn_prev, 0, sizeof c->vbtn_prev);
+        if (!m) {
+            mapped_frame(c, p, 5, 32767, 0, 0, 0);
+            mapped_frame(c, p, 5, -32768, 1u << CB_ACT_SHIFT_UP, 0, 1);
+            mapped_frame(c, p, 5, -32768, 0, 0, 1);
+            mapped_frame(c, p, 5, 32767, 0, 0, 0);
+            mapped_frame(c, p, 4, -32768, 1u << CB_ACT_SHIFT_DOWN, 1, 0);
+            mapped_frame(c, p, 4, 32767, 0, 0, 0);
+            mapped_frame(c, p, 5, -32768, 1u << CB_ACT_SHIFT_UP, 0, 1);
+            mapped_frame(c, p, 5, 32767, 0, 0, 0);
+        } else {
+            mapped_frame(c, p, 2, 0, 0, 0, 0);
+            mapped_frame(c, p, 2, -32768, 1u << CB_ACT_SHIFT_DOWN, 1, 0);
+            mapped_frame(c, p, 2, -20000, 0, 1, 0);
+            mapped_frame(c, p, 2, 0, 0, 0, 0);
+            mapped_frame(c, p, 2, 32767, 1u << CB_ACT_SHIFT_UP, 0, 1);
+            mapped_frame(c, p, 2, -32768, 1u << CB_ACT_SHIFT_DOWN, 1, 0);
+            mapped_frame(c, p, 2, 0, 0, 0, 0);
+        }
+        /* Capture and driving must read the same mapped stick coordinates. */
+        mapped_frame(c, p, 0, 32767, 0, 0, 0);
+        CbPadSample sample;
+        cx_sample(c, p, &sample);
+        CHECK(sample.axis[0] == SDL_GameControllerGetAxis(c->gc[p], SDL_CONTROLLER_AXIS_LEFTX),
+              "steering sample uses mapped axis");
+        CHECK(m ? cx_steer(c, NULL) < -0.99f : cx_steer(c, NULL) > 0.99f, "mapped steering direction");
+        mapped_frame(c, p, 3, m ? -32768 : 32767, 0, 0, 0);
+        cx_sample(c, p, &sample);
+        CHECK(sample.axis[3] == SDL_GameControllerGetAxis(c->gc[p], SDL_CONTROLLER_AXIS_RIGHTY),
+              "pedal sample uses mapped axis");
+        CHECK(m ? cx_throttle(c, NULL) < -0.99f : cx_throttle(c, NULL) > 0.99f, "mapped pedal direction");
+        mapped_frame(c, p, 0, m ? 0 : -32768, 0, 0, 0);
+        CHECK(m ? cx_steer(c, NULL) > 0.99f : cx_steer(c, NULL) < -0.99f, "other end of mapped steering");
+        mapped_frame(c, p, 3, m ? 0 : -32768, 0, 0, 0);
+        CHECK(m ? cx_throttle(c, NULL) > 0.99f : cx_throttle(c, NULL) < -0.99f, "other end of mapped pedal");
+        if (m) {
+            mapped_frame(c, p, 0, -32768, 0, 0, 0);
+            CHECK(cx_steer(c, NULL) == 0.0f, "unused steering half is neutral");
+            mapped_frame(c, p, 3, 32767, 0, 0, 0);
+            CHECK(cx_throttle(c, NULL) == 0.0f, "unused pedal half is neutral");
+        }
+        cx_shutdown(c);
+        SDL_JoystickDetachVirtual(vi);
+    }
+}
+
 int main(void) {
     setenv("HOME", "build/controls_sdl_tmp", 1);
-    setenv("XDG_CONFIG_HOME", "/tmp/claude-1000/controls_sdl_cfg_unused", 0);
     unsetenv("XDG_CONFIG_HOME");
     unsetenv("XDG_DATA_HOME");
-    if (SDL_Init(SDL_INIT_JOYSTICK) != 0) { printf("controls_sdl_test: SKIP (%s)\n", SDL_GetError()); return 0; }
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { printf("controls_sdl_test: SKIP (%s)\n", SDL_GetError()); return 0; }
     int vi = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
     if (vi < 0) { printf("controls_sdl_test: SKIP (no virtual joystick: %s)\n", SDL_GetError()); SDL_Quit(); return 0; }
     if (system("rm -rf build/controls_sdl_tmp")) return 1;
@@ -47,8 +145,44 @@ int main(void) {
     CHECK(c->b.pad[vp].info.buttons == 12 && c->b.pad[vp].info.axes_mask == 0x3F && !c->b.pad[vp].info.wheel, "pad info: buttons %d mask %x",
           c->b.pad[vp].info.buttons, c->b.pad[vp].info.axes_mask);
     const StInputDevice *d = &c->b.pad[vp].dev;
-    CHECK(d->binding[0] == CB_ACT_BRAKE && d->binding[1] == CB_ACT_THROTTLE && d->binding[2] == CB_ACT_LOOK_BACK, "12 buttons: the >= 8 button defaults");
-    CHECK(d->assigned[0] && d->axis[CB_ROLE_COMBINED] == 20 && d->assigned[3] && d->combined_mode, "six axes: steering X, pedals on Rz");
+
+    /* Mapped trigger and stick controls must follow the controller mapping. */
+    CHECK(d->axis[CB_ROLE_COMBINED] == 12, "mapped right stick Y is the pedal axis");
+    CHECK(d->binding[15] == CB_ACT_SHIFT_UP, "mapped right trigger shifts up");
+    SDL_Event trigger;
+    memset(&trigger, 0, sizeof trigger);
+    trigger.type = SDL_CONTROLLERAXISMOTION;
+    trigger.caxis.which = SDL_JoystickInstanceID(c->joy[vp]);
+    trigger.caxis.axis = SDL_CONTROLLER_AXIS_TRIGGERRIGHT; trigger.caxis.value = 30000;
+    CHECK(cx_joy_edges(c, &trigger) == (1u << CB_ACT_SHIFT_UP), "trigger press produces a shift edge");
+    CHECK(cx_joy_edges(c, &trigger) == 0, "held trigger does not repeat");
+    trigger.caxis.value = 0;
+    CHECK(cx_joy_edges(c, &trigger) == 0, "trigger release produces no edge");
+    trigger.caxis.value = 30000;
+    CHECK(cx_joy_edges(c, &trigger) == (1u << CB_ACT_SHIFT_UP), "second press produces one edge");
+    trigger.caxis.value = 0; (void)cx_joy_edges(c, &trigger);
+    trigger.caxis.axis = 3; trigger.caxis.value = 30000;
+    CHECK(cx_joy_edges(c, &trigger) == 0, "stick movement produces no trigger edge");
+
+    CHECK(c->b.pad[vp].info.std && d->binding[c->b.pad[vp].info.std_ctl[CB_STD_SOUTH]] == CB_ACT_BRAKE,
+          "mapped south button is brake");
+    SDL_JoystickSetVirtualAxis(c->joy[vp], 5, 32767);
+    SDL_JoystickUpdate();
+    CbPadSample mapped_sample;
+    cx_sample(c, vp, &mapped_sample);
+    CHECK(cx_action_down(c, NULL, CB_ACT_SHIFT_UP) && (mapped_sample.buttons & (1u << 15)), "trigger remains held in samples");
+    SDL_JoystickSetVirtualAxis(c->joy[vp], 5, -32768);
+    SDL_JoystickUpdate();
+    CHECK(!cx_action_down(c, NULL, CB_ACT_SHIFT_UP), "released trigger is not held");
+    CbPadInfo wheel = c->b.pad[vp].info;
+    StInputDevice wheel_defaults = {0};
+    wheel.wheel = 1;
+    cb_pad_defaults(&wheel_defaults, &wheel);
+    CHECK(wheel_defaults.binding[0] == CB_ACT_BRAKE && !wheel_defaults.assigned[CB_ROLE_COMBINED], "wheel keeps raw defaults");
+    c->b.pad[vp].info.std = 0;
+    cb_pad_defaults(&c->b.pad[vp].dev, &c->b.pad[vp].info);
+    CHECK(d->binding[0] == CB_ACT_BRAKE && d->binding[1] == CB_ACT_THROTTLE && d->binding[2] == CB_ACT_LOOK_BACK, "raw button defaults");
+    CHECK(d->assigned[0] && d->axis[CB_ROLE_COMBINED] == 20 && d->assigned[3] && d->combined_mode, "raw six-axis defaults");
 
     /* names: no platform name for a raw axis without a controller mapping -> NULL */
     CmPlatform plat;
@@ -243,6 +377,8 @@ int main(void) {
     CHECK(cx_joy_edges(c, &ev) == 0, "another device's button: nothing");
     memset(&ev, 0, sizeof ev);
     ev.type = SDL_JOYHATMOTION; ev.jhat.which = SDL_JoystickInstanceID(j); ev.jhat.hat = 0;
+    c->b.pad[vp].dev.binding[CB_BIND_BUTTONS + CB_DIR_LEFT] = CB_ACT_STEER_LEFT;
+    c->b.pad[vp].dev.binding[CB_BIND_BUTTONS + CB_DIR_RIGHT] = CB_ACT_STEER_RIGHT;
     c->b.pad[vp].dev.binding[CB_BIND_BUTTONS + CB_DIR_UP] = CB_ACT_CAMERA;
     ev.jhat.value = SDL_HAT_UP;
     CHECK(cx_joy_edges(c, &ev) == (1u << CB_ACT_CAMERA), "POV up pressed: one edge");
@@ -263,8 +399,20 @@ int main(void) {
     cb_kb_capture(&c->b.kb, CB_ACT_SHIFT_UP, 0, SDL_SCANCODE_1);
     CHECK(cx_key_bound(c, SDL_SCANCODE_1) && cx_key_is(c, SDL_SCANCODE_1, CB_ACT_SHIFT_UP), "1 bound to Shift Up is reported bound");
     cx_shutdown(c);
-    free(c);
     SDL_JoystickDetachVirtual(vi);
+    int wi = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
+    CHECK(wi >= 0, "virtual wheel attached");
+    if (wi >= 0) {
+        cx_init(c);
+        int wp = find_virtual(c);
+        CHECK(wp >= 0 && c->b.pad[wp].info.wheel && !c->b.pad[wp].info.std &&
+              c->b.pad[wp].dev.axis[CB_ROLE_COMBINED] == 4 && c->b.pad[wp].dev.assigned[CB_ROLE_COMBINED],
+              "virtual wheel retains its Y-axis pedal default");
+        cx_shutdown(c);
+        SDL_JoystickDetachVirtual(wi);
+    }
+    mapped_tests(c);
+    free(c);
     SDL_Quit();
     printf("controls_sdl_test: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
