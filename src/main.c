@@ -45,7 +45,9 @@
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
 #include "hud_race.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
+#include "host_result_caption.h"
 #include "map_bake.h"     /* city minimap detail levels */
+#include "drift_finish_policy.h"
 #include "graphics_policy.h"
 #include "career.h"
 #include "shop.h"
@@ -56,6 +58,8 @@
 #include "tournament.h"
 #include "challenge.h"
 #include "shop_cam.h"
+#include "host_finish_policy.h"
+#include "host_return_policy.h"
 #include "pause_menu_layout.h"
 #include "save_import.h"
 #include "garage.h"
@@ -8177,6 +8181,8 @@ int main(int argc, char **argv) {
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
     uint32_t t0 = SDL_GetTicks();   /* --shot prints avg ms/frame at exit */
+    HostFinishPolicy finish_policy={0}; HostReturnPolicy return_policy={0};
+    (void)finish_policy; (void)return_policy;
     /* tyre skid marks: a ring buffer of oriented ground SEGMENTS (ax,ay,az,
        bx,by,bz, life) — life starts at 1 and decays so marks fade over time.
        bx,by,bz) forming continuous ribbons; plus drift smoke particles. */
@@ -8312,6 +8318,7 @@ int main(int argc, char **argv) {
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
     int camera_history_mode=-1;
     int heat_ticks=0,heat_running=0;
+    finish_policy.rank=drift_finish_rank;
     char heat_context[160]={0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
     unsigned log_serial=0;int log_event=-1;
@@ -10469,6 +10476,7 @@ int main(int argc, char **argv) {
         for(int sim_tick=0;sim_tick<sim_steps;sim_tick++) {
         int pose_nai=draw_nai;
         pose_before=pose_now;dynamic_before=dynamic_now;shake_before=landing_offset;
+        int drag_failure_checked=0;
         for(int k=0;k<draw_nai;k++) {
             ai_pose_before[k]=ai_pose_now[k];
             ai_pose_present[k]=ai_actor_present(k,ai_race,nai,traffic_routes);
@@ -11546,19 +11554,14 @@ int main(int argc, char **argv) {
             race_state = 1; racetimer = 0;
             world_race_begin(&world.city.race,carpos[0],carpos[1]);
         }
-        int drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
+        host_finish_step(&finish_policy);
+        int drag_failure=drag_failure_checked ? 0 : race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
         if(drag_active && race_state==1 && drag_failure) {
             world.city.race.failed=drag_failure;world.city.race.finished=1;
             race_state=2;finish_place=nai+1;
         }
-        if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished) {
-            finish_place=1;
-            for(int k=0;k<nai;k++) {
-                if(world.city.race.kind==N2_RACE_DRIFT) {
-                    const RaceDrift *d=&race_drivers[k].progress.drift;
-                    if(d->bank+d->chain>world.city.race.drift.bank)finish_place++;
-                } else if(race_drivers[k].progress.finished)finish_place++;
-            }
+        if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished && host_finish_ready(&finish_policy)) {
+            finish_place=host_finish_place(&finish_policy,&world.city.race,race_drivers,nai);
             race_state=2;
         }
         if (ai_race && !world.city.race.active && race_state == 1 && p_lap >= LAP_TARGET) {
@@ -14106,8 +14109,8 @@ int main(int argc, char **argv) {
         } else if (draw_menu_hud && race_state == 2) {  /* finished: FINISH + place */
             ug2_vec3(rp.p->uColor, 0.95f, 0.8f, 0.2f);
             draw_text(&quad, &rp, "FINISH", -text_width("FINISH",0.07f)/2, 0.36f, 0.07f, 0.10f);
-            char b[32];if(world.city.race.failed)snprintf(b,sizeof b,"%s",world.city.race.failed==1?"ENGINE BLOWN":"WRECKED");
-            else snprintf(b,sizeof b,"P%d/%d", finish_place, nai+1);
+            char b[64];
+            host_result_caption(b,sizeof b,world.city.race.failed,finish_place,nai+1);
             ug2_vec3(rp.p->uColor, 1, 1, 1);
             draw_text(&quad, &rp, b, -text_width(b,0.05f)/2, 0.14f, 0.05f, 0.075f);
             if (career_pay > 0) {
