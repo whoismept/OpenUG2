@@ -8128,9 +8128,9 @@ int main(int argc, char **argv) {
              * anyway the game resumes. */
             else if (pause_action != FE_ACTION_RESUME)
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
+            audio_pause(adev, 0);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            audio_pause(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);

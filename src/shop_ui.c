@@ -2,7 +2,6 @@
  * loaded package, its icon carousel is bound by the authored object names and the state machine
  * (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "shop_ui.h"
-#include "gui_nav.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -10,6 +9,7 @@
 #include "ugui/ugui_assets.h"
 #include "ugui/ugui_scene.h"
 #include "ugui/ugui_ui.h"
+#include "gui_nav.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -3,14 +3,15 @@ static void dir(const char *p) { assert(MKDIR(p) == 0 || errno == EEXIST); }
 static void le32(unsigned char *p, unsigned v) {
     for (int i = 0; i < 4; i++) p[i] = (unsigned char)(v >> (8*i));
 }
-static void fixture(const char *root, char *path, size_t cap) {
+static void fixture_bank(const char *root, char *path, size_t cap,
+                         const char *folder, const char *name) {
     unsigned char data[16384] = {0};
     const unsigned bank = 64, stream = 1024, count = 18, bytes = 610;
     unsigned size = stream + count * bytes;
     dir(root);
     snprintf(path, cap, "%s/SOUND", root); dir(path);
-    snprintf(path, cap, "%s/SOUND/GLOBAL", root); dir(path);
-    snprintf(path, cap, "%s/SOUND/GLOBAL/FE_COMMON_MB.abk", root);
+    snprintf(path, cap, "%s/SOUND/%s", root, folder); dir(path);
+    snprintf(path, cap, "%s/SOUND/%s/%s", root, folder, name);
     memcpy(data, "ABKC", 4); le32(data+0x18, bank); le32(data+0x24, size);
     unsigned char *b = data + bank;
     memcpy(b, "BNKl", 4); b[6] = count+1; le32(b+8, size);
@@ -31,4 +32,11 @@ static void fixture(const char *root, char *path, size_t cap) {
     }
     FILE *f=fopen(path,"wb"); assert(f);
     assert(fwrite(data,1,bank+size,f)==bank+size); assert(fclose(f)==0);
+}
+
+static void fixture(const char *root, char *path, size_t cap) {
+    fixture_bank(root, path, cap, "GLOBAL", "FE_COMMON_MB.abk");
+}
+static void collision_fixture(const char *root, char *path, size_t cap) {
+    fixture_bank(root, path, cap, "IG_GLOBAL", "MB_Stich_Collision.abk");
 }
