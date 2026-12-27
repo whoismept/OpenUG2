@@ -146,6 +146,18 @@ static int message_due(const CareerMessage *m, const ShopProgress *g, int (*done
 static int challenge_place(const Challenge *c, const unsigned char *city, long len, float xyz[3], float road[2]) {
     return shop_trigger_place(city, len, c->type == CHALLENGE_SHOWCASE ? 13 : 14, c->place, xyz, road);
 }
+/* The printed layer of a magazine's cover, by its title key: FRONTEND/MAGAZINES_SHOWCASE.BIN (0x30231, rows of 56
+ * bytes) names two for each magazine shot in the street, at +24, and MAGAZINES_FRONTEND.BIN (0x30230, rows of 104)
+ * two at +44 for those put together in the front end. Returns the texture's key, 0 when the magazine is in neither. */
+static uint32_t challenge_cover(const unsigned char *d, long len, uint32_t title, int second) {
+    uint32_t tag = d && len > 8 ? shop_rd_u32(d) : 0; long at = tag == 0x30231u ? 24 : tag == 0x30230u ? 44 : 0;
+    for (long p = 8; at && title && p + at + 8 <= len; p += 4)
+        if (shop_rd_u32(d + p) == title) {
+            uint32_t a = shop_rd_u32(d + p + at), b = shop_rd_u32(d + p + at + 4);
+            return second && b ? b : a;
+        }
+    return 0;
+}
 /* The time left as the call says it. */
 static void challenge_time(int seconds, char *out, size_t cap) {
     if (seconds < 60) snprintf(out, cap, "%d seconds", seconds);
