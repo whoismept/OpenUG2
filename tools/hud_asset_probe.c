@@ -35,7 +35,8 @@ static int satellite_probe(Hud*h,const char*root,const char*dir,const HudState*b
  glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&control,W,H);unsigned char *arrow=grab(W,H);
  control.nav_active=0;control.nav_target_x=control.car_x-40;glClear(GL_COLOR_BUFFER_BIT);hud_draw(h,NULL,NULL,&control,W,H);
  unsigned char *moved=grab(W,H);
- int suppress=arrow&&!memcmp(image[0],arrow,bytes),motion=moved&&memcmp(image[2],moved,bytes);
+ /* With the arrow shown the dish goes, the circle stays: the same picture as connected. */
+ int suppress=arrow&&!memcmp(image[5],arrow,bytes),motion=moved&&memcmp(image[2],moved,bytes);
  ok=ok&&suppress&&motion;
  free(arrow);free(moved);
  Hud *other=hud_init(root); int independent=0;

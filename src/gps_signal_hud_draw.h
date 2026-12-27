@@ -36,6 +36,10 @@ static void gps_hud_lines(Hud *h,int i,const char *s,int w,int height) {
  if(i<0||!s)return;
  HaNode *n=h->package.nodes+i;Font *font=font_for(h,n);if(!font)return;
  float saved=n->position[1];char line[1024];
+ if(n->justification&8u){ /* bottom: the authored anchor is below the last line */
+  int rows=1;for(const char *q=s;*q;q++)rows+=*q=='^'||*q=='\n';
+  n->position[1]-=(float)rows*(float)font->metrics.line*n->size[1];
+ }
  while(*s){size_t len=0;while(s[len]&&s[len]!='^'&&s[len]!='\n'&&len+1<sizeof line)len++;
   memcpy(line,s,len);line[len]=0;text(h,i,line,w,height);s+=len;
   if(*s=='^'||*s=='\n')s++;
@@ -55,7 +59,7 @@ static void gps_hud_draw_text(Hud *h,const HudState *s,int w,int height) {
 }
 static void gps_hud_draw_circle(Hud *h,const HudState *s) {
  GpsHud *g=&h->gps_signal;
- if(!g->package.name||s->racing||s->nav_active||!s->gps_destination_active||g->circle[0]<0)return;
+ if(!g->package.name||s->racing||!s->gps_destination_active||g->circle[0]<0)return;
  double point[2];if(!hud_race_map_point(&h->pick_frame,s->nav_target_x,s->nav_target_y,point))return;
  /* Use the existing map overlay margin for destinations beyond the mask. */
  double dx=point[0]-h->pick_frame.center[0],dy=point[1]-h->pick_frame.center[1];
