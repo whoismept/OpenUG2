@@ -18,11 +18,14 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include "postrace.h"
+#include "postrace_return_policy.h"
 #include <ctype.h>
 #include <math.h>
 #include <assert.h>
 #include <time.h>
 #include <limits.h>
+#include "host_event_filter.h"
 #include <SDL.h>
 
 #include "nfsu2.h"
@@ -48,6 +51,7 @@
 #include "knockout_actor_presence.h"
 #include "knockout_finish_step.h"
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
+#include "host_hud_frame.h"
 #include "hud_race.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
 #include "host_result_caption.h"
@@ -3759,6 +3763,15 @@ static int event_circuit(const char *troot, const char *region, int id) {
         for (long at = leaf[l].off; at + 272 <= leaf[l].off + leaf[l].size; at += 272)
             if ((d[at] | d[at+1] << 8) == id) return d[at+3] != 0;
     return 0;
+}
+
+typedef struct { PostRace *postrace; int open; } PostRaceFilter;
+static int postrace_filter(void *user, const SDL_Event *event, SDL_Window *window, uint32_t pad_edge) {
+    PostRaceFilter *filter = user;
+    (void)pad_edge;
+    if (!filter->open) return 0;
+    pr_event(filter->postrace, event, window);
+    return 1;
 }
 
 /* 1 when the region's markers hold a backward starting grid for event `id` (0x34146, as world.c reads it). */
@@ -8150,6 +8163,7 @@ int main(int argc, char **argv) {
     }
     int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
+    PostRaceInfo results_info={0}; PostRace *postrace=NULL;
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
     const char *outrun_notice=NULL;Uint32 outrun_notice_until=0;
@@ -8325,6 +8339,8 @@ int main(int argc, char **argv) {
     int pose_ready=0,ai_pose_present[N_WORLD_AI]={0};
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
+    PostRaceReturnPolicy postrace_return={&postrace,dataroot,!deterministic_sim,&results_info,NULL};
+    return_policy.blocked=postrace_return_blocked; return_policy.blocked_user=&postrace_return;
     float camera_want_before[3]={0},camera_target_before[3]={0};
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
@@ -8333,6 +8349,7 @@ int main(int argc, char **argv) {
     int heat_ticks=0,heat_running=0;
     finish_policy.rank=drift_finish_rank;
     char heat_context[160]={0};
+    HostHudFrame hud_frame = {0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
     unsigned log_serial=0;int log_event=-1;
     PauseMenu *pause_menu = NULL;
@@ -8348,7 +8365,13 @@ int main(int argc, char **argv) {
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
+        HostEventFilter event_filter[3] = {{0}};
         int pause_frame = pause_menu_is_open(pause_menu);
+        postrace_return.paused=&pause_frame;
+        int postrace_frame = pr_is_open(postrace);
+        pause_frame |= postrace_frame;
+        PostRaceFilter postrace_filter_context = {postrace, postrace_frame};
+        event_filter[2] = (HostEventFilter){postrace_filter, &postrace_filter_context};
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -8389,6 +8412,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
+            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -8899,7 +8923,6 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "pause: action %d is not supported by this host; resuming\n", (int)pause_action);
             SDL_ShowCursor(pause_cursor);
             SDL_SetRelativeMouseMode(g_dbg.freecam && race_state != 3 ? SDL_TRUE : SDL_FALSE);
-            if (adev) SDL_PauseAudioDevice(adev, 0);
             sim_reset = 1;
             printf("pause: resumed at (%.3f %.3f %.3f), speed %.3f\n",
                    carpos[0], carpos[1], carpos[2], speed);
@@ -10069,7 +10092,8 @@ int main(int argc, char **argv) {
                 printf("Quick Race: %d started in %s\n", quick_ev, trackname);
             } else { fprintf(stderr, "Quick Race: %d could not start in %s\n", quick_ev, trackname); quick_end = 1; }
         }
-        if (quick_ev && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE)) quick_end = 1;
+        if (quick_ev && world.city.race.active && race_state == 2 &&
+            host_return_ready(&return_policy,racetimer,(int)(5 * PHYS_TICKRATE))) quick_end = 1;
         if (quick_end) {
             menu_reopen = quick_end == 2 ? MM_MAIN : MM_QR_TRACK;   /* 2: Quit to Main Menu */
             quick_end = 0; quick_ev = 0;
@@ -10421,11 +10445,12 @@ int main(int argc, char **argv) {
         } else if (!shop_ui_is_open(shop_ui) && !world.city.race.active && race_state == 1 && g_career_race_ev >= 0 && !ai_race &&
                    g_career_switch_ev < 0 && !g_career_away)
             g_career_race_ev = -1;   /* declined */
-        /* a finished career race: the result stays a few seconds, then free roam again, back in the city
+        /* a finished career race: results gate the existing return to free roam, back in the city
            beside the race's marker when the race ran in another region's scene */
         if (g_career_race_ev >= 0 && world.city.race.active) career_race_live = 1;   /* recording the result clears g_career_race_ev */
         if (!world.city.race.active && race_state == 1) career_race_live = 0;
-        int race_over = career_race_live && world.city.race.active && race_state == 2 && racetimer > (int)(5 * PHYS_TICKRATE) && career_recorded;
+        int race_over = career_race_live && world.city.race.active && race_state == 2 && career_recorded &&
+            host_return_ready(&return_policy,racetimer,(int)(5 * PHYS_TICKRATE));
         if (race_over && g_tour.done < g_tour.races && g_career_race_ev >= 0) {   /* the tournament's next race, in the same scene */
             const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             int wi = -1; for (int k = 0; k < world.city.nev; k++) if (world.city.ev[k].id == x->track[g_tour.done]) wi = k;
@@ -10454,6 +10479,13 @@ int main(int argc, char **argv) {
             g_career_beside = 0;
             g_offer_dirty = 1;
         }
+        /* Results can open after the frame pause decision. */
+        if (pr_is_open(postrace)) { pause_frame = 1; sim_steps = 0; }
+#ifdef AUDIO_HAS_BUS_PAUSE
+        audio_pause(adev, pause_frame);
+#else
+        if (adev) SDL_PauseAudioDevice(adev, pause_frame);
+#endif
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
@@ -11648,6 +11680,18 @@ int main(int argc, char **argv) {
                 if (pay >= 0 && career_writable && !career_save(&career, career_file))
                     fprintf(stderr, "Career: could not write %s\n", career_file);
             }
+        }
+
+        if (ai_race && world.city.race.active) {
+            PostRaceSample sample = { .phase=race_state, .timed=world.city.race.kind!=N2_RACE_DRIFT,
+                .place=finish_place, .failed=world.city.race.failed, .count=nai,
+                .seconds=hud_race_clock.elapsed, .car=carname, .points={world.city.race.drift.bank} };
+            for (int k=0; k<nai && k<PR_MAX_CARS-1; k++) {
+                sample.points[k+1]=race_drivers[k].progress.drift.bank + race_drivers[k].progress.drift.chain;
+                sample.finished[k]=race_drivers[k].progress.finished;
+                sample.out[k]=race_drivers[k].progress.failed || race_drivers[k].drive.failed;
+            }
+            pr_sample(&results_info, &sample);
         }
 
         if(race_log.file) {
@@ -13927,6 +13971,7 @@ int main(int argc, char **argv) {
                 g_dbg.rain_intensity*lens,g_dbg.weather_quality,(float)W/fmaxf(H,1));
         }
 
+        frame_policy.hud_blocked |= pr_is_open(postrace);
         collision_debug_draw(&rp,&wall_debug_vbo,&scene,
             (const float (*)[4])world.neighborhood.mbb,obstsrc,nobst,
             g_dbg.freecam?cam:render_player.pos,render_player.pos,MVP);
@@ -13973,7 +14018,7 @@ int main(int argc, char **argv) {
         int draw_race_hud = g_devui;
 #endif
         /* the stage-8 HUD REPLACES the diagnostic overlay; never both at once */
-        if (hud_active) draw_race_hud = 0;
+        if (hud_active || frame_policy.hud_blocked) draw_race_hud = 0;
         if (ai_race && nai > 0 && race_state != 3 && draw_race_hud) {
             rhi_cmd_bind_pipeline(ovp->screen);   /* screen space, no depth test */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f;
@@ -14082,7 +14127,7 @@ int main(int argc, char **argv) {
 #else
         int draw_menu_hud = g_devui;
 #endif
-        if (hud_active) draw_menu_hud=0;
+        if (hud_active || frame_policy.hud_blocked) draw_menu_hud=0;
         if (race_state == 3 && draw_menu_hud) {
             /* car selector (Left/Right): a tight row of pips, chosen lit white */
             float cw = 0.02f, cx0 = -((ncars-1)*cw)/2.0f;
@@ -14150,7 +14195,7 @@ int main(int argc, char **argv) {
                 draw_text(&quad, &rp, b, -text_width(b,0.035f)/2, 0.0f, 0.035f, 0.052f);
             }
         }
-        if (career_pay > 0 && race_state == 2 && !draw_menu_hud) {   /* the HUD has no prize line */
+        if (career_pay > 0 && race_state == 2 && !draw_menu_hud && !pr_is_open(postrace)) {   /* the HUD has no prize line */
             char b[32]; snprintf(b, sizeof b, "PRIZE %d", career_pay);
             ug2_vec3(rp.p->uColor, 0.3f, 0.95f, 0.4f);
             draw_text(&quad, &rp, b, -text_width(b,0.03f)/2, 0.30f, 0.03f, 0.045f);
@@ -14496,7 +14541,7 @@ int main(int argc, char **argv) {
                 hud_host_preview_apply(&hs, hud_preview_tank);
             }
             hud_last_state = hs;
-            if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
+            if (!frame_policy.hud_blocked && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) host_hud_draw(&hud_frame, hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
@@ -14511,6 +14556,7 @@ int main(int argc, char **argv) {
         g_dbg.wheel_brands = wheel_brands;
         g_dbg.wheel_brand_n = n_wheel_brands;
         if (g_dbg.wheel_style < 1) g_dbg.wheel_style = wheel_style;
+        pr_update(postrace, (float)frame_seconds); pr_draw(postrace, W, H);
         g_dbg.car_list = (const char (*)[64])carlist;
 #ifdef DEBUG_UI     /* debug readouts + ImGui overlay, drawn on top of everything */
         g_dbg.cam[0]=cam[0]; g_dbg.cam[1]=cam[1]; g_dbg.cam[2]=cam[2];
@@ -15412,6 +15458,7 @@ int main(int argc, char **argv) {
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
     pause_menu_destroy(pause_menu);
+    pr_destroy(postrace);
     if (opt_store_open) st_reg_close(&opt_store);
 #ifdef DEBUG_UI
     dbgui_shutdown();
