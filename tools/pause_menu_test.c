@@ -125,14 +125,14 @@ static void correction_vector(int index) {
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
+    if (!strcmp(argv[1], "sms-data")) return sms_data_checks(argc > 2 ? argv[2] : NULL);
+    if (!strcmp(argv[1], "sms")) { sms_checks(); return 0; }
     if (!strcmp(argv[1], "binding")) { binding_vector(argv[2]); return 0; }
     if (!strcmp(argv[1], "motion")) { motion_vector(argc, argv); return 0; }
     if (!strcmp(argv[1], "authored-samples")) { authored_sample_fixture(); return 0; }
     if (!strcmp(argv[1], "behavior-timeline")) { behavior_timeline(argc, argv); return 0; }
     if (!strcmp(argv[1], "behavior-blink")) { behavior_blink(argv[2]); return 0; }
     if (!strcmp(argv[1], "behavior-resume")) { behavior_resume(argv[2]); return 0; }
-    if (!strcmp(argv[1], "sms-data")) return sms_data_checks(argc > 2 ? argv[2] : NULL);
-    if (!strcmp(argv[1], "sms")) { sms_checks(); return 0; }
     if (!strcmp(argv[1], "checks")) { focused_checks(); return 0; }
     if (!strcmp(argv[1], "options")) { options_checks(); return 0; }
     if (!strcmp(argv[1], "correction")) { correction_vector(atoi(argv[2])); return 0; }

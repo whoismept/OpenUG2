@@ -92,7 +92,8 @@ static void options_checks(void) {
     settle_ms(p, 330);
     assert(om_screen(om) == OM_SCREEN_CUSTOMIZE && !strcmp(view_name(p), "UI_PC_Customize_Options.fng") && om_row_count(om) == 22);
     assert(!strcmp(p->scr.scene.nodes[p->list_v.header].text_override, "Customize Display Settings"));
-    key(p, SDLK_ESCAPE);
+    UgRect back = pause_button_bounds(p, PAUSE_BACK);
+    pause_pointer_press(p, back.x + back.w/2, back.y + back.h/2);
     assert(om->exiting && om_exit_ms(OM_CTX_INGAME, OM_SCREEN_CUSTOMIZE) == 140);
     settle_ms(p, 90);
     assert(om_screen(om) == OM_SCREEN_CUSTOMIZE);
@@ -131,8 +132,8 @@ static void options_checks(void) {
     { uint32_t v = 0; assert(st_reg_get_dword(&fx_store, "g_VSyncOn", &v)); }
     assert(om_apply_pending(om));                                                          /* flags survive until consumed */
     /* Back from the hub: the mouse pill opens a fresh pause screen on entry 1. */
-    UgRect back = pause_button_bounds(p, PAUSE_BACK);
-    pause_menu_pointer(p, back.x + back.w / 2, back.y + back.h / 2, 640, 480);
+    UgRect hub_back = pause_button_bounds(p, PAUSE_BACK);
+    pause_menu_pointer(p, hub_back.x + hub_back.w / 2, hub_back.y + hub_back.h / 2, 640, 480);
     settle_ms(p, 330);
     assert(!pause_menu_options_open(p) && p->open && p->view == PM_PAUSE && p->ps.car.cur == 0);
     assert(om_hub_remembered(om) == 0);

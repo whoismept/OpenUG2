@@ -1,12 +1,12 @@
 /* Host adapter for the pause menu. Game state and audio stay with the host. */
 #ifndef OPENUG2_PAUSE_MENU_H
 #define OPENUG2_PAUSE_MENU_H
+#include "career_messages.h"
 #include <SDL.h>
 #include "frontend/frontend.h"
 #include "options_menu.h"
 #include "pause_entries.h"
 #include "pause_screen.h"
-#include "career_messages.h"
 /* Verification captures are bounded to 6,000 ten-millisecond UI substeps. */
 #define PAUSE_MENU_CAPTURE_MAX_MS 60000.0f
 int pause_menu_capture_duration_valid(float elapsed_ms);
