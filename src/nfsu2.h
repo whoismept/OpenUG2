@@ -1669,7 +1669,16 @@ static int n2_car_variant_numbers(const unsigned char *d, long len, int kind,
     return n;
 }
 
+/* A wide body is one shell with both bumpers and the skirts in it, and has its own doors, panels and sills. */
+static int n2_wide_covers(const char *name) {
+    return strstr(name,"_BODY") || strstr(name,"_DOOR") || strstr(name,"_FRONT_BUMP") || strstr(name,"_REAR_BUMP") || strstr(name,"_SKIRT");
+}
+static int n2_wide_number(const char *name) {   /* nn of KITWnn, 0 of any other name */
+    const char *w=strstr(name,"KITW");
+    return w && w[4]>='0' && w[4]<='9' && w[5]>='0' && w[5]<='9'?(w[4]-'0')*10+w[5]-'0':0;
+}
 static int n2_car_part(const char *name) {
+    if(n2_wide_number(name))return N2_PART_WIDE;
     if(strstr(name,"_FRONT_BUMP"))return N2_PART_FRONT;
     if(strstr(name,"_REAR_BUMP"))return N2_PART_REAR;
     if(strstr(name,"_SKIRT"))return N2_PART_SKIRT;
@@ -1721,9 +1730,12 @@ static int n2_car_is_variant(const unsigned char *d, long beg, long end,
     if (out_fam)  *out_fam  = 0;
     char name[64];n2_car_mesh_name(d,beg,end,name);
     const unsigned char *n=(const unsigned char *)name;long L=strlen(name);
-    if(strstr(name,"KITW") || strstr(name,"WIDE") || strstr(name,"DECAL"))return 1;
+    int wide=n2_wide_number(name),wide_on=cfg->parts[N2_PART_WIDE];
+    if(strstr(name,"DECAL") || (wide_on?n2_wide_covers(name) && wide+1!=wide_on:wide))return 1;
+    if(!wide && (strstr(name,"KITW") || strstr(name,"WIDE")))return 1;
     int num=0;long ta=0,tl=0;
     int kind=n2_name_variant(n,L,&num,&ta,&tl);
+    if(wide) {kind=1;num=wide;ta=strstr(name,"KITW")-name;tl=6;}
     int part=n2_car_part(name),choice=part>=0?cfg->parts[part]:0;
     if(choice>=1000)return 1;
     if(choice>0) {
@@ -2690,6 +2702,30 @@ static int n2_rim_select_tier(N2Scene *s) {
     }
     s->count=w;
     return s->count;
+}
+
+/* A style comes in sizes, <brand>_STYLEnn_<rim inches>_<tyre inches>; the first is a 15 inch rim in a 23 inch tyre.
+ * Keep the one whose tyre is nearest the car's own (radius in m), with the largest rim made for that tyre: what the
+ * story cars wear (Celica and 3000GT 19_25, Eclipse 18_24, 350Z, GTO and TT 20_26). Untagged names keep the first. */
+static int n2_rim_select_size(const unsigned char *d,N2Scene *s,float tyre) {
+    if(!d || !s || s->count<=0 || !s->meshes)return 0;
+    int best=0,best_rim=0;float best_off=1e30f;
+    for(int i=0;i<s->count;i++) {
+        const N2Mesh *m=s->meshes+i;char name[64]="";int rim=0,inch=0;
+        if(m->car_source)n2_car_mesh_name(d,m->car_source,m->car_source+n2_u32(d+m->car_source-4),name);
+        const char *style=strstr(name,"STYLE");
+        if(!style || sscanf(style,"STYLE%*2d_%2d_%2d",&rim,&inch)!=2)continue;
+        float off=fabsf((float)inch*.0127f-tyre);
+        if(off<best_off-1e-4f || (off<best_off+1e-4f && rim>best_rim)){best=i;best_off=off;best_rim=rim;}
+    }
+    uint32_t tier=s->meshes[best].tierid;int w=0;
+    if(!tier)return 0;
+    for(int i=0;i<s->count;i++) {
+        if(s->meshes[i].tierid!=tier){free(s->meshes[i].verts);free(s->meshes[i].idx);free(s->meshes[i].vcol);continue;}
+        if(w!=i)s->meshes[w]=s->meshes[i];
+        w++;
+    }
+    return s->count=w;
 }
 
 /* Stock and library wheels share this source-to-hub transform: turn the

@@ -502,6 +502,13 @@ static int shop_catalog_level(const unsigned char *d, long len, int type, const 
     }
     return -1;
 }
+/* The level of the part with this name hash: 1 to 3 as sold, 4 a unique one, 0 the stock part; -1 when it is not listed. */
+static int shop_catalog_part_level(const unsigned char *d, long len, uint32_t hash) {
+    ShopCatalog c;
+    if (!shop_catalog_open(d, len, &c)) return -1;
+    for (long r = 0; r + 14 <= c.nrec; r += 14) if (shop_rd_u32(c.rec + r) == hash) return c.rec[r + 5] >> 5;
+    return -1;
+}
 /* A colour of the catalogue. Paints are type 48 with the finish as their brand attribute: GLOSS (60, level 1),
  * METAL (60, level 2), PEARL (30, level 3), RIM (10 + 20 + 30 of levels 1 to 3), CALIPER, HOSE, MUFFLER; neon is
  * type 54. RGB as stored, 0..255. */
