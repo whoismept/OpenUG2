@@ -78,6 +78,8 @@ typedef struct {
                                                  XY at +16/+20, the slot's own Z
                                                  at +24 (M118) */
     int grid_named;                 /* numbered ForwardStartingPosition records */
+    float start_line[2], finish_line[2];   /* the authored lines of this direction (0x34146 Start/FinishLine) */
+    unsigned char has_start_line, has_finish_line;
     float grid_heading;             /* source +32 u16 turn angle, radians */
     float px, py; int havep;         /* previous car XY: gates are crossed, not touched */
 } WRace;
