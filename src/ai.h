@@ -208,6 +208,9 @@ typedef struct {
     float offset,finish_at,pass_side; int blocked,finishing;
     float turn_speed; /* m/s, zero when no lane-speed limit is active */
     int drop_phase,drop_ticks; /* 0: normal, 1: validated launch, 2: airborne; bounded by the forecast */
+    int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */
+    float back_from[2],back_progress;
+    int lost_ticks;            /* since the driver gave up: off the road, or no way on */
     const RaceAiSource *source;
     float source_scale;
     int source_skill,source_catch_up;
