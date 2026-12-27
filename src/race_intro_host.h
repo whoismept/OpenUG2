@@ -39,6 +39,7 @@ static inline void race_intro_draw_flash(const RProg *r, const GpuMesh *quad, fl
     if (!pipeline.id) return;
     UG2Params saved = *r->p;
     memset(r->p, 0, sizeof *r->p);
+    r->p->uEnvCube = saved.uEnvCube;   /* a cube and a flat texture may not share unit 0: GL refuses the draw */
     const float screen[16] = {2,0,0,0, 0,2,0,0, 0,0,1,0, -1,-1,0,1};
     ug2_copy(r->p->uMVP, screen, 16);
     ug2_vec3(r->p->uColor, gain, gain, gain);

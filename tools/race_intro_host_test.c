@@ -38,6 +38,7 @@ static void check_params_during_draw(const RProg *r, float gain) {
     assert(fabsf(p->uMVP[12] + 1) < 1e-6f);
     assert(fabsf(p->uMVP[13] + 1) < 1e-6f);
     assert(p->uUnlit == 1 && p->uUseTex == 0);
+    assert(p->uEnvCube != p->uTex);   /* a cube sampler on a flat texture's unit makes GL refuse the draw */
     assert(p->uAlpha == 0 && p->uFogDensity == 0 && p->uVista == 0);
     assert(fabsf(p->uColor[0] - gain) < 1e-6f);
     assert(fabsf(p->uColor[1] - gain) < 1e-6f);
@@ -47,6 +48,7 @@ static void check_params_during_draw(const RProg *r, float gain) {
 int main(void) {
     UG2Params params, saved;
     memset(&params, 0x5a, sizeof params);
+    params.uTex = 0; params.uEnvCube = 5;
     saved = params;
     RProg r = {{7}, 0, &params};
     active_rprog = &r;
