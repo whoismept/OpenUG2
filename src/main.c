@@ -37,6 +37,8 @@
 #include "render.h"
 #include "speed_blur.h"
 #include "rhi.h"
+#include "platform_ios.h"
+static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 1; }
 #include "touch_controls.h"
 #include "physics.h"
 #include "drag_shift_rules.h"
@@ -4060,6 +4062,7 @@ static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int qui
 }
 
 int main(int argc, char **argv) {
+    N2_IOS_STARTUP_OR_FAIL(&argc, &argv)
     collide_walls_selftest();
     phys_selftest();
     world_ground_selftest();
@@ -4176,7 +4179,11 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
-    int touch_opt = 0;       /* --touch: on-screen driving controls */
+#ifdef N2_IOS
+    int touch_opt = 1;
+#else
+    int touch_opt = 0;
+#endif
     TouchControls touch;
     TcDraw *touch_draw = NULL;
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
@@ -5861,13 +5868,14 @@ int main(int argc, char **argv) {
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
-        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE));
+        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | N2_IOS_WINDOW_FLAGS);
     if (!win) { fprintf(stderr,"window: %s\n",SDL_GetError()); return 1; }
     /* The device also sets tightly packed readback rows (odd-width captures)
        and the swap interval: audits pace explicitly, so no vsync for them. */
     { RhiDeviceDesc dev = { RHI_BACKEND_DEFAULT,
                             shot || ai_drive_audit || !vsync_saved() ? 0u : (uint32_t)RHI_DEVICE_VSYNC, win };
       if (rhi_device_create(&dev) != RHI_OK) return 1; }
+    N2_IOS_AFTER_GL(win);
     const RhiCaps *caps = rhi_caps();
     printf("anti-aliasing: %d sample(s) per pixel (most %d)\n", samples > caps->max_samples ? caps->max_samples : samples > 1 ? samples : 1, caps->max_samples);
     { int32_t dw,dh; const int32_t *limit = caps->max_viewport;
@@ -8619,6 +8627,7 @@ int main(int argc, char **argv) {
     career_start.report=save_notice_report;
     PhysClock sim_clock={0};
     Uint64 sim_counter=SDL_GetPerformanceCounter();
+    host_frame_hook_set(0, ios_frame_hook, NULL);
     const double sim_frequency=(double)SDL_GetPerformanceFrequency();
     char career_movie_pending[24] = "";
     int career_movies_enabled = !shot && !sshot && !raudit && !daudit && !resident_route_audit &&
@@ -16512,5 +16521,8 @@ int main(int argc, char **argv) {
     tex_override_shutdown();   /* frees the index only; no-op when off */
     speed_blur_destroy(&speed_blur);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
+#ifdef N2_IOS
+    exit(final_status);   /* SDL's UIKit host keeps the app open after main returns */
+#endif
     return final_status;
 }
