@@ -41,7 +41,11 @@ int main(int argc,char **argv) {
         gui_nav_notify(i);
         audio_cb(NULL,(Uint8 *)out,sizeof out);
         assert(abs(out[0] - first_sample[i] / 4) <= 1 && g_engine.current_rpm == rpm);
+        audio_gps_connected();
+        memset(out,0,sizeof out); audio_cb(NULL,(Uint8 *)out,sizeof out);
+        assert(out[0]>0 && sfx_fe_event_voice(menu_sounds,SFX_FE_GPS_CONNECTED)==17);
         g_vol_master = 0;
+        audio_gps_connected();
         audio_cb(NULL,(Uint8 *)out,sizeof out);
         for (int k=0;k<128;k++) assert(out[k] == 0);
         g_vol_master = g_vol_sfx = 1;

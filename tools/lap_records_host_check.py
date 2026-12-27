@@ -31,6 +31,7 @@ static int ai_race=1, race_state, drag_active, finish_place, nai=3, laps_writabl
 static float wall_impulse, race_contact;
 static const char *laps_file="build/lap-records-host-unused.sav";
 static void cam_mkdir_parents(const char *file) { (void)file; }
+static void save_notice_report(int ok, int automatic) { (void)ok; (void)automatic; }
 static void step(void) {
     int drag_failure_checked=0;
 STEPS

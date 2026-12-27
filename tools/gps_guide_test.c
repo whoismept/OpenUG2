@@ -1,6 +1,7 @@
 /* Synthetic road file and real host/worker lifecycle; no renderer or game run. */
 #include "gps_guide.h"
 #include "gps_retail.h"
+#include "gps_satellite.h"
 #include <SDL.h>
 #include <assert.h>
 #include <sys/stat.h>
@@ -95,17 +96,22 @@ static void choose(GpsGuide *g,World *w,DbgState *d,float *car,float x,float y) 
 int main(void) {
     SDL_SetMainReady();
     assert(!SDL_Init(0));
-    make_dir("build/gps-guide-fixture");
-    fixture("build/gps-guide-fixture");
+    make_dir("build/scratch");
+    make_dir("build/scratch/gps-guide-fixture");
+    fixture("build/scratch/gps-guide-fixture");
     float xy[]={0,0,100,0,100,100};
     int start[]={0,1,3,4},list[]={1,0,2,1}; char open[]={1,1,1};
     static World w;
     w.city.nav=xy; w.city.nnav=3; w.city.adjstart=start;
     w.city.adjlist=list; w.city.nadj=4; w.city.navopen=open;
     DbgState d={0}; float car[]={20,0,0};
-    GpsGuide *g=gps_guide_create("build/gps-guide-fixture",0); assert(g);
+    GpsGuide *g=gps_guide_create("build/scratch/gps-guide-fixture",0); assert(g);
+    assert(!hud(g).gps_destination_active && !gps_guide_connected_event(g,0));
     choose(g,&w,&d,car,900,0);
     assert(d.gps_n>2 && d.gps_xy && hud(g).nav_active);
+    assert(hud(g).gps_destination_active && hud(g).gps_satellite_state==GPS_SAT_CONNECTED);
+    assert(gps_guide_connected_event(g,0));
+    assert(!gps_guide_connected_event(g,0));
     assert(fabsf(hud(g).nav_bearing)<.01f);
     /* Pause freezes simulation, not route ownership, even at 59 km/h.
        Resume keeps the same solved route and bearing without another request. */
@@ -142,9 +148,15 @@ int main(void) {
     d.gps_request=1; d.gps_want_x=800; tick(g,&w,&d,car);
     gps_guide_cancel(g,&d);
     for (int i=0;i<20;i++) { tick(g,&w,&d,car); SDL_Delay(1); }
-    assert(!d.gps_n && !hud(g).nav_active);
-    choose(g,&w,&d,car,900,0); car[0]=890; tick(g,&w,&d,car);
-    assert(!d.gps_n && !hud(g).nav_active);
+    assert(!d.gps_n && !hud(g).nav_active && !hud(g).gps_destination_active);
+    assert(!gps_guide_connected_event(g,0));
+    choose(g,&w,&d,car,900,0);
+    car[0]=875; tick(g,&w,&d,car);
+    assert(hud(g).gps_destination_active); /* exactly 25 m is not arrival */
+    car[0]=875.01f; tick(g,&w,&d,car);
+    assert(!hud(g).gps_destination_active); /* upstream XY-only strict boundary */
+    car[0]=300; choose(g,&w,&d,car,900,0); car[0]=890; tick(g,&w,&d,car);
+    assert(!d.gps_n && !hud(g).nav_active && !hud(g).gps_destination_active);
     /* Changing world/mode while pending discards the old route. */
     car[0]=20; d.gps_request=1; d.gps_want_x=900; tick(g,&w,&d,car);
     w.city.mode=MODE_RACE_EVENT; tick(g,&w,&d,car);
@@ -166,10 +178,14 @@ int main(void) {
     assert(!d.gps_path && !d.gps_xy);
     gps_guide_free(g);
     /* No road file: the real upstream graph router remains available. */
-    g=gps_guide_create("build/gps-guide-fixture/not-present",0); assert(g); car[0]=20;
+    g=gps_guide_create("build/scratch/gps-guide-fixture/not-present",0); assert(g); car[0]=20;
     choose(g,&w,&d,car,100,100);
     assert(d.gps_n==3 && !d.gps_xy && hud(g).nav_active);
-    HudState racing={.racing=1}; gps_guide_hud(g,&racing); assert(!racing.nav_active);
+    assert(hud(g).gps_satellite_state==GPS_SAT_CONNECTED);
+    HudState racing={.racing=1}; gps_guide_hud(g,&racing);
+    assert(!racing.nav_active && racing.gps_satellite_state==GPS_SAT_INACTIVE);
+    assert(!gps_guide_connected_event(g,1));
+    assert(gps_guide_connected_event(g,0));
     car[0]=100; car[1]=50; tick(g,&w,&d,car);
     assert(hud(g).nav_bearing>1.5f && hud(g).nav_bearing<1.6f);
     car[0]=0; car[1]=0; choose(g,&w,&d,car,0,0);
@@ -180,9 +196,15 @@ int main(void) {
     /* Existing race-corridor pruning still rejects a blocked destination. */
     w.city.mode=MODE_RACE_EVENT; open[2]=0; car[0]=20; car[1]=0;
     choose(g,&w,&d,car,100,100); assert(!d.gps_n && !hud(g).nav_active);
+    assert(hud(g).gps_destination_active && hud(g).gps_satellite_state==GPS_SAT_NO_PATH);
+    assert(!gps_guide_connected_event(g,0));
     open[2]=1; w.city.mode=MODE_FREEROAM;
+    World empty={0}; empty.city.mode=MODE_FREEROAM;
+    choose(g,&empty,&d,car,1000,1000);
+    assert(!hud(g).nav_active && hud(g).gps_satellite_state==GPS_SAT_UNABLE);
+    assert(!gps_guide_connected_event(g,0));
     gps_guide_free(g);
-    g=gps_guide_create("build/gps-guide-fixture",1); assert(g);
+    g=gps_guide_create("build/scratch/gps-guide-fixture",1); assert(g);
     d.gps_want_x=900; d.gps_want_y=0; d.gps_request=1;
     tick(g,&w,&d,car); assert(d.gps_n>2 && hud(g).nav_active);
     gps_guide_free(g); SDL_Quit();

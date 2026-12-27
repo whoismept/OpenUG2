@@ -1,9 +1,11 @@
 /* Independent native asset-driven HUD. All placement comes from package data. */
 #include "hud.h"
+#include "gps_signal_hud_types.h"
 #include "hud_asset.h"
 #include "hud_texture.h"
 #include "hud_baseline.h"
 #include "hud_race.h"
+#include "style_race.h"
 #include "race.h"
 #include "map_bake.h"
 #include "tex_override.h"
@@ -56,6 +58,7 @@ static const RhiParamLayout hud_param_layout = {
  sizeof(HudParams), "HudParams"
 };
 struct Hud {
+ GpsHud gps_signal;
  HudBaseline *auxiliary;
  HaPackage package; Pack packs[PACK_COUNT]; Font fonts[FONT_COUNT]; size_t font_count;
  Texture *textures;
@@ -66,6 +69,8 @@ struct Hud {
  struct { int node,skin,scale; Texture texture; } skin_cache[256]; size_t skin_cache_count;
  HaMapFrame pick_frame; unsigned char *mask_alpha; int mask_width,mask_height;
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
+ int style_nodes[2], style_fallback, style_row, style_score, style_multiplier;
+ double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
  char *data_root;
@@ -349,7 +354,7 @@ static double fit_shift(const Hud*h,int i,int w,int ht){
  * elements, readout text). Authoring sample items and event widgets are excluded. */
 static int fit_eligible(Hud*h,int i){
  const HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return 0;
- if(n->kind==HA_KIND_TEXT){for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
+ if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1])return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
  if(i==h->drift_angle_left||i==h->drift_angle_right||i==h->drift_angle_compact||
@@ -452,7 +457,9 @@ int hud_nos_glow_event(Hud*h,double now_ms){
  if(!h||!ha_glow_trigger(h->settings.nos_glow,now_ms,h->glow_active,h->glow_start,h->settings.glow_ms_per_unit))return 0;
  h->glow_active=1;h->glow_start=now_ms;return 1;
 }
+#include "gps_signal_hud_data.h"
 static void release_layout(Hud*h){
+ gps_hud_release(&h->gps_signal);
  for(size_t c=0;c<h->skin_cache_count;c++)rhi_texture_destroy(h->skin_cache[c].texture.id);
  for(size_t i=0;i<h->package.resource_count;i++)if(h->textures&&h->textures[i].id.id)rhi_texture_destroy(h->textures[i].id);
  free(h->textures);h->textures=NULL;free(h->mask_alpha);h->mask_alpha=NULL;h->mask_width=h->mask_height=0;
@@ -477,6 +484,7 @@ static int load_layout(Hud*h,int mode){
  release_layout(h);h->layout_mode=mode;
  if(!textures){ha_free(&next);diagnostic(h,"requested driving HUD package unavailable");return 0;}
  h->package=next;h->textures=textures;
+ gps_hud_load(h,mode);
  if(h->package.diagnostics)diagnostic(h,"rejected package objects or references");
  for(size_t i=0;i<h->package.resource_count;i++){HaResource*r=h->package.resources+i;
   if(r->kind!=1||!r->name)continue;uint32_t key=ha_texture_hash(r->name);
@@ -505,6 +513,10 @@ static int load_layout(Hud*h,int mode){
   h->drift_turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  }
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=mode?node_key(h,hud_race_field_key(kind,k),HA_KIND_TEXT):-1;
+ h->style_nodes[0]=mode?node_key(h,0x27754c7fu,HA_KIND_TEXT):-1;
+ h->style_nodes[1]=mode?node_key(h,0x15d0e247u,HA_KIND_TEXT):-1;
+ h->style_fallback=mode==4 && (h->style_nodes[0]<0 || h->style_nodes[1]<0);
+ if(h->style_fallback)h->style_nodes[0]=h->style_nodes[1]=node_key(h,0x565f28aeu,HA_KIND_TEXT);
  fit_classify(h);h->layout_ready=1;return 1;
 }
 Hud *hud_init(const char*root){
@@ -519,6 +531,7 @@ Hud *hud_init(const char*root){
   if(h->packs[i].data){h->packs[i].tpk=n2_tpk_open(h->packs[i].data,(long)h->packs[i].len);catalog(h->packs+i,h->packs[i].data,h->packs[i].len,0);}else diagnostic(h,path);
  }
  for(int i=0;i<7;i++)if(h->packs[i].data)metadata(h,h->packs[i].data,h->packs[i].len,0);
+ style_config_read(&h->style_config,h->packs[5].data,h->packs[5].len);
  h->track_ok=track_map_origin(&h->packs[5],4000,h->origin);
  if(!h->track_ok)diagnostic(h,"city track metadata missing or invalid");
  load_layout(h,0);init_shader(h);return h;
@@ -697,8 +710,10 @@ static void map_vertices(Hud*h,const float*v,int count,int lines,float r,float g
  if(lines){rhi_cmd_bind_pipeline(h->line_pipe);rhi_cmd_bind_index_buffer(h->line_ibo);rhi_cmd_draw_indexed((uint32_t)(count-1)*2,0);}
  else{rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_index_buffer(h->ibo);rhi_cmd_draw_indexed(6,0);}
 }
+#include "gps_signal_hud_draw.h"
 static void map_overlay(Hud*h,const HudState*s,int show_route){
  if(!h->pick_frame.enabled)return;
+ gps_hud_draw_circle(h,s);
  float vertices[(HA_LIMIT+1)*6];
  /* shortcut: overlays accept up to HA_LIMIT points; stream larger decoded courses when needed. */
  if(show_route&&s->racing&&s->route_xy&&s->route_n>1&&s->route_n<=HA_LIMIT){
@@ -735,11 +750,43 @@ static void map_overlay(Hud*h,const HudState*s,int show_route){
   if(ok)map_vertices(h,vertices,4,0,1,s->racing?.3f:.55f,s->racing?.15f:.05f);
  }
 }
+/* Each Hud belongs to one player; its live rank and clock arrive after the
+ * split-screen adapter has supplied that player's telemetry. */
+static void style_race_text(Hud *h,const HudState *s,int w,int height) {
+ unsigned mode=style_mode(s->race_kind==N2_RACE_DRAG,0,s->race_kind==N2_RACE_STREETX,
+                          s->race_kind==N2_RACE_SPRINT);
+ if(h->style_race.active && (h->style_race.event!=s->race_event_id ||
+    s->elapsed_seconds<h->style_race.elapsed))h->style_until=0;
+ StyleRaceAward award=style_race_step(&h->style_race,&h->style_config,mode,
+     s->style_enabled,s->race_phase==HUD_RACE_RUNNING,s->race_event_id,
+     s->elapsed_seconds,s->position,s->cars,s->speed_kmh/3.6f);
+ if(!s->style_enabled || s->race_phase==HUD_RACE_COUNTDOWN)h->style_until=0;
+ if(award.event.phase) {
+  h->style_row=award.row;h->style_score=award.event.score;h->style_multiplier=award.event.multiplier;
+  h->style_until=s->clock_ms+1000;
+ }
+ if(!s->style_enabled || s->clock_ms>=h->style_until || !isfinite(s->clock_ms))return;
+ const char *caption=style_language_text(h->packs[1].data,h->packs[1].len,
+                                        h->style_config.row[h->style_row].language);
+ if(!caption)return;
+ char score[48];int multiplier=h->style_multiplier>0?h->style_multiplier:1;
+ if(multiplier>1)snprintf(score,sizeof score,"+%dx%d",h->style_score/multiplier,multiplier);
+ else snprintf(score,sizeof score,"+%d",h->style_score);
+ for(int k=0;k<2;k++) {
+  int i=h->style_nodes[k];if(i<0)continue;
+  HaNode *n=h->package.nodes+i;HaNode saved=*n;n->appearance=1;
+  if(h->style_fallback){n->position[0]=284;n->position[1]=k?-2:-9;
+   n->size[0]=n->size[1]=.9f;n->justification=2;}
+  h->tint_rgba[0]=202;h->tint_rgba[1]=244;h->tint_rgba[2]=138;h->tint_rgba[3]=255;h->tint_on=1;
+  text(h,i,k?score:caption,w,height);h->tint_on=0;*n=saved;
+ }
+}
 /* Text with its role's tint (C1-3/E1 gear colour; others authored). */
 static void role_text(Hud*h,int i,int role,int gear,int change,double speed_mps,const char*s,int w,int height){if(i<0)return;HaNode*n=h->package.nodes+i;ha_text_tint(role,gear,change,speed_mps,h->settings.gear_standstill_mps,n->color,h->settings.gear_colour,h->tint_rgba);h->tint_on=1;text(h,i,s,w,height);h->tint_on=0;}
 void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int height){if(!h)return;
  h->pick_frame.enabled=0;if(!s||w<=0||height<=0)return;h->pick_frame.width=w;h->pick_frame.height=height;
  if(!load_layout(h,layout_mode(s)))return;
+ gps_hud_update(h,s);
  {HaWidget shown;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,1,&shown);
   /* Set 4 D4: while the authored widget is drawn, inherited message visuals are suppressed. */
   if(rp&&unused&&(!s->racing||s->nav_active)){HudState base=*s;
@@ -802,6 +849,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  HaWidget wid;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,h->centre_texture.id.id!=0,&wid);
  if(wid.diagnostic)diagnostic(h,h->widget_ok?"widget centre figure texture missing; figure omitted":"widget targets unresolved; widget hidden");
  h->hud_params->halfSize[0]=w*.5f;h->hud_params->halfSize[1]=height*.5f;h->tint_on=0;h->clip[3]=0;
+ gps_hud_draw_dish(h,s,w,height);
  /* Stable insertion sort by transformed depth. Higher z first. */
  size_t count=h->package.count;size_t order[HA_LIMIT];float depthvalues[HA_LIMIT];for(size_t i=0;i<count;i++){float zero[3]={0},p[3];ha_point(&h->package,i,zero,p,0);order[i]=i;depthvalues[i]=p[2];size_t j=i;while(j&&depthvalues[order[j-1]]<depthvalues[i]){order[j]=order[j-1];j--;}order[j]=i;}
  for(size_t k=0;k<count;k++){int i=(int)order[k];HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance||n->kind!=1)continue;const char*r=resource_name(h,n);int gauge=!s->hide_gauge&&(drag_gauge(h,i)||i==h->needle||(descendant(h,i,h->gauge_root)&&r&&(skin_resource(r)||!strcmp(r,"3rdperson_rpmdial.tga")||(redline>0&&!strcmp(r,"3rdperson_redline.tga")))));int map=mapon&&(i==h->mapnode||i==h->north||i==h->player||descendant(h,i,h->border));
@@ -863,8 +911,10 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  quad(h,i,rect,uv,t,angle,w,height,i==h->player,roads,mapuv,heading);if(owned)rhi_texture_destroy(t.id);if(roads)map_overlay(h,s,!authored_map);}
  h->tint_on=0;h->clip[3]=0;
  if(!s->hide_gauge){char buf[32];if(ha_speed(s->speed_kmh/3.6,!s->imperial_units,buf))text(h,h->speed,buf,w,height);else diagnostic(h,"speed suppressed: invalid or outside 0..INT_MAX");if(!ha_gear(s->gear,buf))diagnostic(h,"unsupported gear state");role_text(h,h->gear,HA_TEXT_GEAR,s->gear,s->gear_change_in_progress!=0,s->speed_kmh/3.6,buf,w,height);text(h,h->unit,s->imperial_units?"MPH":"KM/H",w,height);}
+ style_race_text(h,s,w,height);
  if(s->racing)race_text(h,s,w,height,compact_angle);
  else notice_text(h,s,w,height);
+ gps_hud_draw_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
  if(own_lines)rhi_texture_destroy(turbo_lines.id);
  if(bank>0){role_text(h,h->bank_label,HA_TEXT_BANK_LABEL,0,0,0,ha_bank_label,w,height);role_text(h,h->bank_value,HA_TEXT_BANK_VALUE,0,0,0,bankbuf,w,height);}

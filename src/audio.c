@@ -216,6 +216,8 @@ static void menu_event(void *user, int event) {
     SDL_UnlockAudioDevice(menu_device);
 }
 
+#include "gps_signal_audio.h"
+
 static void audio_render_menu(void *user, int16_t *out, int frames) {
     (void)user;
     sfx_fe_set_volume(menu_sounds, menu_gain * g_vol_master * g_vol_sfx);

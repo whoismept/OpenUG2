@@ -1,6 +1,9 @@
 /* save_import_test.c -- src/save_import.h on made-up saves. With SAVE=FILE it also reports a player's own save. */
 #include <stdio.h>
 #include "save_import.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 static int checks, failed;
 #define CHECK(cond, what) do { checks++; if (!(cond)) { failed++; printf("FAIL: %s\n", what); } } while (0)
@@ -50,6 +53,18 @@ int main(int argc, char **argv) {
     remove(career);
     CHECK(save_import_run(sav, career, garage, cars, 3, &in, &missing) && !save_import_exists(career), "an existing garage is refused too");
     remove(garage);
+#ifndef _WIN32
+    /* A career that cannot be opened now is still a career. */
+    career_new(&c); c.money = 777;
+    CHECK(career_save(&c, career) && !chmod(career, 0), "a locked career for the test");
+    if (geteuid() != 0) {
+        CHECK(save_import_run(sav, career, garage, cars, 3, &in, &missing) && !save_import_exists(garage), "a locked career is refused");
+        CHECK(!chmod(career, 0600) && career_load(&c, career) == 1 && c.money == 777, "and stays as it was");
+    }
+    remove(career);
+#endif
+    CHECK(save_import_run(sav, career, "/nonexistent/x/garage.sav", cars, 3, &in, &missing) && !save_import_exists(career),
+          "a failed garage write leaves no career");
     CHECK(save_import_run(sav, career, garage, cars, 0, &in, &missing) && !save_import_exists(career) && !save_import_exists(garage),
           "no installed car: nothing written");
     CHECK(save_import_run(sav, "/nonexistent/x/career.sav", garage, cars, 3, &in, &missing) && !save_import_exists(garage),
