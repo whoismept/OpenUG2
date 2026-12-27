@@ -1524,6 +1524,17 @@ static void starting_grid_test(const char *root) {
             floor[1]=floor[6]=-100;floor[11]=floor[16]=300;
         }
         free(course.xy);
+        {   /* backward: the outline turned round, the B grid (none here), and forward again afterwards */
+            WEvent *turned=&w.city.ev[0];float first[2]={turned->poly[0][0],turned->poly[0][1]},last[2]={turned->poly[1][0],turned->poly[1][1]};
+            assert(world_race_start_way(&w,root,0,1,1)==2 && turned->backward && w.city.race.ngrid==0);
+            assert(!memcmp(turned->poly[0],last,sizeof last) && !memcmp(turned->poly[1],first,sizeof first));
+            assert(w.city.race.gate[0].dx*(first[0]-last[0])+w.city.race.gate[0].dy*(first[1]-last[1])>0);
+            assert(world_race_start_way(&w,root,0,1,1)==2 && !memcmp(turned->poly[0],last,sizeof last));
+            uint32_t back=0x8f90f7bfu;for(int k=0;k<9;k++)if(order[k]<8)memcpy(bytes+16+48*k+8,&back,4);
+            f=fopen(file,"wb");assert(f);assert(fwrite(bytes,1,sizeof bytes,f)==sizeof bytes);assert(!fclose(f));
+            assert(world_race_start_way(&w,root,0,1,1)==2 && w.city.race.ngrid==8);
+            assert(world_race_start(&w,root,0,1)==2 && !turned->backward && !memcmp(turned->poly[0],first,sizeof first));
+        }
         if(layout==5) {
             uint32_t size=56;memcpy(bytes+4,&size,4);
             f=fopen(file,"wb");assert(f);assert(fwrite(bytes,1,64,f)==64);assert(!fclose(f));

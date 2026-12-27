@@ -319,6 +319,12 @@ void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *ent
         GcSlot g = gc_slot(car, i);
         int node = v->slot[i];
         UgNode *nd = &sc->nodes[node];
+        unsigned bit = 1u << i;
+        if (v->scr->enter_done && !v->scr->exit_started && !nd->pl.running && !(v->enter_applied & bit)) {
+            /* A slot's entry fade may outlast the package's entry message. */
+            v->last_alpha[i] = -1;
+            v->enter_applied |= bit;
+        }
         nd->tex_override = entries ? entries[i].tex : 0;
         hide(sc, node, !g.visible || nd->tex_override <= 0);   /* no art: omitted, never replaced */
         ug_scene_app_set_size(sc, node, g.w, g.h);
@@ -489,7 +495,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     UgScene *sc = &s->scene;
     const UgAssets *as = s->assets;
     const GlAnchors *a = &v->anchors;
-    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen == OM_SCREEN_DISPLAY;
+    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen != OM_SCREEN_PLAYER && m->screen != OM_SCREEN_CUSTOMIZE;   /* SPEC_GUI_ART 4.5 */
 
     /* headers (5) */
     uint32_t key;
@@ -623,7 +629,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     hide(sc, v->tab, !bar);
     hide(sc, v->end1, !bar);
     hide(sc, v->end2, !bar);
-    hide(sc, v->arrow1, !bar || ingame_display);             /* in-game Display page: arrows hidden */
+    hide(sc, v->arrow1, !bar || ingame_display);             /* in game only Player and Customize show them */
     hide(sc, v->arrow2, !bar || ingame_display);
     if (bar && v->tab >= 0 && v->rail >= 0) {
         const UgNode *rail = &sc->nodes[v->rail];
