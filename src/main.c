@@ -9316,6 +9316,7 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "options: lighting, car reflection/shadow and road reflection updated\n");
             }
         }
+        music_trax = pause_menu_trax_open(pause_menu);
         if (pause_action != FE_ACTION_NONE && main_menu_is_open(main_menu)) {   /* the front end's option screens closed */
             main_menu_options_done(main_menu);
             sim_reset = 1;
@@ -11221,6 +11222,7 @@ int main(int argc, char **argv) {
         int race_nos_allowed = !world.city.race.active || world.city.race.ev<0 ||
             (world.city.ev[world.city.race.ev].info.kind!=N2_RACE_STREETX &&
              world.city.ev[world.city.race.ev].info.kind!=N2_RACE_DRIFT);
+        music_player_play(music, pause_menu_take_song(pause_menu));
         /* Gameplay camera: per-car record, event set-up and look-back (held). */
         gamecam_load_car(&gc,dataroot,carname);
         int gc_drift=world.city.race.active && world.city.race.kind==N2_RACE_DRIFT;
@@ -12660,6 +12662,7 @@ int main(int argc, char **argv) {
         }
         if (airport.active && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui)) {
             intro_view = 1;
+            frame_policy.hud_blocked = 1;   /* a scene, like the race intro: no HUD over it */
             nis_scene_camera_sample(&airport.camera, fmaxf(0, airport.tick - 1 + render_alpha), NULL, &intro_pose);
         }
 
@@ -16379,7 +16382,7 @@ int main(int argc, char **argv) {
             front = front || frontend_open;
 #endif
             chyron_update(chyron, music_player_song(music), music_player_serial(music), front,
-                          pause_frame || pending_car >= 0 || pending_track >= 0 ? 0 : (float)frame_seconds);
+                          music_held(pause_frame, music_trax, pending_car >= 0 || pending_track >= 0) ? 0 : (float)frame_seconds);
             ug_cv_clear(&chyron_canvas);
             chyron_draw(chyron, &chyron_ctx, &chyron_canvas);
             if (ug_cv_visual_status(&chyron_canvas) == UG_VIS_OK) {

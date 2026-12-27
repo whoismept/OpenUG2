@@ -7,6 +7,7 @@
  * to inputs, advances time, switches packages at exit-complete and renders. If a package, art or font
  * is missing the affected screen is not drawn (no native fallback): input and results keep working. */
 #include "pause_menu.h"
+#include "fe_trax.h"
 #include "pause_menu_layout.h"
 #include "pause_menu_binding.h"
 #include "gui_timing.h"
@@ -72,6 +73,11 @@ struct PauseMenu {
     OmScreen view_screen;
     GvCarousel car_v;
     GvList list_v;
+    FeTrax trax;
+    StTraxEntry trax_initial[ST_TRAX_COUNT];
+    uint32_t trax_initial_order;
+    ChyronSong songs[CHYRON_SONGS];
+    int songs_loaded, song_wanted;
     GvControls ctl_v;            /* UI_Options_PC_Controller.fng */
     int visual;                  /* the current screen was built and can be drawn */
     int pause_root;
@@ -156,6 +162,8 @@ static void pause_switch_view(PauseMenu *p, PmView want, OmScreen scr) {
         } else if (want == PM_HUB) {
             ok = gv_carousel_bind(&p->car_v, &p->scr, &p->options.hub);
             p->seen_hub_exit = p->options.exit_serial;
+        } else if (want == PM_TRAX) {
+            ok = ftx_bind(&p->trax, &p->scr);
         } else if (want == PM_CONTROLS) {
             ok = gv_controls_bind(&p->ctl_v, &p->scr, &p->options.cm);
             p->seen_ctl_dialog = p->options.dialog_serial;
@@ -212,7 +220,14 @@ static void pause_views_update(PauseMenu *p, float ms) {
                   om_screen(&p->options) == OM_SCREEN_CREDITS ? PM_CREDITS :
                   om_screen(&p->options) == OM_SCREEN_TRAX ? PM_TRAX : PM_LIST;
     OmScreen scr = want == PM_PAUSE ? OM_SCREEN_CLOSED : om_screen(&p->options);
-    if (want != p->view || scr != p->view_screen) pause_switch_view(p, want, scr);
+    if (want != p->view || scr != p->view_screen) {
+        if (want == PM_TRAX && p->options.cfg.profile) {
+            ftx_open(&p->trax, p->options.cfg.profile);
+            memcpy(p->trax_initial, p->trax.entry, sizeof p->trax_initial);
+            p->trax_initial_order = p->trax.order;
+        }
+        pause_switch_view(p, want, scr);
+    }
     if (p->visual && p->scr.loaded) {
         gv_screen_update(&p->scr, ms);
         if (p->view == PM_PAUSE) {
@@ -246,6 +261,9 @@ static void pause_views_update(PauseMenu *p, float ms) {
             const char *hd = om_header(p->options.cfg.ctx, OM_SCREEN_HUB, 0, &key);
             gv_carousel_apply(&p->car_v, &p->options.hub, e, nh, gv_text(&p->assets, key, hd),
                               p->options.blink_serial, p->options.blink_dir);
+        } else if (p->view == PM_TRAX) {
+            ftx_sync(&p->trax, p->songs_loaded ? p->songs : NULL);
+            if (p->options.exiting) gv_screen_exit(&p->scr);
         } else if (p->view == PM_CONTROLS) {
             if (p->options.dialog_serial != p->seen_ctl_dialog) {      /* the reset dialog dims the screen (1.4) */
                 p->seen_ctl_dialog = p->options.dialog_serial;
@@ -268,6 +286,7 @@ PauseMenu *pause_menu_create(const char *dataroot) {
     ug_ctx_init(&p->ui);
     p->assets.main_face = -1;
     p->pill_hover = -1;
+    p->songs_loaded = chyron_load_songs(p->songs, dataroot);
     p->assets_open = ug_assets_open_ingame(&p->assets, dataroot, NULL, p->status, sizeof p->status);
     if (p->assets_open) {
         ug_skin_resolve(&p->skin, &p->assets);
@@ -371,6 +390,8 @@ int pause_menu_open_options(PauseMenu *p) {
     }
     return p->open;
 }
+int pause_menu_take_song(PauseMenu *p) { int song = p ? p->song_wanted - 1 : -1; if (p) p->song_wanted = 0; return song; }
+int pause_menu_trax_open(const PauseMenu *p) { return p && p->open && p->options.screen == OM_SCREEN_TRAX; }
 int pause_menu_is_open(const PauseMenu *p) { return p && p->open; }
 void pause_menu_set_options(PauseMenu *p, StGraphics *gfx, const StGfxCaps *caps, StRegStore *store) {
     if (!p) return;
@@ -509,7 +530,21 @@ static void pause_pill_clear(PauseMenu *p) {
 static void pause_key(PauseMenu *p, PmKey k) {
     if (p->page && p->open && k != PMK_NONE) { if (p->page->key) p->page->key(p, k); return; }
     if (!p->open || k == PMK_NONE) return;
-    if (om_is_open(&p->options)) { om_input(&p->options, om_of(k)); return; }
+    if (om_is_open(&p->options)) {
+        if (p->options.screen == OM_SCREEN_TRAX && !p->options.exiting) {
+            if (k == PMK_UP || k == PMK_DOWN) ftx_move(&p->trax, k == PMK_UP ? -1 : 1);
+            else if (k == PMK_LEFT || k == PMK_RIGHT) ftx_mode(&p->trax, k == PMK_LEFT ? -1 : 1);
+            else if (k == PMK_ACCEPT) p->song_wanted = ftx_song(&p->trax) + 1;
+            else if (k == PMK_BACK || (k == PMK_START && p->options.cfg.ctx == OM_CTX_INGAME)) {
+                StProfile *profile = p->options.cfg.profile;
+                if (k == PMK_BACK) ftx_commit(&p->trax, profile);
+                if (memcmp(p->trax_initial, profile->trax, sizeof p->trax_initial) ||
+                    p->trax_initial_order != (profile->audio.trax_order != 0))
+                    p->options.profile_dirty = 1;
+            }
+        }
+        om_input(&p->options, om_of(k)); return;
+    }
     PsInput in = ps_of(k);
     if (in != PS_IN_NONE) ps_input(&p->ps, in);
 }
@@ -543,7 +578,12 @@ static void pause_pointer_press(PauseMenu *p, float x, float y) {
     }
     if (p->page) { if (p->page->press) p->page->press(p, x, y); return; }
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
-    if (om_is_open(&p->options)) { om_pointer_click(&p->options, x - 320, y - 240); return; }
+    if (om_is_open(&p->options)) {
+        if (p->options.screen == OM_SCREEN_TRAX && !p->options.exiting) {
+            if (ftx_tap(&p->trax, x - 320, y - 240) == 2) pause_key(p, PMK_ACCEPT);
+        } else om_pointer_click(&p->options, x - 320, y - 240);
+        return;
+    }
     if (p->ps.exiting) return;
     if (!p->ps.dialog.open) {
         if (ug_rect_hit(pause_menu_bounds(PAUSE_BACK), x, y)) { ps_input(&p->ps, PS_IN_BACK); p->press_pill = 1; return; }
@@ -589,6 +629,12 @@ void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win) {
     if (e->type == SDL_KEYDOWN && !e->key.repeat && om_controls_capturing(&p->options)) {
         om_key_down(&p->options, (int)e->key.keysym.scancode);     /* a capture takes the raw key: Escape cancels */
         return;
+    }
+    if (p->options.screen == OM_SCREEN_TRAX && !p->options.exiting) {
+        if (e->type == SDL_KEYDOWN && !e->key.repeat && e->key.keysym.scancode == SDL_SCANCODE_C) { ftx_grab(&p->trax); return; }
+        if (e->type == SDL_KEYDOWN && !e->key.repeat && (e->key.keysym.sym == SDLK_PAGEUP || e->key.keysym.sym == SDLK_PAGEDOWN)) { ftx_order(&p->trax); return; }
+        if (e->type == SDL_CONTROLLERBUTTONDOWN && e->cbutton.button == SDL_CONTROLLER_BUTTON_X) { ftx_grab(&p->trax); return; }
+        if (e->type == SDL_CONTROLLERBUTTONDOWN && (e->cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER || e->cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) { ftx_order(&p->trax); return; }
     }
     if (e->type == SDL_KEYDOWN && !e->key.repeat) {
         switch (e->key.keysym.sym) {
