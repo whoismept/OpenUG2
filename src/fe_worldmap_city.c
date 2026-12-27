@@ -2,6 +2,13 @@
 #include "ugui/ugui_bundle.h"
 #include <limits.h>
 
+/* A shop of this type has been entered: by type and stage in older careers, by name since. */
+static int city_type_found(const ShopProgress *g,const ShopCareer *c,int type) {
+    if(type<0||type>=8)return 0;
+    if(g->found[type]>=0)return 1;
+    for(int i=0;i<c->nshop;i++)if((g->shops>>i&1u) && c->shop[i].type==type)return 1;
+    return 0;
+}
 int fwm_city_icons(FeMapIcon *out,int cap,const ShopSite *sites,int nsites,
                    const ShopProgress *progress,const ShopCareer *career,
                    const int *offers,const float (*pos)[3],int noffers) {
@@ -10,11 +17,10 @@ int fwm_city_icons(FeMapIcon *out,int cap,const ShopSite *sites,int nsites,
     static const char *const shop_labels[SHOP_KINDS]={"MINIMAP_BODY",NULL,"MINIMAP_GRAPHICS",
         "MINIMAP_PERFORMANCE","MINIMAP_CARLOT","MINIMAP_GARAGE"};
     static const char *const event_labels[6]={"QR_CIRCUIT","QR_SPRINT","QR_STREET_CROSS",NULL,"QR_DRAG","QR_DRIFT"};
-    /* Same type numbering and FOUND/type/stage granularity as the host's shops.
-     * Upstream has no persistent per-placement discovery bit. */
+    /* Every shop of a type shows once one of them was entered. */
     for(int i=0;sites && i<nsites && n<cap;i++) {
         int k=sites[i].kind;
-        if(k<0||k>=SHOP_KINDS||!sites[i].icon||progress->found[shop_retail_type(k)]<0)continue;
+        if(k<0||k>=SHOP_KINDS||!sites[i].icon||!city_type_found(progress,career,shop_retail_type(k)))continue;
         FeMapIcon q={.x=sites[i].pos[0],.y=sites[i].pos[1],.kind=FWM_ICON_SHOP,
             .id=(uint32_t)i,.label_key=shop_labels[k]?shop_hash(shop_labels[k]):0xa4e5ee6cu,
             .texture_key=shop_hash(shop_kinds[k].icon)};
