@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h src/tournament.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h src/tournament.h src/challenge.h
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -82,6 +82,13 @@ career-check: tools/career_check.c src/shop.h src/career.h src/save_replace.h sr
 	$(CC) $(CFLAGS) -Isrc tools/career_check.c -o build/career_check -lz -lm
 	./build/career_check $(DATA)
 .PHONY: career-check
+
+# with the game data it also checks the shipped tables: make challenge-test DATA=/path/to/game
+challenge-test: tools/challenge_test.c src/challenge.h src/shop.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/challenge_test.c -o build/challenge_test -lz -lm
+	./build/challenge_test $(if $(filter command environment,$(firstword $(origin DATA))),$(DATA))
+.PHONY: challenge-test
 
 tournament-test: tools/tournament_test.c src/tournament.h
 	@mkdir -p build
