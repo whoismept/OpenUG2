@@ -1,11 +1,23 @@
 /* Independent native asset-driven HUD. All placement comes from package data. */
 #include "hud.h"
+#include "gps_signal_hud_types.h"
 #include "hud_asset.h"
 #include "hud_texture.h"
 #include "hud_baseline.h"
 #include "hud_race.h"
+#include "style_race.h"
 #include "race.h"
 #include "map_bake.h"
+#include "tex_override.h"
+
+/* One bake on the worker. event>0 is a race map, 0 the free-roam map. */
+typedef struct {
+ SDL_Thread *thread; SDL_atomic_t done; Uint32 begin;
+ const MbLayers *layers;
+ unsigned char *src,*rgb; int w,h,event,size,active,cached;
+ float *route; int route_n,route_loop;   /* the racing line, copied: owned here */
+ char cache[1100];    /* empty: no cache. cached: read this; otherwise write it */
+} MapJob;
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -19,7 +31,7 @@
 #define FONT_COUNT 64
 typedef struct { const unsigned char *slots; uint32_t size; } Slots;
 typedef struct { unsigned char *data; size_t len; N2Tpk tpk; Slots *slots; size_t slot_count; } Pack;
-typedef struct { RhiTexture id; int w,h; } Texture;
+typedef struct { RhiTexture id; int w,h; unsigned char blend; } Texture;
 /* atlas is the set 8 repacked glyph atlas (transparent one-texel gutter per
  * cell); cells[i] is glyph i's cell in it, inv_w/inv_h its texel size. With
  * cells NULL (repack failed) the original atlas and header sizes are used. */
@@ -46,23 +58,29 @@ static const RhiParamLayout hud_param_layout = {
  sizeof(HudParams), "HudParams"
 };
 struct Hud {
+ GpsHud gps_signal;
  HudBaseline *auxiliary;
  HaPackage package; Pack packs[PACK_COUNT]; Font fonts[FONT_COUNT]; size_t font_count;
  Texture *textures;
  RhiShader hud_shader; HudParams *hud_params;   /* the shader + its parameter block */
- RhiPipeline tri_pipe, line_pipe;               /* quads/markers; map route lines (width 2) */
+ RhiPipeline tri_pipe, line_pipe, add_pipe;               /* quads/markers; map route lines (width 2) */
  RhiBuffer vbo, ibo, line_ibo;                  /* streamed verts; quad + line-strip index sets */
  int speed,gear,needle,unit,mapnode,masknode,north,player,border,gauge_root;
  struct { int node,skin,scale; Texture texture; } skin_cache[256]; size_t skin_cache_count;
  HaMapFrame pick_frame; unsigned char *mask_alpha; int mask_width,mask_height;
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
+ int style_nodes[2], style_fallback, style_row, style_score, style_multiplier;
+ double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
  char *data_root;
  int race_map_event;
  Texture race_map;
  const N2Scene *bake_scene; const float *bake_nav; const int *bake_start,*bake_list;
- int bake_nnav,bake_size;
+ int bake_nnav,bake_size,map_sync,want_city,cache_off;
+ MbLayers layers;
+ MapJob job,pending,city_pending;  /* job runs on the worker; the others wait, src owned */
+ int job_busy;
  Texture city_map;   /* baked, optional; replaces TRACKMAP4000 */
  double race_map_origin[3];
  double origin[3]; int track_ok,preview,skin; char missing[1024]; unsigned reported,resolved,drawn;
@@ -96,7 +114,7 @@ static int decode_key(Hud*h,uint32_t key,int first,int last,N2Tex*t){
  int present=0;
  for(int i=first;i<last;i++){Pack*p=h->packs+i;if(!p->data)continue;HaPixels pixels;
   int decoded=ha_texture_find(p->data,p->len,key,&pixels);
-  if(decoded==1){memset(t,0,sizeof *t);t->w=(int)pixels.width;t->h=(int)pixels.height;size_t count=(size_t)t->w*t->h;t->rgb=malloc(count*3);t->alpha=malloc(count);if(t->rgb&&t->alpha){for(size_t j=0;j<count;j++){memcpy(t->rgb+j*3,pixels.rgba+j*4,3);t->alpha[j]=pixels.rgba[j*4+3];}free(pixels.rgba);return 1;}free(t->rgb);free(t->alpha);free(pixels.rgba);}
+  if(decoded==1){memset(t,0,sizeof *t);t->w=(int)pixels.width;t->h=(int)pixels.height;t->blend=pixels.blend;size_t count=(size_t)t->w*t->h;t->rgb=malloc(count*3);t->alpha=malloc(count);if(t->rgb&&t->alpha){for(size_t j=0;j<count;j++){memcpy(t->rgb+j*3,pixels.rgba+j*4,3);t->alpha[j]=pixels.rgba[j*4+3];}free(pixels.rgba);return 1;}free(t->rgb);free(t->alpha);free(pixels.rgba);}
   else if(decoded<0){present=1;if(decoded==-2)continue;}
   for(size_t j=0;j<p->slot_count;j++)if(slot_present(p->slots+j,key)){
    present=1;
@@ -109,7 +127,7 @@ static int decode_key(Hud*h,uint32_t key,int first,int last,N2Tex*t){
 }
 static Texture lookup(Hud*h,uint32_t key,int first,int last){
  Texture out={0};N2Tex t;if(!decode_key(h,key,first,last,&t))return out;
- out.id=upload(&t);out.w=t.w;out.h=t.h;if(out.id.id)retain_mask(h,key,&t);else out.w=out.h=0;free(t.rgb);free(t.alpha);return out;
+ out.id=upload(&t);out.w=t.w;out.h=t.h;out.blend=t.blend;if(out.id.id)retain_mask(h,key,&t);else out.w=out.h=0;free(t.rgb);free(t.alpha);return out;
 }
 /* Set 8 G6 item 2: the font atlas is repacked so every glyph cell has a
  * transparent one-texel gutter; sampled GL_LINEAR with GL_CLAMP_TO_EDGE, the
@@ -159,23 +177,122 @@ static Texture upload_baked(unsigned char *rgb,int size){
  free(rgb);
  if(!id.id)return (Texture){0};
  render_texture_clamp_edges(id);
- return (Texture){id,size,size};
+ return (Texture){id,size,size,0};
 }
 
-/* City-wide race maps spend about 10 m on a texel. Rebuild those; the small
- * maps are already as sharp as a baked one. */
-static Texture bake_race_map(Hud *h,int event,const HaPixels *pixels){
- if(h->bake_size<=0||!h->bake_scene||h->race_map_origin[2]<MB_RACE_MIN_EXTENT)return (Texture){0};
+/* An imported map from the override folder wins over any bake. It follows the
+ * same detail setting: below it the retail image stays. */
+static Texture imported_map(const Hud*h,const char*name,const HaPixels*pixels){
+ if(h->bake_size<=0)return (Texture){0};
+ N2Tex original;memset(&original,0,sizeof original);
+ original.w=(int)pixels->width;original.h=(int)pixels->height;
+ RhiTexture id=tex_override_upload(ha_hash(name),NULL,&original);
+ if(!id.id)return (Texture){0};
+ render_texture_clamp_edges(id);
+ printf("map texture: %s imported\n",name);
+ return (Texture){id,original.w,original.h,0};
+}
+
+static int map_job_run(void*data){
+ MapJob*job=data;
+ if(job->cached)job->rgb=map_cache_read(job->cache,job->size);
+ else{
+  job->rgb=map_bake_from_layers(job->layers,job->src,job->w,job->h,job->event>0,job->route,job->route_n,job->route_loop);
+  if(job->rgb&&job->cache[0])map_cache_write(job->cache,job->rgb,job->size);
+ }
+ SDL_AtomicSet(&job->done,1);
+ return 0;
+}
+
+static void map_job_start(Hud*h,const MapJob*request){
+ h->job=*request;
+ h->job.layers=&h->layers;h->job.rgb=NULL;h->job.begin=SDL_GetTicks();
+ SDL_AtomicSet(&h->job.done,0);
+ h->job.thread=SDL_CreateThread(map_job_run,"map-bake",&h->job);
+ h->job_busy=1;
+ if(!h->job.thread)map_job_run(&h->job);   /* no thread available: still correct, just blocking */
+}
+
+/* The texture upload stays here: GL belongs to the main thread. */
+static void map_job_finish(Hud*h){
+ MapJob*job=&h->job;
+ if(job->thread)SDL_WaitThread(job->thread,NULL);
+ free(job->src);free(job->route);
+ Uint32 worked=SDL_GetTicks()-job->begin,start=SDL_GetTicks();
+ const char*how=job->cached?"loaded":"baked";
+ if(job->cached&&!job->rgb){
+  /* Damaged: drop it so the next run bakes afresh. Retail image for this session. */
+  remove(job->cache);
+  diagnostic(h,"map cache file unreadable; removed");
+ }
+ int keep=job->rgb&&(job->event?job->event==h->race_map_event:h->want_city);
+ Texture t=keep?upload_baked(job->rgb,job->size):(Texture){0};
+ if(!keep)free(job->rgb);
+ if(t.id.id&&job->event){
+  rhi_texture_destroy(h->race_map.id);h->race_map=t;
+  printf("race map: event %d %dx%d %s in %u ms, upload %u ms\n",job->event,t.w,t.h,how,worked,SDL_GetTicks()-start);
+ }else if(t.id.id){
+  h->city_map=t;h->want_city=0;
+  printf("city map: %dx%d %s in %u ms, upload %u ms\n",t.w,t.h,how,worked,SDL_GetTicks()-start);
+ }
+ h->job_busy=0;
+}
+
+static void map_job_drop(MapJob*job){free(job->src);free(job->route);memset(job,0,sizeof *job);}
+
+/* Finish a done job, then start whatever waits. A race goes first; the free-roam
+ * map keeps waiting behind it. */
+static void map_jobs_pump(Hud*h,int wait){
+ for(;;){
+  if(h->job_busy&&(wait||SDL_AtomicGet(&h->job.done)))map_job_finish(h);
+  if(h->job_busy)return;
+  if(h->pending.active){map_job_start(h,&h->pending);memset(&h->pending,0,sizeof h->pending);}
+  else if(h->city_pending.active){map_job_start(h,&h->city_pending);memset(&h->city_pending,0,sizeof h->city_pending);}
+  if(!h->job_busy||!wait)return;
+ }
+}
+
+/* Fill in where this map lives. Returns 1 when a finished copy is there. */
+static int map_job_locate(Hud*h,MapJob*job,const char*name,const HaPixels*pixels){
+ uint32_t hash=map_cache_hash(pixels->rgba,(size_t)pixels->width*pixels->height*4);
+ job->size=h->bake_size;job->active=1;
+ if(h->cache_off||!map_cache_path(job->cache,sizeof job->cache,h->data_root,name,job->size,hash)){
+  job->cache[0]=0;return 0;
+ }
+ job->cached=map_cache_exists(job->cache);
+ return job->cached;
+}
+
+static int map_layers_ready(Hud*h,const double frame[3]){
+ if(map_bake_layers_match(&h->layers,frame,h->bake_size))return 1;
+ if(h->job_busy)map_job_finish(h);   /* the worker reads these layers */
+ map_bake_layers_free(&h->layers);
  Uint32 begin=SDL_GetTicks();
- unsigned char *rgb=map_bake_city(h->bake_scene,h->bake_nav,h->bake_nnav,h->bake_start,h->bake_list,
-    h->race_map_origin,pixels->rgba,(int)pixels->width,(int)pixels->height,h->bake_size,1);
- if(!rgb)return (Texture){0};
- Texture t=upload_baked(rgb,h->bake_size);
- if(t.id.id)printf("race map: event %d %dx%d baked in %u ms\n",event,h->bake_size,h->bake_size,SDL_GetTicks()-begin);
- return t;
+ if(!map_bake_layers(&h->layers,h->bake_scene,h->bake_nav,h->bake_nnav,h->bake_start,h->bake_list,frame,h->bake_size))return 0;
+ printf("map layers: %dx%d in %u ms\n",h->bake_size,h->bake_size,SDL_GetTicks()-begin);
+ return 1;
 }
 
-static void load_race_map(Hud *h, int event) {
+/* Takes pixels when it returns 1. City-wide race maps spend about 10 m on a
+ * texel; the small ones are already as sharp as a baked map. */
+static int queue_race_bake(Hud*h,int event,const char*name,HaPixels*pixels,const HudState*s){
+ if(h->bake_size<=0||!h->bake_scene||h->race_map_origin[2]<MB_RACE_MIN_EXTENT)return 0;
+ MapJob job;memset(&job,0,sizeof job);
+ job.event=event;
+ if(map_job_locate(h,&job,name,pixels)){map_job_drop(&h->pending);h->pending=job;return 0;}
+ if(!map_layers_ready(h,h->race_map_origin))return 0;
+ job.src=pixels->rgba;job.w=(int)pixels->width;job.h=(int)pixels->height;
+ if(s->route_xy&&s->route_n>1){
+  size_t bytes=(size_t)s->route_n*2*sizeof(float);
+  job.route=malloc(bytes);
+  if(job.route){memcpy(job.route,s->route_xy,bytes);job.route_n=s->route_n;job.route_loop=s->route_loop;}
+ }
+ map_job_drop(&h->pending);
+ h->pending=job;
+ return 1;
+}
+
+static void load_race_map(Hud *h, int event, const HudState *s) {
  if(h->race_map_event==event)return;
  rhi_texture_destroy(h->race_map.id);
  h->race_map=(Texture){0};
@@ -190,14 +307,15 @@ static void load_race_map(Hud *h, int event) {
  HaPixels pixels;
  if(data && track_map_origin(&h->packs[5],event,h->race_map_origin) &&
     ha_texture_find(data,len,ha_hash(name),&pixels)==1){
-  h->race_map=bake_race_map(h,event,&pixels);
-  RhiTexture id=h->race_map.id.id?(RhiTexture){0}:rhi_texture_create(&(RhiTextureDesc){RHI_TEXTURE_2D,
+  h->race_map=imported_map(h,name,&pixels);
+  if(h->race_map.id.id){free(pixels.rgba);free(data);return;}
+  RhiTexture id=rhi_texture_create(&(RhiTextureDesc){RHI_TEXTURE_2D,
      RHI_FORMAT_RGBA8,(int)pixels.width,(int)pixels.height,RHI_TEXTURE_SAMPLED});
   if(id.id && rhi_texture_upload(id,0,0,pixels.rgba,0)==RHI_OK){
    render_texture_clamp_linear(id);
-   h->race_map=(Texture){id,(int)pixels.width,(int)pixels.height};
-  }else if(!h->race_map.id.id)rhi_texture_destroy(id);
-  free(pixels.rgba);
+   h->race_map=(Texture){id,(int)pixels.width,(int)pixels.height,0};
+  }else rhi_texture_destroy(id);
+  if(!queue_race_bake(h,event,name,&pixels,s))free(pixels.rgba);
  }
  free(data);
  if(!h->race_map.id.id){
@@ -236,7 +354,7 @@ static double fit_shift(const Hud*h,int i,int w,int ht){
  * elements, readout text). Authoring sample items and event widgets are excluded. */
 static int fit_eligible(Hud*h,int i){
  const HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return 0;
- if(n->kind==HA_KIND_TEXT){for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
+ if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1])return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
  if(i==h->drift_angle_left||i==h->drift_angle_right||i==h->drift_angle_compact||
@@ -290,6 +408,10 @@ static void init_shader(Hud*h){
  pd.depth_test=0;pd.depth_write=0;pd.cull=RHI_CULL_NONE;
  pd.blend=1;pd.src_rgb=pd.src_alpha=RHI_BLEND_SRC_ALPHA;pd.dst_rgb=pd.dst_alpha=RHI_BLEND_ONE_MINUS_SRC_ALPHA;
  pd.primitive=RHI_PRIMITIVE_TRIANGLES;pd.line_width=1.0f;h->tri_pipe=rhi_pipeline_create(&pd);
+ /* Project choice for blend-2 artwork: add covered RGB, retain target alpha. */
+ pd.dst_rgb=RHI_BLEND_ONE;pd.src_alpha=RHI_BLEND_ZERO;pd.dst_alpha=RHI_BLEND_ONE;
+ h->add_pipe=rhi_pipeline_create(&pd);
+ pd.src_alpha=RHI_BLEND_SRC_ALPHA;pd.dst_rgb=pd.dst_alpha=RHI_BLEND_ONE_MINUS_SRC_ALPHA;
  pd.primitive=RHI_PRIMITIVE_LINES;pd.line_width=2.0f;h->line_pipe=rhi_pipeline_create(&pd);
  /* Vertices are streamed per draw; index sets are constant. A quad is two
     triangles [0,1,2,0,2,3] (TRIANGLE_FAN of 4). A line strip of n points is
@@ -301,7 +423,7 @@ static void init_shader(Hud*h){
  uint16_t*strip=malloc((size_t)HA_LIMIT*2*sizeof *strip);
  if(strip){for(int i=0;i<HA_LIMIT;i++){strip[2*i]=(uint16_t)i;strip[2*i+1]=(uint16_t)(i+1);}
   h->line_ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,(size_t)HA_LIMIT*2*sizeof *strip,strip});free(strip);}
- if(!h->tri_pipe.id||!h->line_pipe.id||!h->vbo.id||!h->ibo.id||!h->line_ibo.id)diagnostic(h,"HUD pipeline setup failed");}
+ if(!h->tri_pipe.id||!h->add_pipe.id||!h->line_pipe.id||!h->vbo.id||!h->ibo.id||!h->line_ibo.id)diagnostic(h,"HUD pipeline setup failed");}
 /* C3-8 lookup keys (whitelisted capture set 3 data keys). Stored name ids are
  * opaque data values; lookup names use the case-folded name hash. */
 static int amend_key(Hud*h,uint32_t name,uint32_t kind,int root,uint32_t parent,const char*alias){HaKey k={name,kind,root,parent,alias};return ha_lookup(&h->package,&k);}
@@ -335,7 +457,9 @@ int hud_nos_glow_event(Hud*h,double now_ms){
  if(!h||!ha_glow_trigger(h->settings.nos_glow,now_ms,h->glow_active,h->glow_start,h->settings.glow_ms_per_unit))return 0;
  h->glow_active=1;h->glow_start=now_ms;return 1;
 }
+#include "gps_signal_hud_data.h"
 static void release_layout(Hud*h){
+ gps_hud_release(&h->gps_signal);
  for(size_t c=0;c<h->skin_cache_count;c++)rhi_texture_destroy(h->skin_cache[c].texture.id);
  for(size_t i=0;i<h->package.resource_count;i++)if(h->textures&&h->textures[i].id.id)rhi_texture_destroy(h->textures[i].id);
  free(h->textures);h->textures=NULL;free(h->mask_alpha);h->mask_alpha=NULL;h->mask_width=h->mask_height=0;
@@ -360,6 +484,7 @@ static int load_layout(Hud*h,int mode){
  release_layout(h);h->layout_mode=mode;
  if(!textures){ha_free(&next);diagnostic(h,"requested driving HUD package unavailable");return 0;}
  h->package=next;h->textures=textures;
+ gps_hud_load(h,mode);
  if(h->package.diagnostics)diagnostic(h,"rejected package objects or references");
  for(size_t i=0;i<h->package.resource_count;i++){HaResource*r=h->package.resources+i;
   if(r->kind!=1||!r->name)continue;uint32_t key=ha_texture_hash(r->name);
@@ -388,6 +513,10 @@ static int load_layout(Hud*h,int mode){
   h->drift_turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  }
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=mode?node_key(h,hud_race_field_key(kind,k),HA_KIND_TEXT):-1;
+ h->style_nodes[0]=mode?node_key(h,0x27754c7fu,HA_KIND_TEXT):-1;
+ h->style_nodes[1]=mode?node_key(h,0x15d0e247u,HA_KIND_TEXT):-1;
+ h->style_fallback=mode==4 && (h->style_nodes[0]<0 || h->style_nodes[1]<0);
+ if(h->style_fallback)h->style_nodes[0]=h->style_nodes[1]=node_key(h,0x565f28aeu,HA_KIND_TEXT);
  fit_classify(h);h->layout_ready=1;return 1;
 }
 Hud *hud_init(const char*root){
@@ -402,35 +531,48 @@ Hud *hud_init(const char*root){
   if(h->packs[i].data){h->packs[i].tpk=n2_tpk_open(h->packs[i].data,(long)h->packs[i].len);catalog(h->packs+i,h->packs[i].data,h->packs[i].len,0);}else diagnostic(h,path);
  }
  for(int i=0;i<7;i++)if(h->packs[i].data)metadata(h,h->packs[i].data,h->packs[i].len,0);
+ style_config_read(&h->style_config,h->packs[5].data,h->packs[5].len);
  h->track_ok=track_map_origin(&h->packs[5],4000,h->origin);
  if(!h->track_ok)diagnostic(h,"city track metadata missing or invalid");
  load_layout(h,0);init_shader(h);return h;
 }
-int hud_bake_city_map(Hud*h,const N2Scene*scene,const float*nav,int nnav,const int*start,const int*list,int size){
- if(!h)return 0;
- if(h->city_map.id.id)rhi_texture_destroy(h->city_map.id);
- h->city_map=(Texture){0};
- if(size<=0||!scene||!h->track_ok)return 0;
- size_t len=0;
- unsigned char *data=readfile(h->data_root,"TRACKS/TRACKMAP4000.BIN",&len);
- HaPixels pixels;
- if(!data||ha_texture_find(data,len,ha_hash("TRACKMAP4000"),&pixels)!=1){
-  free(data);diagnostic(h,"TRACKMAP4000 unavailable; retail map kept");return 0;
- }
- unsigned char *rgb=map_bake_city(scene,nav,nnav,start,list,h->origin,pixels.rgba,(int)pixels.width,(int)pixels.height,size,0);
- free(pixels.rgba);free(data);
- if(!rgb)return 0;
- h->city_map=upload_baked(rgb,size);
- return h->city_map.id.id!=0;
-}
 void hud_set_map_source(Hud*h,const N2Scene*scene,const float*nav,int nnav,const int*start,const int*list,int size){
  if(!h)return;
+ h->want_city=0;map_job_drop(&h->pending);map_job_drop(&h->city_pending);
+ if(h->job_busy)map_job_finish(h);
+ map_bake_layers_free(&h->layers);
+ if(h->city_map.id.id)rhi_texture_destroy(h->city_map.id);
+ h->city_map=(Texture){0};
  h->bake_scene=scene;h->bake_nav=nav;h->bake_nnav=nnav;
  h->bake_start=start;h->bake_list=list;h->bake_size=size;
  h->race_map_event=-1;   /* a live race picks the new size up on its next frame */
 }
+void hud_request_city_map(Hud*h){
+ if(!h||h->bake_size<=0||!h->bake_scene||!h->track_ok)return;
+ size_t len=0;
+ unsigned char*data=readfile(h->data_root,"TRACKS/TRACKMAP4000.BIN",&len);
+ HaPixels pixels;
+ if(!data||ha_texture_find(data,len,ha_hash("TRACKMAP4000"),&pixels)!=1){
+  free(data);diagnostic(h,"TRACKMAP4000 unavailable; retail map kept");return;
+ }
+ free(data);
+ h->city_map=imported_map(h,"TRACKMAP4000",&pixels);
+ if(h->city_map.id.id){free(pixels.rgba);return;}
+ MapJob job;memset(&job,0,sizeof job);
+ if(map_job_locate(h,&job,"CITY",&pixels))free(pixels.rgba);
+ else if(map_layers_ready(h,h->origin)){job.src=pixels.rgba;job.w=(int)pixels.width;job.h=(int)pixels.height;}
+ else{free(pixels.rgba);return;}
+ map_job_drop(&h->city_pending);
+ h->city_pending=job;h->want_city=1;
+}
+void hud_set_map_sync(Hud*h,int on){if(h)h->map_sync=on;}
+void hud_set_map_cache(Hud*h,int on){if(h)h->cache_off=!on;}
 void hud_free(Hud**hp){
- if(!hp||!*hp)return;Hud*h=*hp;release_layout(h);
+ if(!hp||!*hp)return;Hud*h=*hp;
+ h->want_city=0;map_job_drop(&h->pending);map_job_drop(&h->city_pending);
+ if(h->job_busy)map_job_finish(h);
+ map_bake_layers_free(&h->layers);
+ release_layout(h);
  rhi_texture_destroy(h->race_map.id);rhi_texture_destroy(h->city_map.id);free(h->data_root);
  if(h->centre_texture.id.id)rhi_texture_destroy(h->centre_texture.id);hud_baseline_free(&h->auxiliary);
  for(size_t i=0;i<h->font_count;i++){free(h->fonts[i].metrics.glyphs);free(h->fonts[i].cells);if(h->fonts[i].atlas.id.id)rhi_texture_destroy(h->fonts[i].atlas.id);}
@@ -501,7 +643,7 @@ static void quad(Hud*h,int i,const float rect[4],const float uv[4],Texture t,flo
  /* STREAM contract: fresh storage per draw. Updating storage that earlier HUD
     draws still read made the GL driver wait for the GPU before every glyph. */
  rhi_buffer_replace(h->vbo,sizeof v,v);
- rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
+ rhi_cmd_bind_pipeline(!roads&&n->kind==HA_KIND_IMAGE&&t.blend==2?h->add_pipe:h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
  rhi_cmd_bind_texture(0,t.id);
  rhi_cmd_draw_indexed(6,0);
  h->drawn|=feature(h,i);if(roads){h->resolved|=1u<<6;h->drawn|=1u<<6;}}
@@ -535,6 +677,16 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
   text(h,i,buf,w,height);h->tint_on=0;n->justification=justification;h->text_offset[0]=h->text_offset[1]=0;
  }
 }
+/* The free-roam notice in the game's own lettering: the bank label's text object, moved to the top centre. */
+static void notice_text(Hud*h,const HudState*s,int w,int height){
+ int i=h->bank_label;if(i<0||!s->notice||!s->notice[0])return;
+ HaNode*n=h->package.nodes+i;unsigned justification=n->justification;float zero[3]={0},p[3],size[2]={n->size[0],n->size[1]};
+ ha_point(&h->package,(size_t)i,zero,p,0);
+ h->text_offset[0]=-p[0]-(float)fit_shift(h,i,w,height);h->text_offset[1]=-148.0f-p[1];
+ n->justification=1;h->tint_rgba[0]=255;h->tint_rgba[1]=205;h->tint_rgba[2]=110;h->tint_rgba[3]=255;h->tint_on=1;
+ text(h,i,s->notice,w,height);
+ h->tint_on=0;n->justification=justification;n->size[0]=size[0];n->size[1]=size[1];h->text_offset[0]=h->text_offset[1]=0;
+}
 static int map_vertex(Hud*h,double x,double y,float*v){
  HaMapFrame*f=&h->pick_frame;double p[2];if(!hud_race_map_point(f,x,y,p))return 0;
  float z[3]={0},xx[3]={1,0,0},yy[3]={0,1,0},o[3],bx[3],by[3];
@@ -558,14 +710,34 @@ static void map_vertices(Hud*h,const float*v,int count,int lines,float r,float g
  if(lines){rhi_cmd_bind_pipeline(h->line_pipe);rhi_cmd_bind_index_buffer(h->line_ibo);rhi_cmd_draw_indexed((uint32_t)(count-1)*2,0);}
  else{rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_index_buffer(h->ibo);rhi_cmd_draw_indexed(6,0);}
 }
+#include "gps_signal_hud_draw.h"
 static void map_overlay(Hud*h,const HudState*s,int show_route){
  if(!h->pick_frame.enabled)return;
+ gps_hud_draw_circle(h,s);
  float vertices[(HA_LIMIT+1)*6];
  /* shortcut: overlays accept up to HA_LIMIT points; stream larger decoded courses when needed. */
  if(show_route&&s->racing&&s->route_xy&&s->route_n>1&&s->route_n<=HA_LIMIT){
   int ok=1;for(int i=0;i<s->route_n;i++)if(!map_vertex(h,s->route_xy[i*2],s->route_xy[i*2+1],vertices+i*6)){ok=0;break;}
   if(ok){int n=s->route_n;if(s->route_loop){memcpy(vertices+n*6,vertices,6*sizeof(float));n++;}
    map_vertices(h,vertices,n,1,.2f,.8f,1);}
+ }
+ /* Shop icons: screen-aligned, a fixed size on screen, hidden near the map's rim. */
+ for(int i=0;i<s->map_icon_n&&i<64&&s->map_icons;i++){
+  const HudMapIcon*ic=s->map_icons+i;
+  double dx=ic->xy[0]-s->car_x,dy=ic->xy[1]-s->car_y;
+  if(dx*dx+dy*dy>pow(h->pick_frame.window*.5*.82,2))continue;
+  float c[6];if(!map_vertex(h,ic->xy[0],ic->xy[1],c))continue;
+  float sx=(float)(18.0*fminf(h->pick_frame.width/640.0f,h->pick_frame.height/480.0f)/h->pick_frame.width);
+  float sy=sx*h->pick_frame.width/h->pick_frame.height;
+  for(int j=0;j<4;j++){float a=(j==1||j==2)?1.f:0.f,b=j>=2?1.f:0.f;
+   vertices[j*6]=c[0]+(a*2-1)*sx;vertices[j*6+1]=c[1]+(1-b*2)*sy;vertices[j*6+2]=a;vertices[j*6+3]=b;vertices[j*6+4]=c[4];vertices[j*6+5]=c[5];}
+  if(!ic->texture.id){map_vertices(h,vertices,4,0,ic->rgb[0],ic->rgb[1],ic->rgb[2]);continue;}
+  h->hud_params->roads=0;
+  h->hud_params->tint[0]=ic->rgb[0];h->hud_params->tint[1]=ic->rgb[1];h->hud_params->tint[2]=ic->rgb[2];h->hud_params->tint[3]=1;
+  h->hud_params->dialClip[0]=h->hud_params->dialClip[1]=h->hud_params->dialClip[2]=h->hud_params->dialClip[3]=0;
+  rhi_buffer_replace(h->vbo,4*6*sizeof(float),vertices);
+  rhi_cmd_bind_pipeline(h->tri_pipe);rhi_cmd_bind_vertex_buffer(0,h->vbo,0);rhi_cmd_bind_index_buffer(h->ibo);
+  rhi_cmd_bind_texture(0,ic->texture);rhi_cmd_draw_indexed(6,0);
  }
  for(int i=0;i<s->opponent_n&&i<64&&s->opponent_xy;i++){
   float center[6];if(!map_vertex(h,s->opponent_xy[i*2],s->opponent_xy[i*2+1],center))continue;
@@ -578,16 +750,48 @@ static void map_overlay(Hud*h,const HudState*s,int show_route){
   if(ok)map_vertices(h,vertices,4,0,1,s->racing?.3f:.55f,s->racing?.15f:.05f);
  }
 }
+/* Each Hud belongs to one player; its live rank and clock arrive after the
+ * split-screen adapter has supplied that player's telemetry. */
+static void style_race_text(Hud *h,const HudState *s,int w,int height) {
+ unsigned mode=style_mode(s->race_kind==N2_RACE_DRAG,0,s->race_kind==N2_RACE_STREETX,
+                          s->race_kind==N2_RACE_SPRINT);
+ if(h->style_race.active && (h->style_race.event!=s->race_event_id ||
+    s->elapsed_seconds<h->style_race.elapsed))h->style_until=0;
+ StyleRaceAward award=style_race_step(&h->style_race,&h->style_config,mode,
+     s->style_enabled,s->race_phase==HUD_RACE_RUNNING,s->race_event_id,
+     s->elapsed_seconds,s->position,s->cars,s->speed_kmh/3.6f);
+ if(!s->style_enabled || s->race_phase==HUD_RACE_COUNTDOWN)h->style_until=0;
+ if(award.event.phase) {
+  h->style_row=award.row;h->style_score=award.event.score;h->style_multiplier=award.event.multiplier;
+  h->style_until=s->clock_ms+1000;
+ }
+ if(!s->style_enabled || s->clock_ms>=h->style_until || !isfinite(s->clock_ms))return;
+ const char *caption=style_language_text(h->packs[1].data,h->packs[1].len,
+                                        h->style_config.row[h->style_row].language);
+ if(!caption)return;
+ char score[48];int multiplier=h->style_multiplier>0?h->style_multiplier:1;
+ if(multiplier>1)snprintf(score,sizeof score,"+%dx%d",h->style_score/multiplier,multiplier);
+ else snprintf(score,sizeof score,"+%d",h->style_score);
+ for(int k=0;k<2;k++) {
+  int i=h->style_nodes[k];if(i<0)continue;
+  HaNode *n=h->package.nodes+i;HaNode saved=*n;n->appearance=1;
+  if(h->style_fallback){n->position[0]=284;n->position[1]=k?-2:-9;
+   n->size[0]=n->size[1]=.9f;n->justification=2;}
+  h->tint_rgba[0]=202;h->tint_rgba[1]=244;h->tint_rgba[2]=138;h->tint_rgba[3]=255;h->tint_on=1;
+  text(h,i,k?score:caption,w,height);h->tint_on=0;*n=saved;
+ }
+}
 /* Text with its role's tint (C1-3/E1 gear colour; others authored). */
 static void role_text(Hud*h,int i,int role,int gear,int change,double speed_mps,const char*s,int w,int height){if(i<0)return;HaNode*n=h->package.nodes+i;ha_text_tint(role,gear,change,speed_mps,h->settings.gear_standstill_mps,n->color,h->settings.gear_colour,h->tint_rgba);h->tint_on=1;text(h,i,s,w,height);h->tint_on=0;}
 void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int height){if(!h)return;
  h->pick_frame.enabled=0;if(!s||w<=0||height<=0)return;h->pick_frame.width=w;h->pick_frame.height=height;
  if(!load_layout(h,layout_mode(s)))return;
+ gps_hud_update(h,s);
  {HaWidget shown;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,1,&shown);
   /* Set 4 D4: while the authored widget is drawn, inherited message visuals are suppressed. */
   if(rp&&unused&&(!s->racing||s->nav_active)){HudState base=*s;
    base.racing=0;
-   if(s->racing)base.notice=NULL; /* The authored race banner owns this notice. */
+   if(s->racing||h->bank_label>=0)base.notice=NULL; /* The authored race banner, or notice_text in free roam, owns this notice. */
    if(s->racing||!ha_inherited_message_visuals(0,shown.visible,s->message_waiting!=0))base.message_waiting=0;
    hud_baseline_set_preview(h->auxiliary,h->preview&&!s->racing);
    hud_baseline_draw(h->auxiliary,rp,unused,&base,w,height);}}
@@ -597,10 +801,12 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
     the draws need (no depth/cull, source-over alpha). Restored at the end. */
  RhiStateSnapshot hud_saved; rhi_cmd_save_state(&hud_saved);
  int city_map=h->city_map.id.id!=0;
- load_race_map(h,s->racing&&h->mapnode>=0?s->race_event_id:0);
+ load_race_map(h,s->racing&&h->mapnode>=0?s->race_event_id:0,s);
+ map_jobs_pump(h,h->map_sync);
  int authored_map=h->race_map.id.id!=0;
  const double *origin=authored_map?h->race_map_origin:h->origin;
- double heading=s->map_heading_explicit?s->map_heading_clockwise:M_PI*.5-s->car_heading;
+ double heading=s->map_heading_explicit?s->map_heading_clockwise:M_PI*.5-s->car_heading,car_turn=0;
+ if(s->map_static){car_turn=heading;heading=0;}
  double map_window=s->map_window_world>0?s->map_window_world:500,mapuv[3];
  int mapon=!s->hide_map&&(authored_map||h->track_ok)&&
     ha_map(origin[0],origin[1],origin[2],s->car_x,s->car_y,heading,map_window,mapuv);
@@ -643,6 +849,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  HaWidget wid;ha_widget(s->career_context,s->message_waiting!=0,h->widget_ok,h->centre_texture.id.id!=0,&wid);
  if(wid.diagnostic)diagnostic(h,h->widget_ok?"widget centre figure texture missing; figure omitted":"widget targets unresolved; widget hidden");
  h->hud_params->halfSize[0]=w*.5f;h->hud_params->halfSize[1]=height*.5f;h->tint_on=0;h->clip[3]=0;
+ gps_hud_draw_dish(h,s,w,height);
  /* Stable insertion sort by transformed depth. Higher z first. */
  size_t count=h->package.count;size_t order[HA_LIMIT];float depthvalues[HA_LIMIT];for(size_t i=0;i<count;i++){float zero[3]={0},p[3];ha_point(&h->package,i,zero,p,0);order[i]=i;depthvalues[i]=p[2];size_t j=i;while(j&&depthvalues[order[j-1]]<depthvalues[i]){order[j]=order[j-1];j--;}order[j]=i;}
  for(size_t k=0;k<count;k++){int i=(int)order[k];HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance||n->kind!=1)continue;const char*r=resource_name(h,n);int gauge=!s->hide_gauge&&(drag_gauge(h,i)||i==h->needle||(descendant(h,i,h->gauge_root)&&r&&(skin_resource(r)||!strcmp(r,"3rdperson_rpmdial.tga")||(redline>0&&!strcmp(r,"3rdperson_redline.tga")))));int map=mapon&&(i==h->mapnode||i==h->north||i==h->player||descendant(h,i,h->border));
@@ -675,6 +882,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  if(i==h->needle)
   angle=h->layout_mode==2?hud_race_drag_angle(n,s->rpm):(float)(ha_rpm_angle(s->rpm,s->rpm_maximum,0)*M_PI/180);
  if(i==h->north)angle=(float)-heading;
+ if(i==h->player)angle=(float)car_turn;
  if(roads){
   Texture mask=node_texture(h,h->masknode);
   if(!mask.id.id){
@@ -703,7 +911,10 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  quad(h,i,rect,uv,t,angle,w,height,i==h->player,roads,mapuv,heading);if(owned)rhi_texture_destroy(t.id);if(roads)map_overlay(h,s,!authored_map);}
  h->tint_on=0;h->clip[3]=0;
  if(!s->hide_gauge){char buf[32];if(ha_speed(s->speed_kmh/3.6,!s->imperial_units,buf))text(h,h->speed,buf,w,height);else diagnostic(h,"speed suppressed: invalid or outside 0..INT_MAX");if(!ha_gear(s->gear,buf))diagnostic(h,"unsupported gear state");role_text(h,h->gear,HA_TEXT_GEAR,s->gear,s->gear_change_in_progress!=0,s->speed_kmh/3.6,buf,w,height);text(h,h->unit,s->imperial_units?"MPH":"KM/H",w,height);}
+ style_race_text(h,s,w,height);
  if(s->racing)race_text(h,s,w,height,compact_angle);
+ else notice_text(h,s,w,height);
+ gps_hud_draw_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
  if(own_lines)rhi_texture_destroy(turbo_lines.id);
  if(bank>0){role_text(h,h->bank_label,HA_TEXT_BANK_LABEL,0,0,0,ha_bank_label,w,height);role_text(h,h->bank_value,HA_TEXT_BANK_VALUE,0,0,0,bankbuf,w,height);}
@@ -828,6 +1039,16 @@ Hud *hud_test_white_widget(void){
  h->bank_value=h->bank_label=h->bank_backing=-1;h->widget_dpad=h->widget_highlight=h->widget_centre=h->widget_mail=-1;
  h->nos_backing=h->nos_alpha=h->shift_icon=h->glow_node=-1;h->widget_backing=0;
  init_shader(h);
+ return h;
+}
+Hud *hud_test_texture_widget(const unsigned char*data,size_t len,uint32_t key,const unsigned char tint[4]){
+ Hud*h=hud_test_white_widget();if(!h)return NULL;
+ Pack*p=h->packs;p->data=malloc(len);if(!p->data){hud_free(&h);return NULL;}
+ memcpy(p->data,data,len);p->len=len;
+ Texture t=lookup(h,key,0,1);
+ if(!t.id.id){hud_free(&h);return NULL;}
+ rhi_texture_destroy(h->textures[0].id);h->textures[0]=t;
+ memcpy(h->package.nodes[0].color,tint,4);
  return h;
 }
 #endif

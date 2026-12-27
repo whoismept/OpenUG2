@@ -256,6 +256,59 @@ static void test_tpk_slots(void) {
     free(bin);
 }
 
+static void slot_put32(uint8_t *p, uint32_t v) {
+    for (unsigned i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8*i));
+}
+static void test_tpk_slot_palette(void) {
+    /* Synthetic indexed image with three mip levels and a palette after the
+     * indices. Moving the pack origin must not change any decoded pixels. */
+    enum { IMAGE = 21, BODY = IMAGE + 1024, DECODED = BODY + 156 };
+    for (int variant = 0; variant < 9; variant++) {
+        uint8_t decoded[DECODED] = {0}, encoded[DECODED * 2] = {0};
+        uint8_t *rec = decoded + BODY;
+        memset(decoded, 1, IMAGE);
+        memcpy(decoded + IMAGE + 4, "\x33\x22\x11\x44", 4);
+        uint32_t origin = variant ? 0x123400u : 0;
+        uint32_t palette = origin + IMAGE;
+        if (variant == 2) palette = origin - 1;
+        if (variant == 3) palette++;
+        if (variant == 4) palette = UINT32_MAX;
+        if (variant == 6) palette = origin + BODY;
+        if (variant == 7) palette = origin;       /* aliases top-level pixels */
+        if (variant == 8) palette = origin + 16;  /* aliases only the mip tail */
+        slot_put32(rec + 48, origin);
+        slot_put32(rec + 52, palette);
+        slot_put32(rec + 56, IMAGE);
+        slot_put32(rec + 60, variant == 5 ? 0 : 1024);
+        rec[68] = rec[70] = 4;
+        rec[74] = UG_PF_P8; rec[78] = 3;
+        memcpy(encoded, "JDLZ", 4);
+        slot_put32(encoded + 8, DECODED);
+        size_t used = 16;
+        for (size_t i = 0; i < DECODED; i++) {
+            if (i % 8 == 0) encoded[used++] = 0;
+            if (i == 0) encoded[used++] = 0;
+            encoded[used++] = decoded[i];
+        }
+        slot_put32(encoded + 12, (uint32_t)used);
+        UgTexLib lib = {0};
+        lib.t = calloc(1, sizeof *lib.t);
+        CHECK(lib.t != NULL);
+        if (!lib.t) return;
+        lib.n = lib.cap = 1;
+        lib.t[0].comp = encoded; lib.t[0].comp_len = used;
+        const uint8_t *rgba = ug_texlib_pixels(&lib, 0);
+        CHECK((rgba != NULL) == (variant < 2));
+        if (rgba) {
+            for (int i = 0; i < 16; i++)
+                CHECK(!memcmp(rgba + 4*i, "\x11\x22\x33\x44", 4));
+        } else {
+            CHECK(lib.t[0].failed);
+        }
+        ug_texlib_free(&lib);
+    }
+}
+
 /* pixel-data base is found by alignment, not by skipping 0x11 filler (15.5) */
 static void test_tpk_data_base(void) {
     size_t len;
@@ -507,6 +560,82 @@ static void test_assets_synthetic_install(void) {
     syn_install_remove(&si);
 }
 
+/* Language labels come from the requested LANGUAGES file, not a table that
+ * happened to appear earlier in a frontend/global bundle. Fixtures are derived
+ * only from the approved synthetic string-table/font vectors above. */
+static int change_synthetic_ok(uint8_t *bytes, size_t size, const char text[3]) {
+    for (size_t i = 0; i + 3 <= size; i++)
+        if (!memcmp(bytes + i, "OK\0", 3)) { memcpy(bytes + i, text, 3); return 1; }
+    return 0;
+}
+
+static void test_assets_selected_language_source(void) {
+    SynInstall si;
+    syn_install_make(&si);
+    CHECK(si.ok);
+    if (!si.ok) return;
+    size_t sl, fl;
+    uint8_t *strings = read_hex("string_table.hex", &sl);
+    uint8_t *font = read_hex("font_chunk.hex", &fl);
+    CHECK(strings && font);
+    if (!strings || !font) { free(strings); free(font); syn_install_remove(&si); return; }
+    uint8_t *shared = malloc(sl), *selected = malloc(sl);
+    CHECK(shared && selected);
+    if (!shared || !selected) { free(shared); free(selected); free(strings); free(font); syn_install_remove(&si); return; }
+    memcpy(shared, strings, sl);
+    CHECK(change_synthetic_ok(shared, sl, "XX"));
+    for (int empty = 0; empty < 2; empty++) {
+        if (empty) memset(shared + 12, 0, 4); /* valid zero-entry synthetic table */
+        CHECK(write_file(si.dir, "global/GLOBALA.BUN", font, fl, shared, sl));
+        UgAssets a; char msg[256];
+        CHECK(ug_assets_open(&a, si.dir, NULL, msg, sizeof msg));
+        const char *text = ug_strtab_get(&a.strings, ug_hash_upper("COMMON_OK"));
+        CHECK_MSG(a.have_strings && a.strings.n == 4 && text && !strcmp(text, "OK"), "%s", msg);
+        ug_assets_close(&a);
+    }
+    memcpy(shared + 12, strings + 12, 4); /* restore nonempty unrelated table */
+    CHECK(write_file(si.dir, "global/GLOBALA.BUN", font, fl, shared, sl));
+    memcpy(selected, strings, sl);
+    CHECK(change_synthetic_ok(selected, sl, "FR"));
+    CHECK(write_file(si.dir, "LANGUAGES/French.bin", selected, sl, NULL, 0));
+    UgAssets a; char msg[256];
+    CHECK(ug_assets_open(&a, si.dir, "French", msg, sizeof msg));
+    const char *text = ug_strtab_get(&a.strings, ug_hash_upper("COMMON_OK"));
+    CHECK(a.have_strings && text && !strcmp(text, "FR"));
+    ug_assets_close(&a);
+    char path[600];
+    snprintf(path, sizeof path, "%s/LANGUAGES/French.bin", si.dir);
+    CHECK(!remove(path));
+    CHECK(ug_assets_open(&a, si.dir, "French", msg, sizeof msg));
+    CHECK(!a.have_strings && a.strings.n == 0);
+    CHECK(strstr(a.log, "requested language table unavailable") != NULL);
+    ug_assets_close(&a);
+    CHECK(write_file(si.dir, "global/InGameCommon.bun", shared, sl, NULL, 0));
+    CHECK(ug_assets_open_ingame(&a, si.dir, "French", msg, sizeof msg));
+    CHECK(!a.have_strings && a.strings.n == 0);
+    ug_assets_close(&a);
+    char common_path[600];
+    snprintf(common_path, sizeof common_path, "%s/global/InGameCommon.bun", si.dir);
+    CHECK(!remove(common_path));
+    /* A malformed selected table must not silently use the unrelated one. */
+    selected[8] = 0;
+    CHECK(write_file(si.dir, "LANGUAGES/French.bin", selected, sl, NULL, 0));
+    CHECK(ug_assets_open(&a, si.dir, "French", msg, sizeof msg));
+    CHECK(!a.have_strings && a.strings.n == 0);
+    CHECK(strstr(a.log, "bad header size") != NULL);
+    ug_assets_close(&a);
+    CHECK(!remove(path));
+    /* Empty chunks inside the requested file must not hide a later table. */
+    memcpy(selected, strings, sl); memset(selected + 12, 0, 4);
+    CHECK(write_file(si.dir, "LANGUAGES/english.BIN", selected, sl, strings, sl));
+    CHECK(ug_assets_open(&a, si.dir, NULL, msg, sizeof msg));
+    text = ug_strtab_get(&a.strings, ug_hash_upper("COMMON_OK"));
+    CHECK(a.have_strings && text && !strcmp(text, "OK"));
+    ug_assets_close(&a);
+    free(shared); free(selected); free(strings); free(font);
+    syn_install_remove(&si);
+}
+
 /* image resources resolve to textures, negative sizes mirror, text uses the face quads (SPEC 1.2, 15.9, 16.5) */
 static int count_mode(const UgCanvas *cv, int mode, int tex) {
     int n = 0;
@@ -631,6 +760,18 @@ static void test_demo_original_screens(void) {
     CHECK(ug_ui_top(&app->ui) == &app->orig.scr);
     /* opening an unknown name fails cleanly */
     CHECK(!demo_open_original_named(app, "nothing.fng"));
+    /* A named capture must not report a malformed package as opened merely
+     * because the browser can show a diagnostic in its place. */
+    UgAssetPackage *broken = &app->assets.pk[0];
+    size_t saved_len = broken->len;
+    broken->len = 0;
+    int stack_before = app->ui.sp;
+    CHECK(!demo_open_original_named(app, broken->name));
+    CHECK(app->ui.sp == stack_before && !app->viewer.vw.loaded);
+    broken->len = saved_len;
+    CHECK(demo_open_original_named(app, broken->name));
+    for (int i = 0; i < 120; i++) demo_update(app, 16);
+    CHECK(orig_viewer_active(app) && app->viewer.vw.loaded);
     demo_free(app);
     free(app);
     syn_install_remove(&si);
@@ -643,10 +784,12 @@ static void run_asset_tests(void) {
     RUN(test_bundle_vectors);
     RUN(test_tpk_table);
     RUN(test_tpk_slots);
+    RUN(test_tpk_slot_palette);
     RUN(test_tpk_data_base);
     RUN(test_font_chunk_and_layout);
     RUN(test_face_text_metrics);
     RUN(test_assets_synthetic_install);
+    RUN(test_assets_selected_language_source);
     RUN(test_scene_with_assets);
     RUN(test_demo_original_screens);
 }

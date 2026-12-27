@@ -1,3 +1,4 @@
+#include "data_path.h"
 /* nfsu2.h — single-header loader for NFSU2 track assets.
  * Ports the reverse-engineered .BUN chunk format + DXT1 texture decode to C.
  * Public domain, stdlib only. See README for the format notes.
@@ -10,6 +11,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <math.h>
+#include <ctype.h>
 #include "asset_chunks.h"
 
 /* One drawable submesh: interleaved [px,py,pz,u,v] verts + u16 triangle list. */
@@ -94,8 +96,10 @@ typedef struct {
     uint32_t car_material; /* trusted 0x134013 hash; 0 for absent/mixed/invalid data */
     long car_source; /* payload offset of the owning car object, for its attachments */
     unsigned char car_mount; /* N2_MOUNT_*; shared by every slice of a car part */
+    float wheel_face, wheel_brake; /* prepared wheel offsets from its centre */
     unsigned char car_part; /* independent modification slot + 1, or zero */
     unsigned char car_under; /* hood underside, retained beneath replacement skins */
+    unsigned char car_door;  /* 1 left, 2 right: a door, its inner panel or the mirror on it (not the sill) */
     /* Optional gameplay boundary derived after world placement. Rendering and
        ground queries retain the original mesh. Owned by this scene member. */
     float *wall_verts;
@@ -115,6 +119,14 @@ typedef struct {
     unsigned char prop_broken;
 } N2Mesh;
 
+/* Which door a car part belongs to, from its name: DOOR_LEFT, DOOR_PANEL_LEFT and LEFT_SIDE_MIRROR
+   swing with the left door (likewise right); DOOR_SILL stays on the body. */
+static unsigned char n2_car_door_of(const char *part) {
+    if (!part || strstr(part, "_DOOR_SILL")) return 0;
+    if (strstr(part, "_DOOR_LEFT") || strstr(part, "_DOOR_PANEL_LEFT") || strstr(part, "_LEFT_SIDE_MIRROR")) return 1;
+    if (strstr(part, "_DOOR_RIGHT") || strstr(part, "_DOOR_PANEL_RIGHT") || strstr(part, "_RIGHT_SIDE_MIRROR")) return 2;
+    return 0;
+}
 static int n2_world_body_disabled(const N2Mesh *m) {
     return m->wall_policy == 1 || (m->wall_policy == 2 && !m->wall_verts);
 }
@@ -179,7 +191,7 @@ static int n2_mesh_same_content(const N2Mesh *a, const N2Mesh *b) {
  * that is 255 everywhere is freed, so an opaque asset uploads as GL_RGB and
  * renders exactly as it did before alpha was decoded at all. Sources, all of
  * them world as well as car:
- *   P8    palette entries are RGBA; channel 3 is the alpha.
+ *   P8    palette entries are BGRA; channel 3 is the alpha.
  *   DXT1  one-bit transparency, and ONLY in the c0 <= c1 block mode, where
  *         palette index 3 means transparent. The c0 > c1 mode is fully opaque.
  *   DXT3  the block's 4-bit explicit alpha plane.
@@ -245,7 +257,7 @@ static int n2_world_batch_material_group(const N2Mesh *m, int effective_mode) {
 
 /* ---- file I/O ---- */
 static unsigned char *n2_read_file(const char *path, long *out_len) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *buf = (unsigned char *)malloc(n > 0 ? (size_t)n : 1);
@@ -1658,7 +1670,16 @@ static int n2_car_variant_numbers(const unsigned char *d, long len, int kind,
     return n;
 }
 
+/* A wide body is one shell with both bumpers and the skirts in it, and has its own doors, panels and sills. */
+static int n2_wide_covers(const char *name) {
+    return strstr(name,"_BODY") || strstr(name,"_DOOR") || strstr(name,"_FRONT_BUMP") || strstr(name,"_REAR_BUMP") || strstr(name,"_SKIRT");
+}
+static int n2_wide_number(const char *name) {   /* nn of KITWnn, 0 of any other name */
+    const char *w=strstr(name,"KITW");
+    return w && w[4]>='0' && w[4]<='9' && w[5]>='0' && w[5]<='9'?(w[4]-'0')*10+w[5]-'0':0;
+}
 static int n2_car_part(const char *name) {
+    if(n2_wide_number(name))return N2_PART_WIDE;
     if(strstr(name,"_FRONT_BUMP"))return N2_PART_FRONT;
     if(strstr(name,"_REAR_BUMP"))return N2_PART_REAR;
     if(strstr(name,"_SKIRT"))return N2_PART_SKIRT;
@@ -1710,9 +1731,12 @@ static int n2_car_is_variant(const unsigned char *d, long beg, long end,
     if (out_fam)  *out_fam  = 0;
     char name[64];n2_car_mesh_name(d,beg,end,name);
     const unsigned char *n=(const unsigned char *)name;long L=strlen(name);
-    if(strstr(name,"KITW") || strstr(name,"WIDE") || strstr(name,"DECAL"))return 1;
+    int wide=n2_wide_number(name),wide_on=cfg->parts[N2_PART_WIDE];
+    if(strstr(name,"DECAL") || (wide_on?n2_wide_covers(name) && wide+1!=wide_on:wide))return 1;
+    if(!wide && (strstr(name,"KITW") || strstr(name,"WIDE")))return 1;
     int num=0;long ta=0,tl=0;
     int kind=n2_name_variant(n,L,&num,&ta,&tl);
+    if(wide) {kind=1;num=wide;ta=strstr(name,"KITW")-name;tl=6;}
     int part=n2_car_part(name),choice=part>=0?cfg->parts[part]:0;
     if(choice>=1000)return 1;
     if(choice>0) {
@@ -1997,6 +2021,25 @@ static int n2_car_is_trim(const unsigned char *d, long beg, long end) {
  * forced (0.035, 0.032, 0.030) on all of them, which is where the black Hummer
  * roof came from. */
 
+/* <CAR>_SKIN1 names the car's badge and trim atlas in every geometry file, but no
+ * TEXTURES.BIN record carries that key: 0 of the 54 shipped cars. Unresolved, the
+ * ECLIPSE lettering on the tail panel drew as bare dark plastic. The art is there,
+ * under other keys, as the colour 512x512 sheet beside its grey masks. CARSKIN is
+ * body paint, so it never takes the atlas. Set by the caller before loading a car. */
+static uint32_t g_car_skin_slot, g_car_skin_atlas;
+/* The two tail-lamp slots are the same keys in every car (45 uses on ECLIPSE,
+ * SUPRA and RX7 alike) and are never a TEXTURES.BIN record either: the off and
+ * the lit lens. They take the car's red 4:1 lamp sheets, dimmer one first. */
+#define N2_SLOT_LAMP_OFF 0xd947f346u
+#define N2_SLOT_LAMP_ON  0x02b52399u
+static uint32_t g_car_lamp_off, g_car_lamp_on;
+static uint32_t n2_car_skin_key(uint32_t slot, uint32_t material) {
+    if (!slot) return 0;
+    if (slot == N2_SLOT_LAMP_OFF) return g_car_lamp_off;
+    if (slot == N2_SLOT_LAMP_ON) return g_car_lamp_on;
+    return slot == g_car_skin_slot && material != 0xd6d6080au ? g_car_skin_atlas : 0;
+}
+
 /* Find this mesh's bound diffuse: scan its 0x134012 texture-slot list (8-byte
  * entries: key + 0) for a key present in the car's TPK (keys[]). 0 if none. */
 static uint32_t n2_mesh_texkey(const unsigned char *d, long beg, long end,
@@ -2198,6 +2241,12 @@ static int n2_mesh_matslots(const unsigned char *d, long beg, long end,
 static int n2_car_cutout(int cat, int texmode,uint32_t material) {
     return material==N2_MAT_DECAL || (cat==N2_CAR_INTERIOR && texmode!=N2_DRAW_OPAQUE);
 }
+/* Decal slices (panel gaps, fuel cap, handles, badges) lie on the paint as soft-edged artwork: they are blended
+ * over the finished body with their own alpha. Cutting them at half alpha loses every thin line and breaks the
+ * rest into dots. */
+static int n2_car_blended_decal(int cat,uint32_t material) {
+    return material==N2_MAT_DECAL && cat!=N2_CAR_INTERIOR;
+}
 /* Unresolved material name. It is the only lens on Miata, but coexists
  * with BRAKELIGHT on Golf and also occurs in Supra headlights. Its role
  * cannot be inferred globally from the hash alone. */
@@ -2316,6 +2365,19 @@ typedef struct {
     const N2CarConfig *cfg;
     int prelight;
 } N2CarWalk;
+/* A wheel's brake marker gives its depth inside the authored outer face. */
+static float n2_brake_marker(const unsigned char *d,long beg,long end) {
+    N2Leaf leaf[4];int n=0;n2_find_leaves(d,beg,end,0x0013401Au,leaf,&n,4);
+    for(int i=0;i<n;i++) {
+        long at=leaf[i].off,stop=at+leaf[i].size;
+        while(at+4<=stop && n2_u32(d+at)==0x11111111u)at+=4;
+        for(;at+80<=stop;at+=80)if(n2_u32(d+at)==0xEA8DFB05u) {
+            float y;memcpy(&y,d+at+68,4);
+            return isfinite(y) && y>0 && y<1?y:0;
+        }
+    }
+    return 0;
+}
 static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,void *context) {
     N2CarWalk *walk=(N2CarWalk *)context;
     N2Scene *scene=walk->scene;
@@ -2395,6 +2457,8 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                       ? (brake ? slots[sub[k].mat]
                                : n2_resolve_key(slots[sub[k].mat], keys, nkeys)) : 0;
             uint32_t mh = sub[k].matid < (uint32_t)nmslot ? mslots[sub[k].matid] : 0;
+            if (!subtex[k] && sub[k].mat < (uint32_t)nslot)
+                subtex[k] = n2_car_skin_key(slots[sub[k].mat], mh);
             submat[k] = mh;
             if (submat[k] != submat[0]) matdiffer = 1;
             matcls[k] = n2_mat_class(mh, cat);
@@ -2415,11 +2479,13 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
            per-car key list. Retain only validated slot ownership; the
            runtime resolves the exact key locally or in the shared pack. */
         if (brake && trust_cls && nsub >= 1 && !differ) tk = subtex[0];
+        if (!tk && !brake && trust_cls && nsub >= 1 && !differ) tk = subtex[0];
         /* One 0x80134010 occurrence, split or not, shares one tierid so
            n2_car_dedupe_lod can score and drop/keep its whole slice set
            atomically instead of resolving each split slice on its own. */
         static uint32_t g_car_tierid_next = 1;
         uint32_t tierid = g_car_tierid_next++;
+        float brake_marker = n2_brake_marker(d,ds,end);
         if (part_ok && nsub > 1 && (differ || clsdiffer || matdiffer)) {
             for (int k = 0; k < nsub; k++) {
                 int before = scene->count;
@@ -2431,8 +2497,10 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].trim = trim;
                     scene->meshes[before].car_material = submat[k];
                     scene->meshes[before].car_source = ds;
+                    scene->meshes[before].wheel_brake = brake_marker;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
+                    scene->meshes[before].car_door=n2_car_door_of(part);
                     /* The dominant slice keeps the plain family key so it
                        still dedupes against LOD tiers that never split
                        (a lower tier can lack the badge slot entirely, so
@@ -2462,8 +2530,10 @@ static int n2_car_chunk(const unsigned char *d,uint32_t tag,long ds,long end,voi
                     scene->meshes[before].trim = trim;
                     scene->meshes[before].car_material = trust_cls && nsub && !matdiffer ? submat[0] : 0;
                     scene->meshes[before].car_source = ds;
+                    scene->meshes[before].wheel_brake = brake_marker;
                     scene->meshes[before].car_part=(unsigned char)(part_slot+1);
                     scene->meshes[before].car_under=strstr(part,"_HOOD_UNDER")!=NULL;
+                    scene->meshes[before].car_door=n2_car_door_of(part);
                     scene->meshes[before].namekey = nk2;
                     scene->meshes[before].vkind = vkind;
                     scene->meshes[before].vnum = vnum;
@@ -2651,6 +2721,30 @@ static int n2_rim_select_tier(N2Scene *s) {
     return s->count;
 }
 
+/* A style comes in sizes, <brand>_STYLEnn_<rim inches>_<tyre inches>; the first is a 15 inch rim in a 23 inch tyre.
+ * Keep the one whose tyre is nearest the car's own (radius in m), with the largest rim made for that tyre: what the
+ * story cars wear (Celica and 3000GT 19_25, Eclipse 18_24, 350Z, GTO and TT 20_26). Untagged names keep the first. */
+static int n2_rim_select_size(const unsigned char *d,N2Scene *s,float tyre) {
+    if(!d || !s || s->count<=0 || !s->meshes)return 0;
+    int best=0,best_rim=0;float best_off=1e30f;
+    for(int i=0;i<s->count;i++) {
+        const N2Mesh *m=s->meshes+i;char name[64]="";int rim=0,inch=0;
+        if(m->car_source)n2_car_mesh_name(d,m->car_source,m->car_source+n2_u32(d+m->car_source-4),name);
+        const char *style=strstr(name,"STYLE");
+        if(!style || sscanf(style,"STYLE%*2d_%2d_%2d",&rim,&inch)!=2)continue;
+        float off=fabsf((float)inch*.0127f-tyre);
+        if(off<best_off-1e-4f || (off<best_off+1e-4f && rim>best_rim)){best=i;best_off=off;best_rim=rim;}
+    }
+    uint32_t tier=s->meshes[best].tierid;int w=0;
+    if(!tier)return 0;
+    for(int i=0;i<s->count;i++) {
+        if(s->meshes[i].tierid!=tier){free(s->meshes[i].verts);free(s->meshes[i].idx);free(s->meshes[i].vcol);continue;}
+        if(w!=i)s->meshes[w]=s->meshes[i];
+        w++;
+    }
+    return s->count=w;
+}
+
 /* Stock and library wheels share this source-to-hub transform: turn the
  * source's +Y backing inward and centre its width. Split slices retain the
  * same full vertex pool, so each gets the same transform. Call once per load. */
@@ -2659,6 +2753,8 @@ static void n2_prepare_wheel_mesh(N2Mesh *m) {
     m->car_mount=N2_MOUNT_WHEEL; /* includes selected aftermarket library slices */
     float bb[6]; n2_mesh_bbox(m,bb);
     float ymid=0.5f*(bb[2]+bb[3]);
+    m->wheel_face=ymid;
+    m->wheel_brake=m->wheel_brake!=0 ? ymid-m->wheel_brake : ymid-0.092f;
     for (int v=0;v<m->nverts;v++) {
         m->verts[v*5] = -m->verts[v*5];
         m->verts[v*5+1] = ymid-m->verts[v*5+1];
@@ -2990,6 +3086,7 @@ typedef struct {
     float track_f;       /* DERIVED from body width */
     float track_r;       /* DERIVED from body width */
     float clearance;     /* EXACT once ride is known: ride + body z0 */
+    float fender_drop;   /* DERIVED: body lowering that leaves FENDER_GAP over the tyres (car_fender_drop) */
 } N2CarProfile;
 
 /* Fallback ratios, used ONLY by the 2 of 31 cars that ship no tyre mesh.
@@ -3149,7 +3246,7 @@ static long n2_global_car_record(const unsigned char *g,long glen,const char *ca
  * No render bounds, contact footprint or handling constants are replaced here.
  * The four wheel entries stay in source index order. Wheel Z is the hub height
  * above the body origin (the Stage5 contact mount Z). */
-typedef struct { float x,y,z,radius,width; } N2WheelShapeAttr;
+typedef struct { float x,y,z,radius,width,outer; } N2WheelShapeAttr;
 typedef struct {
     long record_offset;
     float mass_tonnes,body[3],inertia[3]; /* L/W/H metres; Ixx/Iyy/Izz tonne*m^2 */
@@ -3175,6 +3272,8 @@ static int n2_global_car_shape(const unsigned char *g,long glen,const char *name
         N2WheelShapeAttr *v=&a.wheel[k];
         memcpy(&v->x,g+w,4);memcpy(&v->y,g+w+4,4);memcpy(&v->z,g+w+8,4);
         memcpy(&v->radius,g+w+0x10,4);memcpy(&v->width,g+w+0x14,4);
+        memcpy(&v->outer,g+w+0x1c,4);
+        if(!isfinite(v->outer))v->outer=0;
         if(!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) || !isfinite(v->radius) ||
            v->radius<=0 || !isfinite(v->width) || v->width<=0)return 0;
     }
@@ -3573,6 +3672,54 @@ static int n2_car_tex_name_by_key(const unsigned char *d, long len, uint32_t key
 }
 
 /* Decode ONE car texture through its offset-slot table and embedded header. */
+static int n2_load_car_tex_by_key(const unsigned char*d,long len,uint32_t key,N2Tex*t);
+
+/* Point <CAR>_SKIN1 at this car's colour atlas: of the 512x512 sheets, the one
+ * with the most chroma, because the rest are grey masks. The lamp slots take the
+ * two reddest 4:1 sheets. */
+static void n2_car_skin_use(const char *car, const unsigned char *d, long len) {
+    g_car_skin_slot = g_car_skin_atlas = g_car_lamp_off = g_car_lamp_on = 0;
+    if (!car || !d) return;
+    char name[96];
+    snprintf(name, sizeof name, "%s_SKIN1", car);
+    uint32_t keys[512], slot = 0xFFFFFFFFu;
+    for (const char *p = name; *p; p++) slot = slot * 33 + (unsigned char)toupper((unsigned char)*p);
+    int count = n2_car_tex_keys(d, len, keys, 512);
+    long best = 0, lamp_red[2] = { 0, 0 }, lamp_bright[2] = { 0, 0 };
+    uint32_t lamp[2] = { 0, 0 };
+    for (int i = 0; i < count; i++) {
+        N2Tex t;
+        if (!n2_load_car_tex_by_key(d, len, keys[i], &t)) continue;
+        if (t.w == 512 && t.h == 512 && t.rgb) {
+            long chroma = 0;
+            for (long p = 0; p < 512L * 512; p += 7) {
+                const unsigned char *c = t.rgb + p * 3;
+                chroma += abs(c[0] - c[1]) + abs(c[1] - c[2]);
+            }
+            if (chroma > best) { best = chroma; g_car_skin_atlas = keys[i]; }
+        } else if (t.rgb && t.w == t.h * 4 && t.w >= 64) {
+            long red = 0, bright = 0, n = (long)t.w * t.h;
+            for (long p = 0; p < n; p++) {
+                const unsigned char *c = t.rgb + p * 3;
+                red += c[0] - (c[1] + c[2]) / 2;
+                bright += c[0];
+            }
+            red /= n; bright /= n;
+            if (red > 40 && red > lamp_red[1]) {
+                int slot_i = red > lamp_red[0] ? 0 : 1;
+                if (!slot_i) { lamp[1] = lamp[0]; lamp_red[1] = lamp_red[0]; lamp_bright[1] = lamp_bright[0]; }
+                lamp[slot_i] = keys[i]; lamp_red[slot_i] = red; lamp_bright[slot_i] = bright;
+            }
+        }
+        free(t.rgb); free(t.alpha); free(t.dxt);
+    }
+    if (g_car_skin_atlas) g_car_skin_slot = slot;
+    if (lamp[0] && lamp[1]) {
+        int dim = lamp_bright[0] <= lamp_bright[1] ? 0 : 1;
+        g_car_lamp_off = lamp[dim]; g_car_lamp_on = lamp[!dim];
+    } else g_car_lamp_off = g_car_lamp_on = lamp[0];
+}
+
 static int n2_load_car_tex_from_slots(const unsigned char *d,long len,
         const unsigned char *p,uint32_t sz,uint32_t key,N2Tex *t) {
     memset(t,0,sizeof *t);
@@ -3604,7 +3751,7 @@ static int n2_load_car_tex_from_slots(const unsigned char *d,long len,
             int w = rec[0x38] | rec[0x39] << 8, h = rec[0x3a] | rec[0x3b] << 8;
             uint32_t fmt = n2_u32(rec + 0x84);
             if (w >= 8 && h >= 8 && w <= 2048 && h <= 2048 &&
-                n2_u32(rec + 0x18) == key && rec[0] >= 'A' && rec[0] <= 'Z') {
+                n2_u32(rec + 0x18) == key && ((rec[0] >= 'A' && rec[0] <= 'Z') || (rec[0] >= '0' && rec[0] <= '9'))) {   /* 350Z_... */
                 long n = (long)w * h;
                 if (fmt == 0x31545844) {                         /* "DXT1" */
                     long blocks=(long)((w+3)/4)*((h+3)/4)*8;
@@ -3626,23 +3773,17 @@ static int n2_load_car_tex_from_slots(const unsigned char *d,long len,
                     memcpy(t->dxt, raw, t->dxtlen);
                     free(raw); return 1;
                 }
-                if (n + 144 <= dec) {
-                    /* palette indices (vinyls). The palette ships ALL-ZERO —
-                       the game recolors vinyls from the player's colours —
-                       so synthesize a dark cut-vinyl look: most-frequent
-                       index = transparent background. */
-                    long hist[256] = {0};
-                    for (long i = 0; i < n; i++) hist[raw[i]]++;
-                    int bg = 0;
-                    for (int i = 1; i < 256; i++) if (hist[i] > hist[bg]) bg = i;
+                /* Palette indices (vinyls): 256 B G R A colours follow the mip chain, where the record's two
+                   file offsets (+0x24 pixels, +0x28 palette) say. The byte count of the pixels ends 64 bytes
+                   earlier and reads as an all-zero palette. */
+                uint32_t pal = n2_u32(rec + 0x28) - n2_u32(rec + 0x24);
+                if (n + 144 <= dec && (long)pal >= n && (long)pal + 1024 + 144 <= dec) {
                     t->w = w; t->h = h;
                     t->rgb = (unsigned char *)malloc(n * 3);
                     t->alpha = (unsigned char *)malloc(n);
                     for (long i = 0; i < n; i++) {
-                        int ix = raw[i];
-                        unsigned char v = (unsigned char)(20 + (ix & 15) * 8);
-                        t->rgb[i*3] = v; t->rgb[i*3+1] = v; t->rgb[i*3+2] = v;
-                        t->alpha[i] = ix == bg ? 0 : 255;
+                        const unsigned char *c = raw + pal + 4 * raw[i];
+                        t->rgb[i*3] = c[2]; t->rgb[i*3+1] = c[1]; t->rgb[i*3+2] = c[0]; t->alpha[i] = c[3];
                     }
                     free(raw); return 1;
                 }
@@ -3846,11 +3987,25 @@ static N2Tpk n2_tpk_open(const unsigned char *d, long len) {
     }
     return t;
 }
-/* Collect every record hash (@+0x18) across all blocks. Returns the count. */
+/* Collect every record hash (@+0x18) across all blocks. Returns the count. The records are the 0x7c-byte rows
+ * of the block's 0x33310004 leaf. Only a block without one is searched for names: read that way every pack lost
+ * records, a byte of the hash table before them passing for a name's first letter (151 of STREAML4RA's 1836:
+ * window lights, signs, the asphalt of the speedway), and their surfaces took another texture of the object. */
 static int n2_tpk_keys(const unsigned char *d, N2Tpk t, uint32_t *keys, int maxk) {
     int n = 0;
     for (int b = 0; b < t.nblk && n < maxk; b++) {
         long hbeg = t.blk[b].hbeg, hend = hbeg + t.blk[b].hsize;
+        int table = 0;
+        for (long p = hbeg; p + 8 <= hend;) {
+            uint32_t tag = n2_u32(d + p), size = n2_u32(d + p + 4);
+            if (size > (uint64_t)(hend - p - 8)) break;
+            if (tag == 0x33310004u && size && size % 0x7c == 0) {
+                table = 1;
+                for (long r = p + 8; r < p + 8 + (long)size && n < maxk; r += 0x7c) keys[n++] = n2_u32(d + r + 0x24);
+            }
+            p += 8 + (long)size;
+        }
+        if (table) continue;
         for (long i = hbeg; i + 0x40 < hend && n < maxk; i++) {
             if (!((d[i] >= 'A' && d[i] <= 'Z') ||
                   (d[i] >= '0' && d[i] <= '9'))) continue;
@@ -3901,10 +4056,11 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
             int w = d[i+0x38] | d[i+0x39]<<8, hh = d[i+0x3a] | d[i+0x3b]<<8;
             if (w<=0 || hh<=0 || w>4096 || hh>4096) continue;
             unsigned char fmt = d[i+0x3e];
+            int is_bgra = fmt == N2_TEXFMT_BGRA8 && palsz < 1024;
             int is_p8   = fmt == N2_TEXFMT_P8   && palsz >= 1024;
             int is_dxt1 = fmt == N2_TEXFMT_DXT1 && palsz <  1024;
             int is_dxt3 = fmt == N2_TEXFMT_DXT3 && palsz <  1024;
-            if (!is_p8 && !is_dxt1 && !is_dxt3) continue;   /* unknown/contradictory tag */
+            if (!is_bgra && !is_p8 && !is_dxt1 && !is_dxt3) continue;   /* unknown/contradictory tag */
             tex->w = w; tex->h = hh; tex->rgb = (unsigned char *)malloc((long)w*hh*3);
             tex->dxt = NULL; tex->dxtlen = 0; tex->dxtfmt = 0;
             /* order/usage/blend/wz: the last field read is wz at +0x4b, so a
@@ -3915,7 +4071,7 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
                 tex->order = d[i+0x45]; tex->usage = d[i+0x49];
                 tex->blend = d[i+0x4a]; tex->wz    = d[i+0x4b];
             }
-            /* M132-R2: alpha is DECODED, not discarded. The palettes are RGBA
+            /* M132-R2: alpha is DECODED, not discarded. The palettes are BGRA
                and the DXT blocks carry real alpha; throwing it away was why a
                panorama sheet rendered as an opaque black-edged slab. It is only
                RETAINED when it says something -- an all-255 plane is freed, so
@@ -3924,7 +4080,18 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
             unsigned char *alf = (unsigned char *)malloc((long)w*hh);
             tex->alpha = NULL;
             tex->afmt = 0;
-            if (is_p8) {
+            if (is_bgra) {
+                if ((uint64_t)off + (uint64_t)w * hh * 4 > available) {
+                    free(tex->rgb); free(alf); continue;
+                }
+                const unsigned char *pixels = d + dbase + off;
+                for (long p = 0; p < (long)w * hh; p++) {
+                    tex->rgb[p*3] = pixels[p*4+2];
+                    tex->rgb[p*3+1] = pixels[p*4+1];
+                    tex->rgb[p*3+2] = pixels[p*4];
+                    if (alf) alf[p] = pixels[p*4+3];
+                }
+            } else if (is_p8) {
                 /* Tagged P8 AND has a real palette (checked above); still
                  * bounds-check the actual palette/index bytes -- a record
                  * whose declared offsets don't fit the file is corrupt, not
@@ -3933,9 +4100,9 @@ static int n2_tpk_decode(const unsigned char *d, long len, N2Tpk t, uint32_t has
                     free(tex->rgb); free(alf); continue;
                 }
                 const unsigned char *pal = d + dbase + paloff, *ix = d + dbase + off;
-                for (long p = 0; p < (long)w*hh; p++) {   /* P8: index -> RGBA palette */
+                for (long p = 0; p < (long)w*hh; p++) {   /* P8: BGRA palette -> RGB */
                     const unsigned char *c = pal + (long)ix[p]*4;
-                    tex->rgb[p*3]=c[0]; tex->rgb[p*3+1]=c[1]; tex->rgb[p*3+2]=c[2];
+                    tex->rgb[p*3]=c[2]; tex->rgb[p*3+1]=c[1]; tex->rgb[p*3+2]=c[0];
                     if (alf) alf[p] = c[3];
                 }
                 tex->afmt = 8;                      /* P8 */

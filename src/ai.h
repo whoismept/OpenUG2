@@ -6,17 +6,19 @@
 #include "physics.h"
 #include "debug.h"
 #include "race_ai_source.h"
+#include "career_roads.h"
 
 #define N_AI 4
 #define N_RACE_AI 5
 #define N_TRAFFIC_MAX 16
 #define N_ROAM_VISUALS (N_AI + 2) /* reuse four traffic models and two racer models */
+#define N_CAR_VISUALS (N_ROAM_VISUALS + 5) /* and one model per event opponent */
 #define N_OPENWORLD_AI (N_TRAFFIC_MAX + 2)
 #define N_WORLD_AI (N_OPENWORLD_AI + N_RACE_AI)
 /* Keep the original racer slots stable as traffic density changes. */
 static inline int ai_traffic_is_racer(int k) { return k>=N_AI && k<N_ROAM_VISUALS; }
 static inline int ai_traffic_visual(int k) { return k<N_ROAM_VISUALS?k:k%N_AI; }
-static inline int ai_event_visual(int k) { return N_AI+k%(N_ROAM_VISUALS-N_AI); }
+static inline int ai_event_visual(int k) { return N_ROAM_VISUALS+k%(N_CAR_VISUALS-N_ROAM_VISUALS); }
 /* an AI racer following the racing line */
 struct AiCar {
     float pos[3], head, spd, wheel_angle, turn_rate, col[3];
@@ -63,6 +65,7 @@ enum { AI_ENCOUNTER_CRUISE, AI_ENCOUNTER_RACING, AI_ENCOUNTER_WON, AI_ENCOUNTER_
 #define AI_OUTRUN_LEAD_M 300.0f
 /* Free-roam cars follow the authored road paths, independently of circuits. */
 typedef struct {
+    int closure_selection;
     int prev, from, to, after;
     float along, travelled, cruise_speed;
     int stop_reason, present;
@@ -90,6 +93,7 @@ typedef struct {
 } AiTraffic;
 typedef struct {
     N2Scene *scene;
+    const CareerRoads *career_roads; /* borrowed city state; ambient races ignore it */
     const float (*obst)[4], (*obstz)[2];
     const int *obstsrc;
     int nobst;
@@ -98,6 +102,7 @@ typedef struct {
     int ambient_only; /* road races retain traffic, without free-roam rivals */
     const RaceAiSource *race_source;
     int race_source_choice,race_difficulty; /* source-order variant; 0 easy, 1 medium, 2 hard */
+    int race_field; /* opponents the event itself names, 0 the usual number of its mode */
     const WRace *race_player; /* active player checkpoint state for catch-up */
     float race_pace; /* km/h; <0 each car's own flat-out speed, 0 conservative diagnostic pace */
     const AiCar *ambient;
@@ -133,6 +138,13 @@ typedef struct { long passes, pairs, hits, world_fixes, wall_candidates, spawn_c
 extern AiPerf g_ai_perf;
 /* Resolve all live player/AI contacts together; return the player's hit level.
    Pass each car once. player may be NULL for AI-only simulation. */
+typedef struct AiSoundContact {
+    const AiCar *other;
+    float inward, tangent, normal_delta, radial_a, radial_b, hit;
+    /* normal_delta is the delivered normal velocity change in m/s. */
+} AiSoundContact;
+float ai_car_contacts_sound(AiCar *const cars[], int count, const AiTrafficWorld *world,
+                            const AiCar *player, AiSoundContact *sound);
 float ai_car_contacts(AiCar *const cars[], int count, const AiTrafficWorld *world,
                        const AiCar *player);
 int ai_traffic_offscreen(const float eye[3], const float view[2],
@@ -189,6 +201,7 @@ typedef struct {
     int segment, direction, stalled, finished, failed, loop, turns;
     float start, progress, length, checkpoint, error, target[2], target_heading, target_kmh, error_limit;
 } AiDrive;
+extern float g_ai_visual_colour[N_ROAM_VISUALS][3];
 typedef struct { float throttle, steer; int handbrake; } AiDriveInput;
 int ai_drive_route_valid(const N2Path *path);
 int ai_drive_init(AiDrive *drive, const N2Path *path, const float pos[3], float heading);
@@ -206,8 +219,12 @@ float ai_drag_lane_target(const AiTrafficWorld *world,const AiCar *car,const AiD
 typedef struct {
     WRace progress; AiDrive drive; PhysManual gearbox;
     float offset,finish_at,pass_side; int blocked,finishing;
+    int eliminated; /* removed from a Lap Knockout field */
     float turn_speed; /* m/s, zero when no lane-speed limit is active */
     int drop_phase,drop_ticks; /* 0: normal, 1: validated launch, 2: airborne; bounded by the forecast */
+    int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */
+    float back_from[2],back_progress;
+    int lost_ticks;            /* since the driver gave up: off the road, or no way on */
     const RaceAiSource *source;
     float source_scale;
     int source_skill,source_catch_up;

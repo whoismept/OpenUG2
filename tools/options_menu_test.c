@@ -524,12 +524,12 @@ static void test_behaviour(void) {
       CHECK(back.v[ST_GFX_VSYNC] == 1 && back.v[ST_GFX_TEXTURE_FILTERING] == 2, "values round-trip through the store"); }
     fx_close(&f);
 
-    /* no store: nothing persisted, still leaves; input and updates after close are inert */
+    /* no store: the write fails, still leaves; input and updates after close are inert */
     memset(&f, 0, sizeof f);
     st_gfx_defaults(&f.g); st_gfx_caps_full(&f.caps, 1); om_config_default(&f.cfg, OM_CTX_FRONTEND);
     om_open(&f.m, &f.cfg, &f.g, &f.caps, NULL, 0);
     om_input(&f.m, OM_IN_BACK); settle(&f);
-    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 0, "leave without a store");
+    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB && f.m.registry_writes == 1 && f.m.last_write_status == ST_E_IO, "leave reports the missing store");
     om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
     CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_NONE, "closed menu ignores input");
 
@@ -695,6 +695,40 @@ static void hub_open(Fx *f) {
     om_config_default(&f->cfg, OM_CTX_INGAME);
     om_open_hub(&f->m, &f->cfg, &f->g, &f->caps, &f->store);
 }
+/* The front-end hub (main menu, Options): its own package and timing, Display returns to it, Back leaves to
+ * the main menu, Start does nothing. */
+static void test_frontend_hub(void) {
+    Fx f;
+    hub_open(&f);
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && !strcmp(om_package_name(f.m.cfg.ctx, OM_SCREEN_HUB), "UI_OptionsMain.fng") &&
+          om_package_key(f.m.cfg.ctx, OM_SCREEN_HUB) == 0x1E74C936u, "front-end hub package");
+    CHECK(om_exit_ms(OM_CTX_FRONTEND, OM_SCREEN_HUB) == 140, "front-end hub exit 140 ms");
+    uint32_t k; const char *t = om_header(OM_CTX_FRONTEND, OM_SCREEN_HUB, 0, &k);
+    CHECK(k == OM_KEY_TITLE_OPTIONS && t && !strcmp(t, "Options"), "front-end hub header");
+    om_input(&f.m, OM_IN_START);
+    CHECK(!f.m.exiting && om_is_open(&f.m), "Start does nothing on the front-end hub");
+    om_input(&f.m, OM_IN_RIGHT);
+    om_input(&f.m, OM_IN_ACCEPT);
+    om_update(&f.m, 0.139f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "switch waits for the 140 ms exit");
+    om_update(&f.m, 0.002f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_DISPLAY && !strcmp(om_package_name(f.m.cfg.ctx, OM_SCREEN_DISPLAY), "UI_Options.fng"), "front-end Display");
+    om_input(&f.m, OM_IN_START);
+    CHECK(!f.m.exiting, "Start does nothing on the front-end Display");
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_hub_focus(&f.m) == 1 && f.m.registry_writes == 1, "Display Back writes and returns to the front-end hub");
+    CHECK(om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB, "leave-to-hub event");
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_LEAVE_TO_PAUSE && f.m.registry_writes == 1, "hub Back leaves to the main menu");
+    /* the plain front-end Display still closes on Back: the hub flag does not linger */
+    om_open(&f.m, &(OmConfig){ .ctx = OM_CTX_FRONTEND }, &f.g, &f.caps, &f.store, 0);
+    om_input(&f.m, OM_IN_BACK);
+    om_update(&f.m, 0.2f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_LEAVE_TO_HUB, "Display opened alone closes");
+}
 static void test_hub(void) {
     Fx f;
     hub_open(&f);
@@ -816,8 +850,144 @@ static void test_mouse_look_setting(void) {
     fx_close(&f);
 }
 
+static void test_host_rows(void) {   /* Quick Race's option screens */
+    static const OmText word[3] = { { 0x1A84D5E7u, "Easy" }, { 0x632B8DA7u, "Medium" }, { 0xDBBCF37Cu, "Hard" } }, num[2] = { { 0, "1" }, { 0, "2" } };
+    int a = 1, b = 7;
+    const OmHostRow rows[2] = { { 1, "Difficulty", word, 3, &a }, { 2, "Laps", num, 2, &b } };
+    OptionsMenu m; memset(&m, 0, sizeof m);
+    uint32_t key;
+    om_open_host(&m, OM_SCREEN_QR_MODE, rows, 2);
+    CHECK(om_row_count(&m) == 2 && om_focus(&m) == 0 && !strcmp(om_package_name(OM_CTX_FRONTEND, OM_SCREEN_QR_MODE), "UI_QRModeOptions.fng"), "host rows open on row 1");
+    CHECK(!strcmp(om_row_value_text(&m, 0, &key), "Medium") && key == 0x632B8DA7u, "value text and key");
+    CHECK(!strcmp(om_row_value_text(&m, 1, &key), "2") && key == 0, "a value outside its range shows the nearest one");
+    om_input(&m, OM_IN_RIGHT); om_input(&m, OM_IN_RIGHT);
+    CHECK(a == 0, "past the last value comes the first");
+    om_input(&m, OM_IN_LEFT);
+    CHECK(a == 2, "and back");
+    om_input(&m, OM_IN_DOWN); om_input(&m, OM_IN_LEFT);
+    CHECK(om_focus(&m) == 1 && b == 0 && a == 2, "only the focused row changes");
+    GlAnchors g = om_anchors(OM_CTX_FRONTEND, OM_SCREEN_QR_MODE);
+    GlPt r = gl_right_arrow_tl(&g, 1);
+    om_pointer_click(&m, r.x + 3, r.y + 3);
+    CHECK(b == 1, "a click on the arrow steps");
+    om_input(&m, OM_IN_ACCEPT); om_input(&m, OM_IN_BACK); om_input(&m, OM_IN_START); om_update(&m, 1.0f);
+    CHECK(om_screen(&m) == OM_SCREEN_QR_MODE && a == 2 && b == 1 && om_poll_event(&m) == OM_EV_NONE && !om_apply_pending(&m), "Accept and Back are the host's");
+}
+
+/* Credits are offered only by a front-end host with usable data. Existing in-game
+ * entry counts and settings ownership stay the same. */
+static void credits_checks(void) {
+    Fx f; fx_open(&f, OM_CTX_FRONTEND, 0);
+    f.cfg.credits_available = 1;
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES + 1, "credits entry missing");
+    const OmHubEntry *e = om_hub_entry_of(&f.m, OM_HUB_ENTRIES);
+    CHECK(e && e->page == OM_HUB_PAGE_CREDITS, "credits entry identity");
+    press(&f, OM_IN_RIGHT, OM_HUB_ENTRIES);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_CREDITS, "credits must open");
+    const char *package = om_package_name(OM_CTX_FRONTEND, OM_SCREEN_CREDITS);
+    CHECK(package && !strcmp(package, "Credits.fng"), "credits package");
+    om_input(&f.m, OM_IN_START); om_input(&f.m, OM_IN_ACCEPT);
+    CHECK(om_screen(&f.m) == OM_SCREEN_CREDITS, "only Back leaves credits");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_hub_focus(&f.m) == OM_HUB_ENTRIES, "Back remembers credits");
+    CHECK(!f.m.registry_writes && !om_take_apply_request(&f.m), "credits must not change settings");
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES, "in-game hub unchanged");
+    CbBindings bindings; cb_bindings_defaults(&bindings);
+    om_set_controls(&f.m, &bindings, NULL, 1);
+    om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    CHECK(om_hub_count(&f.m) == OM_HUB_ENTRIES + 2, "controls and credits coexist");
+    CHECK(om_hub_entry_of(&f.m, OM_HUB_ENTRIES)->page == OM_HUB_PAGE_CONTROLS, "controls order unchanged");
+    e = om_hub_entry_of(&f.m, OM_HUB_ENTRIES + 1);
+    CHECK(e && e->page == OM_HUB_PAGE_CREDITS, "credits follows controls");
+    fx_close(&f);
+}
+
+static void test_window_sizes(void) {
+    Fx f; fx_open(&f, OM_CTX_INGAME, 0);
+    static const OmText size[3] = { { 0, "640x480" }, { 0, "1920x1080" }, { 0, "2560x1440" } };
+    int sel = 1;
+    const OmHostRow row = { 0xA9A76BBAu, "Resolution", size, 3, &sel };
+    int retail = f.g.v[ST_GFX_RESOLUTION];
+    f.cfg.resolution = &row;
+    om_open(&f.m, &f.cfg, &f.g, &f.caps, &f.store, 0);
+    CHECK(!strcmp(om_row_value_text(&f.m, 0, NULL), "1920x1080"), "Display shows the window's own size");
+    om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_RIGHT);
+    CHECK(sel == 2, "the largest size is the end");
+    om_input(&f.m, OM_IN_ACCEPT);
+    CHECK(sel == 2 && f.g.v[ST_GFX_RESOLUTION] == retail, "Accept does nothing; the retail value is left alone");
+    fx_close(&f);
+}
+
+static void test_profile_pages(void) {
+    Fx f; fx_open(&f, OM_CTX_INGAME, 0);
+    static StProfile p; st_profile_defaults(&p, 1);
+    int camera = 3;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB, "without a profile Audio stays inert");
+    f.cfg.profile = &p; f.cfg.camera = &camera;
+    om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+    om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_AUDIO && om_row_count(&f.m) == 4 && om_row(&f.m, 0)->kind == OM_ROW_SLIDER, "Audio opens with its sliders");
+    CHECK(om_row_value(&f.m, 0) == 20 && om_row_fill(&f.m, 0) == 1.0f && !om_row_value_text(&f.m, 0, NULL), "Master Volume 1.0 fills the bar");
+    om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.audio.master == 1.0f, "a slider stops at its end");
+    om_input(&f.m, OM_IN_LEFT);
+    CHECK(fabsf(p.audio.master - 0.95f) < 1e-6f && p.audio.sfx == 1.0f, "one step is 0.05, at once and only there");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_HUB && om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE, "leaving asks once for a save");
+    press(&f, OM_IN_RIGHT, 2); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_GAMEPLAY && om_row_count(&f.m) == 3 && !strcmp(om_row_value_text(&f.m, 0, NULL), "KM/H"), "Gameplay lists units and map modes");
+    om_input(&f.m, OM_IN_ACCEPT); om_input(&f.m, OM_IN_DOWN); om_input(&f.m, OM_IN_RIGHT);
+    CHECK(p.gameplay.speedo_units == 0 && p.gameplay.race_map_mode == 0 && p.gameplay.explore_map_mode == 2, "units flip; Rotate comes round to Off");
+    om_input(&f.m, OM_IN_BACK); settle(&f);
+    CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED, "Gameplay changes are saved too");
+    om_input(&f.m, OM_IN_RIGHT); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+    CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER && om_row_count(&f.m) == 7 && !strcmp(om_row_value_text(&f.m, 6, NULL), "Far"), "Player ends with the camera");
+    press(&f, OM_IN_DOWN, 6); om_input(&f.m, OM_IN_LEFT);
+    CHECK(camera == 2 && p.player[0].gauges == 1, "the camera is the host's own value");
+    om_input(&f.m, OM_IN_START); settle(&f);
+    CHECK(!om_is_open(&f.m) && om_poll_event(&f.m) == OM_EV_RESUME_GAME, "Start resumes; the camera alone asks for no profile save");
+    fx_close(&f);
+}
+
+static void test_rear_mirror_setting(void) {
+    for (int ctx = OM_CTX_FRONTEND; ctx <= OM_CTX_INGAME; ctx++) {
+        Fx f; fx_open(&f, (OmContext)ctx, 0);
+        StProfile profile; st_profile_defaults(&profile, 0);
+        StGameplay before = profile.gameplay; StGraphics graphics = f.g;
+        int mouse = 0, camera = 1;
+        f.cfg.profile = &profile; f.cfg.mouse_look = &mouse; f.cfg.camera = &camera;
+        if (ctx == OM_CTX_FRONTEND) om_open_frontend_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        else om_open_hub(&f.m, &f.cfg, &f.g, &f.caps, &f.store);
+        press(&f, OM_IN_RIGHT, 3); om_input(&f.m, OM_IN_ACCEPT); settle(&f);
+        CHECK(om_screen(&f.m) == OM_SCREEN_PLAYER, "Player opens");
+        int row = -1;
+        for (int i = 0; i < om_row_count(&f.m); i++) if (om_row(&f.m, i)->label_key == 0x85A6CE05u) row = i;
+        CHECK(row >= 0, "mirror appears on Player");
+        if (row >= 0) {
+            press(&f, OM_IN_DOWN, row);
+            CHECK(profile.gameplay.rearview_mirror == 1, "mirror defaults on");
+            om_input(&f.m, OM_IN_LEFT); CHECK(!profile.gameplay.rearview_mirror, "left disables mirror");
+            om_input(&f.m, OM_IN_RIGHT); CHECK(profile.gameplay.rearview_mirror, "right enables mirror");
+            om_input(&f.m, OM_IN_ACCEPT); CHECK(!profile.gameplay.rearview_mirror, "accept disables mirror");
+            before.rearview_mirror = 0;
+            CHECK(!memcmp(&profile.gameplay, &before, sizeof before) && !memcmp(&f.g, &graphics, sizeof graphics) && !mouse && camera == 1,
+                  "mirror changes only the profile mirror field");
+            om_input(&f.m, OM_IN_BACK); settle(&f);
+            CHECK(om_poll_event(&f.m) == OM_EV_PROFILE_CHANGED && om_poll_event(&f.m) == OM_EV_NONE,
+                  "leaving Player requests one profile save");
+        }
+        fx_close(&f);
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc > 1) g_dir = argv[1];
+    credits_checks();
     test_tvg01();
     test_tvg02();
     test_tvg03();
@@ -826,7 +996,12 @@ int main(int argc, char **argv) {
     test_tvg06();
     test_behaviour();
     test_hub();
+    test_frontend_hub();
     test_mouse_look_setting();
+    test_host_rows();
+    test_profile_pages();
+    test_rear_mirror_setting();
+    test_window_sizes();
     printf("options_menu_test: %d checks, %d failed -> %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

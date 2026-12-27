@@ -101,7 +101,7 @@ static int load_first(UgAssets *a, const char *const *cands, int ncand, const ch
     return 0;
 }
 
-typedef struct { UgAssets *a; int file; } WalkCtx;
+typedef struct { UgAssets *a; int file; int language_file; } WalkCtx;
 
 static int add_package(UgAssets *a, UgPackageBlob *b, int file) {
     for (int i = 0; i < a->npk; i++)
@@ -159,9 +159,14 @@ static int visit(void *u, const UgChunkRef *c) {
         return 1;
     }
     case UG_CHUNK_STRINGS:
-        if (!a->have_strings) {
-            if (ug_strtab_load(&a->strings, c->hdr, (size_t)(c->payload - c->hdr) + c->size, err, sizeof err))
-                a->have_strings = 1;
+        /* Shared bundles may contain unrelated or empty tables. Only the
+         * requested LANGUAGES file supplies the UI's localized labels. */
+        if (w->language_file && !a->have_strings) {
+            if (ug_strtab_load(&a->strings, c->hdr, (size_t)(c->payload - c->hdr) + c->size, err, sizeof err)) {
+                a->have_strings = a->strings.n > 0;
+                if (!a->have_strings)
+                    logf_(a, "warning: empty language table in %s\n", a->file_names[w->file], 0);
+            }
             else logf_(a, "warning: string table: %s\n", err, 0);
         }
         return 1;
@@ -169,10 +174,10 @@ static int visit(void *u, const UgChunkRef *c) {
     }
 }
 
-static void walk_file(UgAssets *a, UgBuf *b, const char *name) {
+static void walk_file(UgAssets *a, UgBuf *b, const char *name, int language_file) {
     int fi = add_file(a, name, b);
     if (fi < 0) return;
-    WalkCtx w = {a, fi};
+    WalkCtx w = {a, fi, language_file};
     char err[160];
     if (!ug_chunks_walk(a->files[fi].data, a->files[fi].len, visit, &w, err, sizeof err))
         logf_(a, "warning: bundle walk stopped early: %s\n", err, 0);
@@ -198,21 +203,29 @@ static int assets_open(UgAssets *a, const char *dir, const char *language, char 
     static const char *GLOBAL_B[] = {"GLOBAL/GLOBALB.LZC.bacc", "GLOBAL/GlobalB.lzc", "GLOBAL/GLOBALB.BUN"};
     static const char *FRONT_B[] = {"FRONTEND/FRONTB.LZC.bacc", "FRONTEND/FrontB.lzc"};
     static const char *GLOBAL_A[] = {"GLOBAL/GLOBALA.BUN.bacc", "GLOBAL/GLOBALA.BUN"};
-    if (load_first(a, FRONT_B, 2, "FRONTEND/FrontB.lzc", &b, used, sizeof used)) walk_file(a, &b, used);
-    if (load_first(a, GLOBAL_B, 3, "GLOBAL/GlobalB.lzc", &b, used, sizeof used)) walk_file(a, &b, used);
-    if (load_first(a, GLOBAL_A, 2, "GLOBAL/GLOBALA.BUN", &b, used, sizeof used)) walk_file(a, &b, used);
+    if (load_first(a, FRONT_B, 2, "FRONTEND/FrontB.lzc", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+    if (load_first(a, GLOBAL_B, 3, "GLOBAL/GlobalB.lzc", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+    if (load_first(a, GLOBAL_A, 2, "GLOBAL/GLOBALA.BUN", &b, used, sizeof used)) walk_file(a, &b, used, 0);
 
     snprintf(rel, sizeof rel, "LANGUAGES/%s.bin", a->language);
     char rel2[110];
     snprintf(rel2, sizeof rel2, "%s.bacc", rel);
     const char *LANG[] = {rel2, rel};
-    if (load_first(a, LANG, 2, rel, &b, used, sizeof used)) walk_file(a, &b, used);
+    if (load_first(a, LANG, 2, rel, &b, used, sizeof used)) walk_file(a, &b, used, 1);
+    if (!a->have_strings) logf_(a, "warning: requested language table unavailable: %s\n", rel, 0);
     static const char *LT[] = {"LANGUAGES/LanguageTextures.bin"};
-    if (load_first(a, LT, 1, "LANGUAGES/LanguageTextures.bin", &b, used, sizeof used)) walk_file(a, &b, used);
+    if (load_first(a, LT, 1, "LANGUAGES/LanguageTextures.bin", &b, used, sizeof used)) walk_file(a, &b, used, 0);
 
     if (ingame) {
         static const char *COMMON[] = {"GLOBAL/InGameCommon.lzc", "GLOBAL/InGameCommon.bun"};
-        if (load_first(a, COMMON, 2, "GLOBAL/InGameCommon", &b, used, sizeof used)) walk_file(a, &b, used);
+        if (load_first(a, COMMON, 2, "GLOBAL/InGameCommon", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        /* free roam's own bundle: the engage dialogs' phone and carrier icons (Engage_Phone_Icon, Engage_Cingular_Icon) */
+        static const char *FREEROAM[] = {"GLOBAL/InGameFreeRoam.lzc", "GLOBAL/InGameFreeRoam.bun"};
+        if (load_first(a, FREEROAM, 2, "GLOBAL/InGameFreeRoam", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        if (ingame == 2) {
+            static const char *RACE[] = {"GLOBAL/InGameRace.lzc", "GLOBAL/InGameRace.bun"};
+            if (load_first(a, RACE, 2, "GLOBAL/InGameRace", &b, used, sizeof used)) walk_file(a, &b, used, 0);
+        }
     }
 
     ug_texlib_index(&a->tex);
@@ -247,6 +260,32 @@ int ug_assets_open_ingame(UgAssets *a, const char *dir, const char *language, ch
     return assets_open(a, dir, language, msg, msglen, 1);
 }
 
+int ug_assets_open_postrace(UgAssets *a, const char *dir, const char *language, char *msg, size_t msglen) {
+    return assets_open(a, dir, language, msg, msglen, 2);
+}
+
+static int visit_textures(void *u, const UgChunkRef *c) {
+    UgAssets *a = (UgAssets *)u;
+    char err[128];
+    if (c->id != 0xB3300000u) return 0;
+    if (!ug_texpack_parse(&a->tex, c, err, sizeof err)) logf_(a, "warning: texture pack: %s\n", err, 0);
+    return 1;
+}
+int ug_assets_add_textures(UgAssets *a, const char *rel) {
+    char path[1100], err[160];
+    UgBuf b;
+    if (!resolve_ci(a->dir, rel, path, sizeof path) || !ug_bundle_read(path, &b, err, sizeof err)) return 0;
+    UgBuf *ne = (UgBuf *)realloc(a->extra, sizeof(UgBuf) * (size_t)(a->nextra + 1));
+    if (!ne) { ug_buf_free(&b); return 0; }
+    a->extra = ne;
+    a->extra[a->nextra++] = b;                 /* the library points into it: it lives as long as the assets */
+    int before = a->tex.n;
+    ug_chunks_walk(b.data, b.len, visit_textures, a, err, sizeof err);
+    for (int i = before; i < a->tex.n; i++) snprintf(a->tex.t[i].source, sizeof a->tex.t[i].source, "%s/%s", a->dir, rel);
+    if (a->tex.n > before) ug_texlib_index(&a->tex);
+    return a->tex.n - before;
+}
+
 void ug_assets_close(UgAssets *a) {
     for (int i = 0; i < a->npk; i++) { free(a->pk[i].name); free(a->pk[i].data); }
     free(a->pk);
@@ -255,6 +294,8 @@ void ug_assets_close(UgAssets *a) {
     ug_texlib_free(&a->tex);
     ug_strtab_free(&a->strings);
     for (int i = 0; i < a->nfiles; i++) ug_buf_free(&a->files[i]);
+    for (int i = 0; i < a->nextra; i++) ug_buf_free(&a->extra[i]);
+    free(a->extra);
     memset(a, 0, sizeof *a);
 }
 
@@ -346,4 +387,17 @@ int ug_assets_textures_with_prefix(const UgAssets *a, const char *prefix, int *o
         out[j + 1] = v;
     }
     return n;
+}
+
+int ug_assets_load_tuning(UgAssets *a) {
+    static const char *paths[] = {"GLOBAL/InGamePerformanceTuning.bun", "GLOBAL/InGamePerformanceTuning.lzc"};
+    char used[64]; UgBuf b;
+    if (!a) return 0;
+    if (ug_assets_package(a, "UI_PerformanceDyno_Chart.fng")) return 1;
+    if (!load_first(a, paths, 2, paths[0], &b, used, sizeof used)) return 0;
+    int before = a->npk;
+    walk_file(a, &b, used, 0);
+    ug_texlib_index(&a->tex);
+    if (a->npk > 1) qsort(a->pk, (size_t)a->npk, sizeof(UgAssetPackage), cmp_pkg);
+    return a->npk > before && ug_assets_package(a, "UI_PerformanceDyno_Chart.fng") != NULL;
 }

@@ -103,6 +103,25 @@ typedef struct {
 int render_headlight_shadows(const RProg *r, HeadlightShadows *s, const N2Batch *batches, int count);
 void free_headlight_shadows(HeadlightShadows *s);
 
+/* Original-style headlight pool: a ROWS x COLS grid laid on the road. corners
+ * holds (ROWS+1)*(COLS+1) world points, row-major from the near edge, sampled at
+ * origin + fwd*size[0]*row/ROWS + right*size[1]*(col/COLS - 0.5). */
+#define RENDER_POOL_ROWS 12
+#define RENDER_POOL_COLS 8
+#define RENDER_POOL_BAND 3.0f
+#define RENDER_POOL_LIFT 0.08f
+/* Low-beam pool on the road: length ahead and width in metres, distance of its
+ * near edge from the car origin, light colour and brightness. High beam is 1.4x
+ * longer. */
+typedef struct { float length, width, lead, tint[3], strength; } RenderPool;
+extern RenderPool render_pool;
+void render_headlight_projector(const float position[3], const float model[16],
+                                float origin[3], float fwd[3], float right[3], float shape[4]);
+int render_headlight_pool_batch(const N2Batch *b, const float origin[3], const float fwd[3]);
+void render_headlight_pool_frame(const float model[16], int high, float origin[3],
+                                 float fwd[3], float right[3], float size[2]);
+int render_headlight_pool(const RProg *r, const float model[16], const float mvp[16],
+                          RhiTexture texture, float gain, int high, const float *corners);
 void render_headlights(const RProg *r, const float model[16], const float anchors[4][4],
                        int high, float pitch, float range, float gain);
 
@@ -134,7 +153,12 @@ typedef struct {
  * Shared local probe: far traffic fades to the sky, no per-car scene passes. */
 int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
                            const N2Batch *sky,int nsky,const float pos[3],int quality);
+/* The same capture with the menu's two controls: detail 0 is 64 px faces and 1 is
+ * 128 px; rate 0 skips capture, 1..3 refresh a face every third, second or frame. */
+int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                                const N2Batch *sky,int nsky,const float pos[3],int detail,int rate);
 void free_car_environment(CarEnvironment *s);
+void reset_car_environment(CarEnvironment *s);
 
 typedef struct { RhiBuffer body, wheel; uint32_t body_key, wheel_key; int body_count, wheel_count; } CarShadow;
 /* Caller clears the frame stencil and binds r. Leaves ordinary opaque state;
@@ -146,6 +170,7 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
                       const float ground[3],const float normal[3],int quality);
 void free_car_shadow(CarShadow *s);
 void mat_ground_shadow(const float ground[3],const float normal[3],float m[16]);
+void mat_ground_shadow_from(const float ground[3],const float normal[3],const float from[3],float m[16]);
 /* One simulation tick, normalized movement; independent of the player pose. */
 void render_free_camera(float eye[3],float yaw,float pitch,const float move[3],float speed,float look[3]);
 /* Exact exponential follow for a target moving previous..desired this frame.
@@ -226,6 +251,15 @@ int render_car_glass_order(const N2Scene *scene,const float mvp[16],int *order);
  * and fog on exit. Caller binds the program and texture unit zero. */
 int render_world_glows(const RProg *r,const N2Batch *batches,int count,
                         const float mvp[16]);
+/* Textured sprites in one draw: each is centre +- ax +- ay (half extents in
+ * world units), a texture sub-rectangle uv = u0,v0,u1,v1 and an RGBA tint that
+ * multiplies the texel (alpha scales its opacity). additive selects the halo
+ * pipeline (src alpha, one), else ordinary alpha blending; both depth-test
+ * without writing. Fog fades additive sprites to nothing and blended ones to
+ * the fog colour. Restores the uniforms and state it changes. */
+typedef struct { float c[3], ax[3], ay[3], uv[4]; unsigned char rgba[4]; } RenderSprite;
+int render_sprites(const RProg *r, RhiTexture texture, const RenderSprite *s, int count,
+                   const float MVP[16], int additive);
 int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
                            const N2LightSrc *lights, int nlights,
                            const float cam[3], const float look[3],

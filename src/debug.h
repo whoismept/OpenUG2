@@ -36,6 +36,7 @@ typedef struct {
     float poly[WORLD_EVPOLY][2];    /* closed track-outline polygon, world XY */
     float bb[4];                    /* x0,x1,y0,y1 of the outline */
     int   node0, node1;             /* [node0,node1) = this event's nav nodes */
+    unsigned char backward;  /* driven the other way: poly is turned round, lanes and grid are the B ones */
 } WEvent;
 
 /* A road closed off by the active race event: the point where a drivable link
@@ -77,6 +78,8 @@ typedef struct {
                                                  XY at +16/+20, the slot's own Z
                                                  at +24 (M118) */
     int grid_named;                 /* numbered ForwardStartingPosition records */
+    float start_line[2], finish_line[2];   /* the authored lines of this direction (0x34146 Start/FinishLine) */
+    unsigned char has_start_line, has_finish_line;
     float grid_heading;             /* source +32 u16 turn angle, radians */
     float px, py; int havep;         /* previous car XY: gates are crossed, not touched */
 } WRace;
@@ -95,6 +98,9 @@ typedef struct {
     float ride_y;        /* hub-centre height (measured from the car's tyre mesh) */
     float hub_body_z;    /* source hub height above the body origin; ride_y without source */
     float visual_radius_scale[4], visual_width_scale[4]; /* geometry only; source size / mesh size */
+    float outer_shift[2]; /* outer face beyond the source half-track */
+    float wheel_face, wheel_brake; /* fitted wheel's face and brake origin */
+    int outer_valid;
 } VehicleWheelConfig;
 
 typedef struct {
@@ -133,10 +139,15 @@ typedef struct {
     float low_beam_pitch, high_beam_pitch, low_beam_range, high_beam_range;
     float headlight_gain, headlight_lens_alpha;
     int headlight_shadows, headlight_shadow_draws;
+    float pool_length, pool_width, pool_lead, pool_tint[3], pool_strength;  /* original-style headlight pool */
     float rain_intensity, road_wetness;
     int road_reflections, road_reflection_draws;
+    int   room_reflections;   /* shop floors mirror the room (Road Reflection Detail >= 1) */
+    int road_reflection_quality; /* 1: 16 trace steps, 2: 32; 0 follows weather_quality */
     int weather_quality; /* 0/1/2: 12/24/48 screen droplets, 0/4/8 wet lamp highlights */
     float ambient, diffuse, body_spec;
+    int world_prelit;   /* night world uses its baked vertex light only, no sun term */
+    float world_gain;   /* brightness of that baked light; 1 = as authored */
     float body_env;   /* multiplier on the body/misc env-reflection strength (clearcoat sheen) */
     float vcolor;   /* 0..1 strength of world per-vertex prelight (baked AO/tint) */
     float fog_density;          /* exp^2 fog: f = exp(-(depth*density)^2) */
@@ -147,10 +158,15 @@ typedef struct {
  * and it is what stops road, kerb and car flanks smearing at grazing angles. */
     float tex_detail;
     float light_halo, light_gain;  /* district flare sprite size / emission scale */
+    float flare_range;             /* district flares fade out by this distance, metres */
+    float tail_glow;               /* red tail-light pool on the road at night; 0 = off */
     float fog_r, fog_g, fog_b;  /* fog + sky-clear colour (kept identical) */
 
     /* --- car appearance --- */
-    int   vehicle_quality;       /* 0 Low, 1 Medium, 2 High: paint/glass, scene capture and car shadows */
+    int   vehicle_quality;       /* 0 Low, 1 Medium, 2 High: paint and glass response */
+    int   car_reflection_rate;   /* 0 no scene capture; 1..3 refresh a face every 3rd/2nd/frame */
+    int   car_reflection_detail; /* 0 64 px capture faces, 1 128 px */
+    int   car_shadow_quality;    /* 0 square footprint, 1 projected body and wheel shadows */
     int   paint_shine;           /* authored streetlight highlights on painted panels */
     int   paint_override;        /* 1 = use paint[] below instead of the per-car hash */
     float paint[3];
@@ -203,12 +219,13 @@ typedef struct {
     const char (*vinyl_names)[32];
     int vinyl_count, vinyl_current, vinyl_request;
     int vinyl_catalog_request, vinyl_catalog_ready;
+    int vinyl_col[3];      /* its colours: places among the catalogue's 60 vinyl colours */
     char vinyl_status[128];
 
-    /* Blue shop: decoded GLOBALB package levels for the active car. The power
-       curves and four transmissions are source data; category ownership/save
-       data is a separate player-profile concern. */
+    /* Blue shop: fitted package levels and source-derived power/gearbox
+       summaries for the active car. Ownership is stored in the profile. */
     int perf_source_available;
+    int perf_level[10], perf_available[10]; /* additional SHOP_PERF_* levels and available tier bits */
     int perf_power_level, perf_transmission_level; /* 0 stock, 1..3 upgrades */
     float perf_peak_kw[4], perf_final_drive[4];
     int perf_gears[4];
@@ -241,9 +258,9 @@ typedef struct {
     int   ndist;                         /* fused districts (area codes) */
     char  dist_tok[8][4];                /* their 2-letter codes, for the legend */
     char  dist_name[8][24];              /* canonical UI names (external truth) */
-    /* GPS: panel writes gps_want_x/y on right-click, main.c solves and fills
-       gps_path/gps_n/gps_dist/gps_ms for the panel to draw. */
+    /* Destination mailbox and borrowed route view, owned by the guide. */
     float gps_want_x, gps_want_y; int gps_request;
+    const float *gps_xy; /* route coordinates; NULL uses nav */
     const int *gps_path; int gps_n; float gps_dist; int gps_ms;
     float navbb[4];                      /* x0,x1,y0,y1 */
 
@@ -298,6 +315,8 @@ typedef struct {
     /* --- neon underglow (a real customization, not a diagnostic) --- */
     int   neon_on;          /* 1 = project the underglow pool */
     float neon_col[3];      /* emission colour */
+    int   spec[5];          /* Car Specialties fitted, per SPEC_* (shop.h): option index, 0 stock */
+    float tint_rgb[3], tint_dark;   /* window tint colour and depth (0 stock) from the tint record */
     float neon_str;         /* intensity */
 
     /* --- diagnostics --- */
@@ -312,6 +331,16 @@ typedef struct {
 } DbgState;
 
 extern DbgState g_dbg;
+
+/* One Vehicle detail step sets the paint response, the scene capture and the car
+ * shadows together; the graphics settings can then set the latter two apart. */
+static inline void dbg_set_vehicle_quality(DbgState *d, int q) {
+    q = q < 0 ? 0 : q > 2 ? 2 : q;
+    d->vehicle_quality = q;
+    d->car_reflection_rate = q == 0 ? 0 : q == 1 ? 2 : 3;
+    d->car_reflection_detail = q == 2;
+    d->car_shadow_quality = q > 0;
+}
 
 /* Dear ImGui bridge — no-ops unless DEBUG_UI is compiled in. Declared always so
  * main.c can call them unconditionally behind a single #ifdef. */

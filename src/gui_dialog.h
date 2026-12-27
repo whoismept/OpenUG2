@@ -18,7 +18,9 @@ extern "C" {
 typedef enum {
     GD_QUIT, GD_RESTART, GD_EXPLORE, GD_WORLD_MAP, GD_GARAGE,    /* UI_InGameDialog.fng */
     GD_DEFAULTS,                                                  /* GenericDialog_SMALL.fng */
-    GD_CONTROLS_RESET                                             /* same package: OK / Cancel (CONTROLS_SPEC 4.6) */
+    GD_CONTROLS_RESET,                                            /* same package: OK / Cancel (CONTROLS_SPEC 4.6) */
+    GD_NOTICE                                                     /* same package: a message with its centre button (OK) only;
+                                                                     the caller sets message_key and message */
 } GdKind;
 
 /* Selectors that choose the message text (tvg10 "context"). */

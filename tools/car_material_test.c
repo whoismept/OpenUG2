@@ -764,11 +764,40 @@ static void texture_record_rejection_tests(void) {
 }
 
 int texture_record_tests(void) {
+    /* The unresolved skin slot takes the atlas, but body paint never does. */
+    g_car_skin_slot = 0x5ae81449u; g_car_skin_atlas = 0x4405f2a6u;
+    chk("skin slot on trim takes the atlas", n2_car_skin_key(0x5ae81449u, N2_MAT_DULLPLASTIC) == 0x4405f2a6u);
+    chk("skin slot on body paint keeps the paint", n2_car_skin_key(0x5ae81449u, N2_MAT_CARSKIN) == 0);
+    chk("another slot is left alone", n2_car_skin_key(0x12345678u, N2_MAT_DULLPLASTIC) == 0);
+    g_car_skin_slot = g_car_skin_atlas = 0;
+    chk("no atlas means no substitution", n2_car_skin_key(0x5ae81449u, N2_MAT_DULLPLASTIC) == 0);
+    g_car_lamp_off = 0x22d28901u; g_car_lamp_on = 0x257bb69au;
+    chk("off lamp slot takes the dim sheet", n2_car_skin_key(N2_SLOT_LAMP_OFF, 0x05bc3a3cu) == 0x22d28901u);
+    chk("lit lamp slot takes the bright sheet", n2_car_skin_key(N2_SLOT_LAMP_ON, 0x05bc3a3cu) == 0x257bb69au);
+    g_car_lamp_off = g_car_lamp_on = 0;
+
     printf("\n  T texture-record decode: authored format/draw-mode bytes\n");
     texture_record_rejection_tests();
 
+    /* The hash table in front of the records can look like a name; the record leaf says where they are. */
+    {
+        unsigned char b[8 + 32 + 8 + 2 * 0x7c] = {0}; uint32_t w;
+        w = 0x33310002u; memcpy(b, &w, 4); w = 32; memcpy(b + 4, &w, 4);
+        b[8 + 31] = 'A';                                  /* 24 bytes on: a zero, as after a name */
+        w = 0x33310004u; memcpy(b + 40, &w, 4); w = 2 * 0x7c; memcpy(b + 44, &w, 4);
+        for (int k = 0; k < 2; k++) {
+            unsigned char *r = b + 48 + k * 0x7c; memcpy(r + 0x0c, k ? "SECOND" : "FIRST", 6);
+            w = 0x7000u + (uint32_t)k; memcpy(r + 0x24, &w, 4);
+        }
+        N2TpkBlk blk = {.hbeg = 0, .hsize = sizeof b}; N2Tpk pack = {.blk = &blk, .nblk = 1};
+        uint32_t keys[4] = {0};
+        chk("every record of the leaf is listed, the first included",
+            n2_tpk_keys(b, pack, keys, 4) == 2 && keys[0] == 0x7000u && keys[1] == 0x7001u);
+        chk("and no more than asked for", n2_tpk_keys(b, pack, keys, 1) == 1);
+    }
+
     /* Digit-leading names are valid HUD texture records, not padding. Cover
-       enumeration and decoding with synthetic RGBA palettes and pixel indices. */
+       enumeration and decoding with synthetic BGRA palettes and pixel indices. */
     for (int digit = 0; digit < 10; ++digit) {
         unsigned char pixels[1024 + 16] = {0};
         pixels[0] = 10; pixels[1] = 20; pixels[2] = 30; pixels[3] = 0;
@@ -788,7 +817,8 @@ int texture_record_tests(void) {
         int decoded = n2_tpk_decode(tpk.b, tpk.n, pack, hash, &tex);
         chk("digit-leading P8 sprite preserves colour and transparency",
             decoded && tex.alpha && tex.alpha[0] == 0 && tex.alpha[1] == 255 &&
-            tex.rgb[0] == 10 && tex.rgb[3] == 100 && tex.w == 4 && tex.h == 4);
+            tex.rgb[0] == 30 && tex.rgb[1] == 20 && tex.rgb[2] == 10 &&
+            tex.rgb[3] == 160 && tex.rgb[4] == 130 && tex.rgb[5] == 100 && tex.w == 4 && tex.h == 4);
         if (decoded) { free(tex.rgb); free(tex.alpha); free(tex.dxt); }
         chk("digit-leading record cannot bypass truncated pixel bounds",
             !n2_tpk_decode(tpk.b, tpk.n - 1, pack, hash, &tex));
@@ -1057,9 +1087,9 @@ int texture_record_tests(void) {
                  free(tex.rgb); free(tex.alpha); free(tex.dxt); }
             }
 
-    /* T11: unknown format tag (M135-R) -- not one of the three proven values
-       (0x08 P8, 0x22 DXT1, 0x24 DXT3), and not one of the two named-but-
-       unsupported ones (0x20 BGRA8, 0x26 DXT5) either. Must be rejected, not
+    /* T11: unknown format tag (M135-R) -- not one of the decoded values
+       (0x08 P8, 0x20 BGRA8, 0x22 DXT1, 0x24 DXT3), and not the named-but-
+       unsupported one (0x26 DXT5) either. Must be rejected, not
        guessed at via the old size heuristic. */
     {
         Buf px; px.n = 0; dxt1_block(&px, 0xFFFFu, 0x0000u, 0u);
@@ -1068,6 +1098,22 @@ int texture_record_tests(void) {
         N2Tpk t = build_tpk(&tpk, &r, 1);
         N2Tex tex; int ok = n2_tpk_decode(tpk.b, tpk.n, t, 0x100Du, &tex);
         chk("T11 unknown format tag (0x99) rejected, not guessed at", ok == 0);
+    }
+
+    /* Uncompressed BGRA8: four bytes a pixel, no palette. */
+    {
+        unsigned char px[2 * 2 * 4] = { 10,20,30,40, 50,60,70,80, 90,100,110,120, 130,140,150,160 };
+        Buf tpk;
+        TexRec r = { "RAW_BGRA", 0x1012u, 0, sizeof px, 0, 2, 2, 0,0,0,1, 0x20, px, sizeof px, 0 };
+        N2Tpk t = build_tpk(&tpk, &r, 1);
+        N2Tex tex; int ok = n2_tpk_decode(tpk.b, tpk.n, t, 0x1012u, &tex);
+        chk("BGRA8 decodes to RGB with its alpha", ok && tex.rgb && tex.alpha &&
+            tex.rgb[0] == 30 && tex.rgb[1] == 20 && tex.rgb[2] == 10 && tex.alpha[0] == 40 &&
+            tex.rgb[9] == 150 && tex.rgb[10] == 140 && tex.rgb[11] == 130 && tex.alpha[3] == 160);
+        if (ok) { free(tex.rgb); free(tex.alpha); free(tex.dxt); }
+        patch_field(&tpk, t, 0x1012u, 0x24, 4);     /* one pixel past the end */
+        chk("BGRA8 pixels beyond the file are rejected", !n2_tpk_decode(tpk.b, tpk.n, t, 0x1012u, &tex));
+        free(t.blk);
     }
 
     /* T12: contradictory tag -- claims DXT1 (0x22) but carries a real 1024-
@@ -1187,6 +1233,30 @@ static void rim_orientation_test(void) {
     n2_free_scene(&s);
 }
 
+static void wide_body_test(void) {
+    printf("\n  Wide body\n");
+    const float p[6][3]={{-1,0,-1},{1,0,-1},{1,0,1},{-1,0,1},{0,.2f,0},{0,-.2f,0}};
+    const uint16_t idx[]={0,1,2,0,2,3};const uint32_t tex[]={0x12345678};const SubSpec sub[]={{6,0,0,0}};
+    static const char *const name[]={"TEST_KIT00_BODY_A","TEST_KIT00_FRONT_BUMPER_A","TEST_KIT00_REAR_BUMPER_A","TEST_KIT00_SKIRT_A",
+        "TEST_KIT00_DOOR_PANEL_RIGHT","TEST_KIT00_HOOD_A","TEST_KIT05_FRONT_BUMPER_A","TEST_KITW02_BODY_A","TEST_KITW02_DOOR_PANEL_RIGH","TEST_KITW03_BODY_A"};
+    Buf f;f.n=0;
+    for(int i=0;i<10;i++)object(&f,name[i],tex,1,NULL,0,sub,1,p,6,idx,6);
+    for(int wide=0;wide<2;wide++) {
+        N2CarConfig cfg={0};N2Scene s;int seen[10]={0};
+        if(wide){cfg.parts[N2_PART_WIDE]=3;cfg.parts[N2_PART_FRONT]=6;}
+        n2_load_car(f.b,f.n,&s,tex,1,&cfg);
+        for(int i=0;i<s.count;i++) {
+            char at[64];n2_car_mesh_name(f.b,s.meshes[i].car_source,s.meshes[i].car_source+n2_u32(f.b+s.meshes[i].car_source-4),at);
+            for(int k=0;k<10;k++)if(!strcmp(at,name[k]))seen[k]++;
+        }
+        static const int want[2][10]={{1,1,1,1,1,1,0,0,0,0},{0,0,0,0,0,1,0,1,1,0}};
+        chk(wide?"the wide body stands for body, bumpers, skirts and doors, and leaves the hood":"without one none is loaded",
+            !memcmp(seen,want[wide],sizeof seen));
+        if(wide)chk("a bumper bought before stays under it",n2_mod_assemble(NULL,f.b,f.n,&cfg,&s)==1);
+        n2_free_scene(&s);
+    }
+}
+
 static void rim_tier_test(void) {
     printf("\n  Aftermarket rim complete model selection\n");
     Buf f; f.n=0;
@@ -1212,6 +1282,20 @@ static void rim_tier_test(void) {
     }
     n2_free_scene(&s);
     chk("missing library remains an empty fallback",n2_rim_select_tier(&s)==0 && n2_rim_select_tier(NULL)==0);
+
+    static const char *const size[]={"BBS_STYLE01_15_23_A","BBS_STYLE01_17_25_A","BBS_STYLE01_19_25_A","BBS_STYLE01_20_26_A"};
+    static const struct {float tyre;const char *want;} pick[]={{.292f,"15_23"},{.317f,"19_25"},{.338f,"20_26"},{.429f,"20_26"}};
+    int right=1;
+    for(int k=0;k<4;k++) {
+        Buf lib;lib.n=0;char name[64]="";
+        for(int i=0;i<4;i++)object(&lib,size[i],tex,2,NULL,0,sub,2,p,6,idx,12);
+        n2_load_car(lib.b,lib.n,&s,tex,2,&cfg);
+        int n=n2_rim_select_size(lib.b,&s,pick[k].tyre);
+        if(n)n2_car_mesh_name(lib.b,s.meshes[0].car_source,s.meshes[0].car_source+n2_u32(lib.b+s.meshes[0].car_source-4),name);
+        right &= n==2 && strstr(name,pick[k].want)!=NULL;
+        n2_free_scene(&s);
+    }
+    chk("the tyre nearest the car's own decides the size, with its largest rim",right);
 }
 
 /* Car offset-slot TPK, literal-only JDLZ payload: exercise the same loader
@@ -1220,6 +1304,8 @@ static void rim_tier_test(void) {
  * (cutout) texture. Fleet census: 42 such slices; none on painted/glass parts. */
 static void driver_head_cutout_test(void) {
     printf("\n  In-car driver head is alpha-tested\n");
+    chk("a body decal is blended over the paint", n2_car_blended_decal(N2_CAR_BODY,N2_MAT_DECAL) && n2_car_blended_decal(N2_CAR_MISC,N2_MAT_DECAL));
+    chk("paint and interior are not blended decals", !n2_car_blended_decal(N2_CAR_BODY,N2_MAT_CARSKIN) && !n2_car_blended_decal(N2_CAR_INTERIOR,N2_MAT_DECAL));
     chk("INTERIOR + blend texture (DRIVER) is cut out", n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_BLEND,N2_MAT_INTERIOR));
     chk("INTERIOR + cutout texture (TRAFFIC_DRIVER*) is cut out", n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_CUTOUT,N2_MAT_INTERIOR));
     chk("INTERIOR + opaque texture stays opaque", !n2_car_cutout(N2_CAR_INTERIOR, N2_DRAW_OPAQUE,N2_MAT_INTERIOR));
@@ -1916,6 +2002,7 @@ int main(int argc,char **argv) {
     car_texture_alpha_test();
     driver_head_cutout_test();
     rim_tier_test();
+    wide_body_test();
     rim_orientation_test();
     car_mount_test();
     textureless_car_color_test();

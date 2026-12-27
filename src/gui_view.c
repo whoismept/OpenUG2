@@ -1,6 +1,7 @@
 /* gui_view.c -- see gui_view.h. Rules: SPEC_GUI_ART 1.2 (property writes), 1.3 (visibility), 1.4
  * (handler, exit, dim), 3 (carousel), 4 (rows, sliders, scrollbar), 5 (headers), 6 (dialogs), 8. */
 #include "gui_view.h"
+#include <strings.h>
 
 #include <math.h>
 #include <stdio.h>
@@ -185,6 +186,23 @@ int gv_screen_draw(GvScreen *s, UgCtx *ctx, UgCanvas *cv) {
     return 1;
 }
 
+int gv_image_hit(const GvScreen *s, int node, float x, float y) {
+    if (!s || !s->loaded || !s->draw_ok || node < 0 || node >= s->scene.n) return 0;
+    const UgNode *n = &s->scene.nodes[node];
+    if (!n->obj || (n->obj->type != UG_OBJ_IMAGE && n->obj->type != UG_OBJ_SIMPLEIMAGE) ||
+        !n->visible || !n->wcolor.a || (!n->untextured && n->tex_override <= 0 && n->tex <= 0)) return 0;
+    /* Application visibility can change between relayouts (including on a containing group). */
+    for (int i = node; i >= 0; i = s->scene.nodes[i].parent)
+        if (s->scene.nodes[i].app_hidden) return 0;
+    float det = n->wa * n->wd - n->wb * n->wc;
+    if (fabsf(det) < 1e-8f) return 0;
+    float dx = x - n->we, dy = y - n->wf;
+    float lx = (n->wd * dx - n->wc * dy) / det;
+    float ly = (n->wa * dy - n->wb * dx) / det;
+    float w = fabsf(n->props.w[UG_P_SIZE]), h = fabsf(n->props.w[UG_P_SIZE + 1]);
+    return w > 0 && h > 0 && fabsf(lx) <= w / 2 && fabsf(ly) <= h / 2;
+}
+
 /* ---- node helpers ------------------------------------------------------------------------------- */
 
 static void hide(UgScene *sc, int node, int on) { if (node >= 0) sc->nodes[node].app_hidden = on; }
@@ -207,13 +225,18 @@ static int find(GvScreen *s, uint32_t hash, int *bad) {
 
 /* ---- carousel -------------------------------------------------------------------------------------- */
 
-int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) {
+static int carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name);
+int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) { return carousel_bind(v, s, car, hn("ICON_TITLE")); }
+int gv_carousel_bind_title(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name) {
+    return carousel_bind(v, s, car, title_name);
+}
+static int carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name) {
     memset(v, 0, sizeof *v);
     v->scr = s;
     if (!s->loaded) return 0;
     int bad = 0;
     v->master = find(s, hn("OPTION_MASTER"), &bad);
-    v->title = find(s, hn("ICON_TITLE"), &bad);
+    v->title = find(s, title_name, &bad);
     v->header = find(s, H_HEADER, &bad);
     v->back_button = find(s, hn("Back_button"), &bad);
     v->select_button = find(s, hn("Select_button"), &bad);
@@ -248,6 +271,57 @@ int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car) {
     return 1;
 }
 
+int gv_set_text(GvScreen *s, uint32_t name_hash, const char *text) {
+    int n = 0;
+    for (int i = 0; s && s->loaded && i < s->scene.n; i++)
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == name_hash) { settext(&s->scene, i, text); n++; }
+    return n;
+}
+int gv_set_hidden(GvScreen *s, uint32_t name_hash, int hidden) {
+    int n = 0;
+    for (int i = 0; s && s->loaded && i < s->scene.n; i++)
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == name_hash) { hide(&s->scene, i, hidden); n++; }
+    return n;
+}
+int gv_texture_named(const UgAssets *a, const char *stored_name) {
+    for (int i = 0; a && stored_name && i < a->tex.n; i++)
+        if (!strcasecmp(a->tex.t[i].name, stored_name) && ug_texlib_pixels((UgTexLib *)&a->tex, i)) return i + 1;
+    return 0;
+}
+
+int gv_carousel_bind_pool(GvCarousel *v, GvScreen *s, GuiCarousel *car,
+                          uint32_t master_name, uint32_t title_name, uint32_t slot_name) {
+    memset(v, 0, sizeof *v);
+    v->scr = s;
+    if (!s->loaded) return 0;
+    int bad = 0;
+    v->master = find(s, master_name, &bad);
+    v->title = find(s, title_name, &bad);
+    v->header = find(s, H_HEADER, &bad);
+    v->rail = find(s, hn("ScrollBar_Backing"), &bad);
+    v->tab = find(s, hn("ScrollBar_Handle"), &bad);
+    v->arrow_l = find(s, hn("ScrollBar_Arrow_1"), &bad);
+    v->arrow_r = find(s, hn("ScrollBar_Arrow_2"), &bad);
+    v->back_button = v->select_button = -1;
+    for (int i = 0; i < s->scene.n && v->nslots < GC_MAX; i++)       /* a pool of same-named slots, in package order */
+        if (s->scene.nodes[i].obj && s->scene.nodes[i].obj->name_hash == slot_name) v->slot[v->nslots++] = i;
+    const char *missing = bad ? "an ambiguous object name" : v->master < 0 ? "carousel master" : v->title < 0 ? "carousel title" :
+                          v->rail < 0 ? "ScrollBar_Backing" : v->tab < 0 ? "ScrollBar_Handle" :
+                          v->arrow_l < 0 ? "ScrollBar_Arrow_1" : v->arrow_r < 0 ? "ScrollBar_Arrow_2" :
+                          v->nslots < 1 ? "carousel slots" : NULL;
+    if (missing) {
+        snprintf(s->status, sizeof s->status, "%s: authored carousel binding unavailable (%s)", s->name, missing);
+        return 0;
+    }
+    GvAnchor a;
+    sample_anchor(&s->scene, master_name, &a);
+    gc_set_master(car, a.x, a.y);
+    hide(&s->scene, v->master, 1);
+    for (int i = 0; i < GC_MAX; i++) v->last_alpha[i] = -1;
+    v->bound = 1;
+    return 1;
+}
+
 static void set_color(UgScene *sc, int node, int alpha) {
     float c[4] = { 255, 255, 255, (float)alpha };
     ug_scene_app_write(sc, node, UG_P_COLOR, 4, c);          /* base colour: authored fades scale from it (1.2) */
@@ -262,6 +336,12 @@ void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *ent
         GcSlot g = gc_slot(car, i);
         int node = v->slot[i];
         UgNode *nd = &sc->nodes[node];
+        unsigned bit = 1u << i;
+        if (v->scr->enter_done && !v->scr->exit_started && !nd->pl.running && !(v->enter_applied & bit)) {
+            /* A slot's entry fade may outlast the package's entry message. */
+            v->last_alpha[i] = -1;
+            v->enter_applied |= bit;
+        }
         nd->tex_override = entries ? entries[i].tex : 0;
         hide(sc, node, !g.visible || nd->tex_override <= 0);   /* no art: omitted, never replaced */
         ug_scene_app_set_size(sc, node, g.w, g.h);
@@ -288,6 +368,36 @@ void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *ent
         if (ug_scene_script_id(sc, other) != H_STATIC) start(sc, other, H_STATIC);
     }
     ug_scene_relayout(sc);
+}
+
+/* Rail, tab and arrows of a carousel for `c`'s place among its entries: for a list longer than the slots. */
+void gv_carousel_rail(GvScreen *s, const GuiCarousel *c) {
+    UgScene *sc = &s->scene;
+    int rail = ug_scene_find_name(sc, hn("ScrollBar_Backing")), tab = ug_scene_find_name(sc, hn("ScrollBar_Handle"));
+    hide(sc, rail, !gc_tab_visible(c));
+    hide(sc, tab, !gc_tab_visible(c));
+    hide(sc, ug_scene_find_name(sc, hn("ScrollBar_Arrow_1")), !gc_left_arrow_visible(c));
+    hide(sc, ug_scene_find_name(sc, hn("ScrollBar_Arrow_2")), !gc_right_arrow_visible(c));
+    if (tab >= 0 && gc_tab_visible(c)) ug_scene_app_set_world_pos(sc, tab, gc_tab_x(c), sc->nodes[tab].wf);
+}
+
+/* ACCELERATION, TOP SPEED and HANDLING of the car screens: fill and tab of each bar, 0..1. `base` keeps the
+ * bars' authored left edges (world units), sampled on the first call for a screen; zero it on load. */
+void gv_stat_bars(GvScreen *s, float base[3][3], const float stat[3]) {
+    static const uint32_t fill[3] = { 0x30CF3780u, 0x164274CBu, 0x4FF66E8Du }, tab[3] = { 0xDB1CE262u, 0xD14C1FCDu, 0x1B13DA4Fu };
+    UgScene *sc = &s->scene;
+    for (int k = 0; k < 3; k++) {
+        int f = ug_scene_find_name(sc, fill[k]), tb = ug_scene_find_name(sc, tab[k]);
+        if (f < 0) continue;
+        UgNode *fn = &sc->nodes[f];
+        float left = fn->obj->pos[0] - fn->obj->size[0] * .5f;
+        float ox = fn->we - fn->obj->pos[0], oy = fn->wf - fn->obj->pos[1];   /* parent offset, world units */
+        if (!base[k][2]) { base[k][0] = left + ox; base[k][1] = fn->obj->pos[1] + oy; base[k][2] = 1; }
+        float w = stat[k] * 180.0f < 4.0f ? 4.0f : stat[k] * 180.0f;
+        ug_scene_app_set_size(sc, f, w, fn->obj->size[1]);
+        ug_scene_app_set_world_pos(sc, f, base[k][0] + w * .5f, base[k][1]);
+        if (tb >= 0) ug_scene_app_set_world_pos(sc, tb, base[k][0] + w, sc->nodes[tb].wf);
+    }
 }
 
 /* ---- option list ------------------------------------------------------------------------------------ */
@@ -402,7 +512,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     UgScene *sc = &s->scene;
     const UgAssets *as = s->assets;
     const GlAnchors *a = &v->anchors;
-    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen == OM_SCREEN_DISPLAY;
+    int ingame_display = m->cfg.ctx == OM_CTX_INGAME && m->screen != OM_SCREEN_PLAYER && m->screen != OM_SCREEN_CUSTOMIZE;   /* SPEC_GUI_ART 4.5 */
 
     /* headers (5) */
     uint32_t key;
@@ -536,7 +646,7 @@ void gv_list_sync(GvList *v, const OptionsMenu *m, float dt_ms) {
     hide(sc, v->tab, !bar);
     hide(sc, v->end1, !bar);
     hide(sc, v->end2, !bar);
-    hide(sc, v->arrow1, !bar || ingame_display);             /* in-game Display page: arrows hidden */
+    hide(sc, v->arrow1, !bar || ingame_display);             /* in game only Player and Customize show them */
     hide(sc, v->arrow2, !bar || ingame_display);
     if (bar && v->tab >= 0 && v->rail >= 0) {
         const UgNode *rail = &sc->nodes[v->rail];
@@ -779,6 +889,24 @@ static int dialog_bind(GvDialog *v, const GuiDialog *d) {
         return 0;
     }
     settext(sc, v->msg, gv_text(s->assets, d->spec.message_key, d->spec.message));
+    if (d->spec.kind == GD_NOTICE) {                         /* one answer: the centre button only */
+        if (v->b3 < 0 || v->lbl3 < 0) {
+            snprintf(s->status, sizeof s->status, "%s: centre button missing", s->name);
+            return 0;
+        }
+        settext(sc, v->lbl3, gv_text(s->assets, d->spec.label_key[0], d->spec.label[0]));
+        hide(sc, v->b1, 1); hide(sc, v->lbl1, 1);
+        hide(sc, v->b2, 1); hide(sc, v->lbl2, 1);
+        int cap = ug_scene_find_guid(sc, 911599);            /* button3 has a second, darker left end the others lack */
+        if (cap >= 0) hide(sc, cap, 1);
+        v->b1 = v->b3;
+        ug_scene_set_focus(sc, v->b3);
+        v->seen_focus = d->focus;
+        ug_scene_relayout(sc);
+        v->bound = 1;
+        v->open = 1;
+        return 1;
+    }
     settext(sc, v->lbl1, gv_text(s->assets, d->spec.label_key[0], d->spec.label[0]));
     settext(sc, v->lbl2, gv_text(s->assets, d->spec.label_key[1], d->spec.label[1]));
     hide(sc, v->b3, 1);                                      /* the third button and its label stay unused (6) */

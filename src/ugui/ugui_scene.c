@@ -215,7 +215,7 @@ static void layout(UgScene *s) {
         int v = s->order[i], j = i - 1;
         /* equal depth: file order (earlier = behind) when UG_TUNE_TIE_LIST_ORDER, else reverse */
         while (j >= 0 && (s->nodes[s->order[j]].wz < s->nodes[v].wz ||
-                          (!UG_TUNE_TIE_LIST_ORDER && s->nodes[s->order[j]].wz == s->nodes[v].wz))) { s->order[j + 1] = s->order[j]; j--; }
+                          ((!UG_TUNE_TIE_LIST_ORDER || s->tie_reverse) && s->nodes[s->order[j]].wz == s->nodes[v].wz))) { s->order[j + 1] = s->order[j]; j--; }
         s->order[j + 1] = v;
     }
 }
@@ -365,8 +365,9 @@ void ug_scene_app_write(UgScene *s, int node, int prop, int ncomp, const float *
             }
     }
     for (int c = 0; c < ncomp; c++) n->props.w[prop + c] = v[c];
-    /* keep the evaluated state consistent with the new base (authored deltas stay relative to it) */
-    if (n->pl.cur) ug_script_apply(n->pl.cur, n->pl.t, &n->props);
+    /* A running script stays relative to the new base. A stopped player already
+     * evaluated its final key; the later application write now owns the value. */
+    if (n->pl.cur && n->pl.running) ug_script_apply(n->pl.cur, n->pl.t, &n->props);
 }
 
 void ug_scene_app_set_world_pos(UgScene *s, int node, float x, float y) {

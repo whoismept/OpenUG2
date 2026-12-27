@@ -508,7 +508,7 @@ static void traffic_junction_exit(int reverse,int tail) {
 
 /* Authored joins must beat nearby unrelated roads; malformed IDs cannot invent a join. */
 static void traffic_source_connections(void) {
-    char root[]="/tmp/openug2-traffic-XXXXXX";assert(mkdtemp(root));
+    char root[]="build/scratch/openug2-traffic-XXXXXX";assert(mkdtemp(root));
     char directory[256],file[300];snprintf(directory,sizeof directory,"%s/ROUTESTEST",root);
     assert(!mkdir(directory,0700));snprintf(file,sizeof file,"%s/RoutesFreeRoam.bin",directory);
     unsigned char bytes[896]={0};uint32_t head[]={0x34121,812};memcpy(bytes,head,8);
@@ -914,7 +914,29 @@ static void roam_racer_regressions(void) {
     puts("roam racers: backwards chain exit, forward stub end, opposing clearance, overtaking, outrun challenge/lead/chase, corner window, dead-end detour PASS");
 }
 
+static void sound_contact_observer(void) {
+    for (int end=0;end<2;end++) {
+        AiCar a={.pos={0,0,0},.vel={end?.1f:.07f,end?.07f:.1f},
+                 .spd=.1f,.half_length=2,.half_width=1,.height=1.5f,.mass=1.4f};
+        AiCar b={.pos={end?3.5f:0,end?0:1.5f,0},
+                 .half_length=2,.half_width=1,.height=1.5f,.mass=1.4f};
+        AiCar *cars[]={&a,&b};
+        AiCar initial_a=a,initial_b=b;
+        float expected=ai_car_contacts(cars,2,NULL,&a);
+        AiCar expected_a=a,expected_b=b;
+        a=initial_a; b=initial_b;
+        AiSoundContact sound;
+        float observed=ai_car_contacts_sound(cars,2,NULL,&a,&sound);
+        assert(expected>0 && observed==expected);
+        assert(!memcmp(&a,&expected_a,sizeof a) && !memcmp(&b,&expected_b,sizeof b));
+        assert(sound.other==&b && sound.inward>0 && sound.tangent>0 && sound.normal_delta>0);
+        assert(fabsf(sound.normal_delta-.55f*sound.inward)<.0001f);
+        assert((fabsf(sound.radial_a)>.6f || fabsf(sound.radial_b)>.6f)==end);
+    }
+}
+
 int main(void) {
+    sound_contact_observer();
     traffic_spawn_search();
     for(int reverse=0;reverse<2;reverse++)for(int tail=0;tail<2;tail++)traffic_junction_exit(reverse,tail);
     traffic_default_footprint();

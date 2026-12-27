@@ -2,6 +2,7 @@
  * extracted verbatim from the original monolithic main.c; the parsing logic
  * (nfsu2.h) is untouched ground truth. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <limits.h>
@@ -17,6 +18,7 @@
 typedef struct { uint32_t shader; UG2WorldPipelines world; UG2CarPipelines car;
                  UG2EffectPipelines effect; UG2OverlayPipelines overlay; } ShaderPipelines;
 static const ShaderPipelines *pipelines_of(const RProg *r);
+static void pipelines_forget(RhiShader shader);
 static RhiPipelineDesc world_pipeline_desc(RhiShader shader);   /* below */
 
 /* World glows use world coordinates, never the preceding car/smoke matrix.
@@ -45,6 +47,101 @@ int render_world_glows(const RProg *r,const N2Batch *batches,int count,
     r->p->uEmissiveTex = 0;r->p->uUnlit = 0;
     rhi_cmd_restore_state(&saved);
     return draws;
+}
+
+/* District flares, all in one draw: each sprite's corners, colour and strength are
+ * written to a streamed buffer, so 700+ city lights cost one call instead of one
+ * each (2 ms of CPU on an Intel HD 520). The sprite maths is unchanged. */
+static GpuMesh g_flares;
+static int g_flare_cap;
+static int flare_mesh_reserve(int count) {
+    if (count <= g_flare_cap) return 1;
+    int cap = g_flare_cap ? g_flare_cap : 256;
+    while (cap < count) cap *= 2;
+    if (cap > 16383) cap = 16383;   /* 16-bit indices: four vertices a sprite */
+    if (count > cap) return 0;
+    uint16_t *index = (uint16_t *)malloc((size_t)cap * 6 * sizeof *index);
+    float *normal = (float *)malloc((size_t)cap * 4 * 3 * sizeof *normal);
+    if (!index || !normal) { free(index); free(normal); return 0; }
+    for (int i = 0; i < cap; i++) {
+        uint16_t v = (uint16_t)(i * 4);
+        uint16_t q[6] = { v, (uint16_t)(v+1), (uint16_t)(v+2), v, (uint16_t)(v+2), (uint16_t)(v+3) };
+        memcpy(index + i * 6, q, sizeof q);
+        for (int k = 0; k < 4; k++) { float *n = normal + (i * 4 + k) * 3; n[0] = 0; n[1] = 0; n[2] = 1; }
+    }
+    rhi_buffer_destroy(g_flares.vbo); rhi_buffer_destroy(g_flares.nbo);
+    rhi_buffer_destroy(g_flares.cbo); rhi_buffer_destroy(g_flares.ibo);
+    g_flares.vbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)cap*4*5*sizeof(float), NULL});
+    g_flares.cbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)cap*4*4, NULL});
+    g_flares.nbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STATIC, (size_t)cap*4*3*sizeof(float), normal});
+    g_flares.ibo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX, RHI_UPDATE_STATIC, (size_t)cap*6*sizeof(uint16_t), index});
+    free(index); free(normal);
+    g_flare_cap = g_flares.vbo.id && g_flares.cbo.id && g_flares.nbo.id && g_flares.ibo.id ? cap : 0;
+    return g_flare_cap >= count;
+}
+
+int render_sprites(const RProg *r, RhiTexture texture, const RenderSprite *s, int count,
+                   const float MVP[16], int additive) {
+    static GpuMesh mesh; static int cap;
+    if (!texture.id || !s || count <= 0) return 0;
+    if (count > 4096) count = 4096;
+    if (count > cap) {
+        int want = cap ? cap : 64;
+        while (want < count) want *= 2;
+        uint16_t *index = (uint16_t *)malloc((size_t)want * 6 * sizeof *index);
+        float *normal = (float *)malloc((size_t)want * 12 * sizeof *normal);
+        if (!index || !normal) { free(index); free(normal); return 0; }
+        for (int i = 0; i < want; i++) {
+            uint16_t v = (uint16_t)(i * 4);
+            uint16_t q[6] = { v, (uint16_t)(v+1), (uint16_t)(v+2), v, (uint16_t)(v+2), (uint16_t)(v+3) };
+            memcpy(index + i * 6, q, sizeof q);
+            for (int k = 0; k < 4; k++) { normal[i*12+k*3] = 0; normal[i*12+k*3+1] = 0; normal[i*12+k*3+2] = 1; }
+        }
+        rhi_buffer_destroy(mesh.vbo); rhi_buffer_destroy(mesh.nbo);
+        rhi_buffer_destroy(mesh.cbo); rhi_buffer_destroy(mesh.ibo);
+        mesh.vbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)want*4*5*sizeof(float), NULL});
+        mesh.cbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STREAM, (size_t)want*4*4, NULL});
+        mesh.nbo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX, RHI_UPDATE_STATIC, (size_t)want*12*sizeof(float), normal});
+        mesh.ibo = rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX, RHI_UPDATE_STATIC, (size_t)want*6*sizeof(uint16_t), index});
+        free(index); free(normal);
+        cap = mesh.vbo.id && mesh.cbo.id && mesh.nbo.id && mesh.ibo.id ? want : 0;
+        if (!cap) return 0;
+    }
+    static float *vertex; static unsigned char *colour; static int stash;
+    if (stash < count) {
+        float *v = (float *)realloc(vertex, (size_t)count * 20 * sizeof(float));
+        unsigned char *c = (unsigned char *)realloc(colour, (size_t)count * 16);
+        if (v) vertex = v;
+        if (c) colour = c;
+        if (!v || !c) return 0;
+        stash = count;
+    }
+    static const float corner[4][2] = { {-1,-1}, {1,-1}, {1,1}, {-1,1} };
+    for (int i = 0; i < count; i++)
+        for (int k = 0; k < 4; k++) {
+            float *p = vertex + (i * 4 + k) * 5;
+            for (int a = 0; a < 3; a++) p[a] = s[i].c[a] + s[i].ax[a]*corner[k][0] + s[i].ay[a]*corner[k][1];
+            p[3] = corner[k][0] < 0 ? s[i].uv[0] : s[i].uv[2];
+            p[4] = corner[k][1] < 0 ? s[i].uv[3] : s[i].uv[1];
+            memcpy(colour + (i * 4 + k) * 4, s[i].rgba, 4);
+        }
+    rhi_buffer_replace(mesh.vbo, (size_t)count * 20 * sizeof(float), vertex);
+    rhi_buffer_replace(mesh.cbo, (size_t)count * 16, colour);
+    mesh.nidx = count * 6;
+    UG2Params saved_params = *r->p;
+    RhiStateSnapshot saved; rhi_cmd_save_state(&saved);
+    rhi_cmd_bind_pipeline(additive ? pipelines_of(r)->car.halo : pipelines_of(r)->car.glass);
+    render_model(r, NULL);
+    ug2_copy(r->p->uMVP, MVP, 16);
+    r->p->uUnlit = 0.0f; r->p->uEmissiveTex = 1.0f; r->p->uUseTex = 1.0f; r->p->uSoft = 0.0f;
+    r->p->uVista = 0.0f; r->p->uAlphaTest = 0.0f; r->p->uVColor = 3.0f; r->p->uAlpha = 1.0f;
+    ug2_vec3(r->p->uColor, 1.0f, 1.0f, 1.0f);
+    if (additive) ug2_vec3(r->p->uFogColor, 0.0f, 0.0f, 0.0f);
+    rhi_cmd_bind_texture(0, texture);
+    render_draw_gpumesh(&mesh);
+    *r->p = saved_params;
+    rhi_cmd_restore_state(&saved);
+    return 1;
 }
 
 int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
@@ -79,6 +176,17 @@ int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
     ug2_vec3(rp.p->uFogColor, 0.0f, 0.0f, 0.0f);
     rhi_cmd_bind_texture(0,texture);
     float maxd2 = viewdist * viewdist;
+    int batched = flare_mesh_reserve(nlights);
+    static float *vertex; static unsigned char *colour; static int stash;
+    if (batched && stash < nlights) {
+        float *v = (float *)realloc(vertex, (size_t)nlights * 4 * 5 * sizeof(float));
+        unsigned char *c = (unsigned char *)realloc(colour, (size_t)nlights * 4 * 4);
+        if (v) vertex = v;
+        if (c) colour = c;
+        batched = v && c;
+        if (batched) stash = nlights;
+    }
+    float saved_vcolor = rp.p->uVColor;
     for (int i = 0; i < nlights; i++) {
         const N2LightSrc *light = &lights[i];
         float dx = light->pos[0]-cam[0], dy = light->pos[1]-cam[1],
@@ -110,6 +218,26 @@ int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
             light->pos[1]+oy-(rt[1]+up[1])*s*0.5f,
             light->pos[2]+oz-(rt[2]+up[2])*s*0.5f,1
         };
+        float rgb[3] = { (float)( light->rgba        & 0xffu) / 255.0f,
+                         (float)((light->rgba >> 8)  & 0xffu) / 255.0f,
+                         (float)((light->rgba >> 16) & 0xffu) / 255.0f };
+        float strength = (float)((light->rgba >> 24) & 0xffu) / 255.0f * gain * fade;
+        if (strength > 1.0f) strength = 1.0f;
+        if (batched) {
+            if (strength <= 0.002f) continue;
+            static const float corner[4][2] = { {0,0}, {1,0}, {1,1}, {0,1} };
+            for (int k = 0; k < 4; k++) {
+                float *p = vertex + (draws * 4 + k) * 5;
+                for (int a = 0; a < 3; a++)
+                    p[a] = M[12+a] + M[a]*corner[k][0] + M[4+a]*corner[k][1];
+                p[3] = corner[k][0]; p[4] = corner[k][1];
+                unsigned char *c = colour + (draws * 4 + k) * 4;
+                for (int a = 0; a < 3; a++) c[a] = (unsigned char)(rgb[a] * 255.0f + .5f);
+                c[3] = (unsigned char)(strength * 255.0f + .5f);
+            }
+            draws++;
+            continue;
+        }
         float LMVP[16]; mat_mul(MVP, M, LMVP);
         ug2_copy(rp.p->uMVP, LMVP, 16);
         ug2_vec3(rp.p->uColor, (float)( light->rgba        & 0xffu) / 255.0f, (float)((light->rgba >> 8)  & 0xffu) / 255.0f, (float)((light->rgba >> 16) & 0xffu) / 255.0f);
@@ -119,6 +247,17 @@ int render_district_lights(const RProg *r, GpuMesh *quad, RhiTexture texture,
         rp.p->uAlpha = a;
         render_draw_gpumesh(quad); draws++;
     }
+    if (batched && draws > 0) {
+        rhi_buffer_replace(g_flares.vbo, (size_t)draws * 4 * 5 * sizeof(float), vertex);
+        rhi_buffer_replace(g_flares.cbo, (size_t)draws * 4 * 4, colour);
+        g_flares.nidx = draws * 6;
+        render_model(&rp, NULL);
+        ug2_copy(rp.p->uMVP, MVP, 16);
+        ug2_vec3(rp.p->uColor, 1.0f, 1.0f, 1.0f);
+        rp.p->uAlpha = 1.0f; rp.p->uVColor = 3.0f;
+        render_draw_gpumesh(&g_flares);
+    }
+    rp.p->uVColor = saved_vcolor;
     for (int i=0; i<5; i++) *scalar_loc[i] = scalars[i];
     ug2_copy(rp.p->uColor, color, 3);
     ug2_copy(rp.p->uFogColor, fog_color, 3);
@@ -255,7 +394,11 @@ void render_free_camera(float eye[3],float yaw,float pitch,const float move[3],f
  * ponytail: one receiving ground plane per car; a terrain shadow map is needed
  * if silhouettes must wrap stairs or nearby walls instead of the road plane. */
 void mat_ground_shadow(const float ground[3],const float normal[3],float m[16]) {
-    float light[3]={N2_SUN_X,N2_SUN_Y,N2_SUN_Z};
+    const float sun[3]={N2_SUN_X,N2_SUN_Y,N2_SUN_Z};
+    mat_ground_shadow_from(ground,normal,sun,m);
+}
+void mat_ground_shadow_from(const float ground[3],const float normal[3],const float from[3],float m[16]) {
+    float light[3]={from[0],from[1],from[2]};
     float d=0,plane=.025f;
     for(int a=0;a<3;a++){d+=normal[a]*light[a];plane+=normal[a]*ground[a];}
     if(d<.15f){for(int a=0;a<3;a++)light[a]=normal[a];d=1;}
@@ -320,7 +463,8 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
         }
         s->body_key=body_key;s->wheel_key=wheel_key;
     }
-    float projection[16],projected[16];mat_ground_shadow(ground,normal,projection);
+    /* the frame's own light: the sun, or a shop room's */
+    float projection[16],projected[16];mat_ground_shadow_from(ground,normal,r->p->uLight,projection);
     mat_mul(mvp,projection,projected);
     int draws=0;
     RhiStateSnapshot saved; rhi_cmd_save_state(&saved);
@@ -344,19 +488,32 @@ int render_car_shadow(const RProg *r,CarShadow *s,const N2Scene *car,const GpuMe
 void free_car_environment(CarEnvironment *s) {
     rhi_texture_destroy(s->depth);
     for(int t=0;t<2;t++)rhi_texture_destroy(s->cube[t]);
+    pipelines_forget(s->capture.shader);
     rhi_shader_destroy(s->capture.shader);
     memset(s,0,sizeof *s);
 }
 
+void reset_car_environment(CarEnvironment *s) {
+    s->ready=s->face=s->failed=s->ticks=0;
+}
+
 int render_car_environment(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
                            const N2Batch *sky,int nsky,const float pos[3],int quality) {
+    return render_car_environment_rate(r,s,world,count,sky,nsky,pos,
+                                       quality>=2,quality<=0?0:quality==1?2:3);
+}
+
+int render_car_environment_rate(const RProg *r,CarEnvironment *s,const N2Batch *world,int count,
+                                const N2Batch *sky,int nsky,const float pos[3],int detail,int rate) {
     r->p->uEnvReady = 0;
-    if(quality<=0 || count<=0 || s->failed)return 0;
-    if(quality==1 && s->size==64 && s->ready && (++s->ticks&1)) {
+    if(rate<=0 || count<=0 || s->failed)return 0;
+    int size=detail?128:64,draws=0;
+    /* Rate 3 captures a face every frame, 2 every other frame, 1 every third. */
+    int interval=rate>=3?1:4-rate;
+    if(interval>1 && s->size==size && s->ready && (++s->ticks%interval)!=0) {
         r->p->uEnvReady = 1;ug2_copy(r->p->uEnvOrigin, s->published, 3);return 0;
     }
     RhiStateSnapshot saved; rhi_cmd_save_state(&saved);
-    int size=quality==1?64:128,draws=0;
     if(s->size!=size) {
         free_car_environment(s);s->size=size;s->capture=render_program();
         if(!s->capture.shader.id){free_car_environment(s);s->failed=1;draws=-1;goto restore;}
@@ -809,6 +966,103 @@ void render_headlights(const RProg *r, const float model[16], const float anchor
     r->p->uHeadLow = high?0.0f:1.0f;
     r->p->uHeadGain = fmaxf(gain,0.0f);
     r->p->uHeadShadow = 0.0f; /* maps must be refreshed for this pose */
+}
+
+/* Low-detail headlights in the original game's manner: the pool texture laid on
+ * the road ahead of the car, additive. The caller samples the road height at the
+ * grid corners from render_headlight_pool_frame, so the pool follows slopes while
+ * only its own pixels are shaded; redrawing the nearby world cost more than the
+ * per-pixel beams on dense city blocks. Pool size and offset come from render_pool. */
+/* Matched by eye to a retail night capture: a cool white patch about two and a
+ * half car widths across that fades out three car lengths ahead. */
+RenderPool render_pool = { 15.0f, 10.0f, 1.6f, { 0.84f, 0.92f, 1.0f }, 0.55f };
+void render_headlight_projector(const float position[3],const float model[16],
+                                float origin[3],float fwd[3],float right[3],float shape[4]) {
+    for(int i=0;i<3;i++) {
+        origin[i]=position[i]+0.75f*model[8+i];
+        fwd[i]=model[i];
+    }
+    fwd[2]-=0.1f;
+    vnorm(fwd);
+    right[0]=fwd[1]; right[1]=-fwd[0]; right[2]=0.0f;
+    vnorm(right);
+    const float turn=6.283185307179586f/65536.0f;
+    const float fov=floorf(2.5f*10430.3779296875f);
+    shape[0]=1.0f/tanf(floorf(fov*0.5f)*turn);
+    shape[1]=1.0f/tanf(floorf(fov*0.6002401113510132f*0.5f)*turn);
+    shape[2]=1.0f; shape[3]=100.0f;
+}
+int render_headlight_pool_batch(const N2Batch *b,const float origin[3],const float fwd[3]) {
+    float center=0.0f,radius=0.0f;
+    for(int i=0;i<3;i++) {
+        center+=(0.5f*(b->bbox_min[i]+b->bbox_max[i])-origin[i])*fwd[i];
+        radius+=0.5f*(b->bbox_max[i]-b->bbox_min[i])*fabsf(fwd[i]);
+    }
+    return center+radius>1.5625f && center-radius<51.5625f;
+}
+void render_headlight_pool_frame(const float model[16],int high,float origin[3],
+                                 float fwd[3],float right[3],float size[2]) {
+    fwd[0]=model[0];fwd[1]=model[1];fwd[2]=0;right[0]=model[4];right[1]=model[5];right[2]=0;
+    float lf=sqrtf(fwd[0]*fwd[0]+fwd[1]*fwd[1]),lr=sqrtf(right[0]*right[0]+right[1]*right[1]);
+    for(int i=0;i<2;i++){fwd[i]/=lf>1e-4f?lf:1;right[i]/=lr>1e-4f?lr:1;}
+    const float lead=render_pool.lead;
+    size[0]=render_pool.length*(high?1.4f:1.0f);size[1]=render_pool.width*(high?1.1f:1.0f);
+    origin[0]=model[12]+fwd[0]*lead;origin[1]=model[13]+fwd[1]*lead;origin[2]=model[14];
+}
+
+int render_headlight_pool(const RProg *r,const float model[16],const float mvp[16],
+                          RhiTexture texture,float gain,int high,const float *corners) {
+    enum { W = RENDER_POOL_COLS + 1, NV = (RENDER_POOL_ROWS + 1) * W,
+           NI = RENDER_POOL_ROWS * RENDER_POOL_COLS * 6 };
+    static GpuMesh mesh;   /* one shared grid: no overlap, so additive light never doubles */
+    if(!texture.id || gain<=0.0f || !corners)return 0;
+    if(!mesh.vbo.id) {
+        float normals[NV*3];uint16_t index[NI];int n=0;
+        for(int v=0;v<NV;v++){normals[v*3]=0;normals[v*3+1]=0;normals[v*3+2]=1;}
+        for(int a=0;a<RENDER_POOL_ROWS;a++)
+            for(int b=0;b<RENDER_POOL_COLS;b++) {
+                uint16_t p=(uint16_t)(a*W+b),f=(uint16_t)(p+W);
+                /* right before forward so the grid faces up through culling */
+                index[n++]=p;index[n++]=(uint16_t)(p+1);index[n++]=(uint16_t)(f+1);
+                index[n++]=p;index[n++]=(uint16_t)(f+1);index[n++]=f;
+            }
+        mesh.vbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STREAM,NV*5*sizeof(float),NULL});
+        mesh.nbo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,sizeof normals,normals});
+        mesh.ibo=rhi_buffer_create(&(RhiBufferDesc){RHI_BUFFER_INDEX,RHI_UPDATE_STATIC,sizeof index,index});
+        mesh.nidx=NI;
+        if(!mesh.vbo.id || !mesh.nbo.id || !mesh.ibo.id)return 0;
+    }
+    float vertex[NV*5];
+    for(int v=0;v<NV;v++){
+        vertex[v*5]=corners[v*3];vertex[v*5+1]=corners[v*3+1];vertex[v*5+2]=corners[v*3+2];
+        vertex[v*5+3]=vertex[v*5+4]=0;
+    }
+    rhi_buffer_replace(mesh.vbo,sizeof vertex,vertex);
+    float origin[3],fwd[3],right[3],size[2];
+    render_headlight_pool_frame(model,high,origin,fwd,right,size);
+    float saved_head[2][4],saved_shape[4],saved_fwd[3],saved_right[3],saved_color[3];
+    ug2_copy(saved_head[0],r->p->uHeadPos[0],8);ug2_copy(saved_shape,r->p->uHeadShape,4);
+    ug2_copy(saved_fwd,r->p->uHeadForward,3);ug2_copy(saved_right,r->p->uHeadRight,3);
+    ug2_copy(saved_color,r->p->uColor,3);
+    RhiStateSnapshot saved;rhi_cmd_save_state(&saved);
+    /* GpuMesh vertex layout: the car halo pipeline, additive, depth tested, no write */
+    rhi_cmd_bind_pipeline(pipelines_of(r)->car.halo);
+    render_model(r,NULL);ug2_copy(r->p->uMVP,mvp,16);
+    float head[4]={origin[0],origin[1],origin[2],0};
+    ug2_copy(r->p->uHeadPos[0],head,4);
+    ug2_copy(r->p->uHeadForward,fwd,3);ug2_copy(r->p->uHeadRight,right,3);
+    ug2_vec4(r->p->uHeadShape,size[0],size[1],RENDER_POOL_BAND,0.0f);
+    gain*=render_pool.strength;
+    ug2_vec3(r->p->uColor,gain*render_pool.tint[0],gain*render_pool.tint[1],gain*render_pool.tint[2]);
+    r->p->uVista=3.0f;r->p->uUseTex=1.0f;r->p->uAlpha=1.0f;r->p->uHeadGain=0.0f;
+    rhi_cmd_bind_texture(0,texture);
+    render_draw_gpumesh(&mesh);
+    r->p->uVista=0.0f;
+    ug2_copy(r->p->uHeadPos[0],saved_head[0],8);ug2_copy(r->p->uHeadShape,saved_shape,4);
+    ug2_copy(r->p->uHeadForward,saved_fwd,3);ug2_copy(r->p->uHeadRight,saved_right,3);
+    ug2_copy(r->p->uColor,saved_color,3);
+    rhi_cmd_restore_state(&saved);
+    return 1;
 }
 
 void render_tail_lamp(const RProg *r,RhiTexture texture,int running,int braking,
@@ -1534,13 +1788,33 @@ void render_effect_pipelines(const RProg *r, UG2EffectPipelines *p) {
     p->rain = rhi_pipeline_create(&d);
 }
 
-/* Two shaders use helpers (main view and environment capture). */
+/* Entries stay at stable addresses until their shader is destroyed. */
+typedef struct PipelineEntry {
+    ShaderPipelines value;
+    struct PipelineEntry *next;
+} PipelineEntry;
+static PipelineEntry *shader_pipelines;
+
+static void pipelines_forget(RhiShader shader) {
+    PipelineEntry **p = &shader_pipelines;
+    while (*p) {
+        PipelineEntry *entry = *p;
+        if (shader.id && entry->value.shader == shader.id) {
+            *p = entry->next; free(entry); return;
+        }
+        p = &entry->next;
+    }
+}
+
 static const ShaderPipelines *pipelines_of(const RProg *r) {
-    static ShaderPipelines cache[4];
-    static int count, next;
-    for (int i = 0; i < count; i++)
-        if (cache[i].shader == r->shader.id) return &cache[i];
-    int slot = count < 4 ? count++ : (next++ & 3);
+    PipelineEntry *entry;
+    for (entry = shader_pipelines; entry; entry = entry->next)
+        if (entry->value.shader == r->shader.id) return &entry->value;
+    entry = (PipelineEntry *)calloc(1, sizeof *entry);
+    if (!entry) abort();
+    entry->next = shader_pipelines; shader_pipelines = entry;
+    ShaderPipelines *cache = &entry->value;
+    int slot = 0;
     cache[slot].shader = r->shader.id;
     render_world_pipelines(r, &cache[slot].world);
     render_car_pipelines(r, &cache[slot].car);

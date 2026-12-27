@@ -3,9 +3,12 @@
  * thread reads them — benign float races. */
 #ifndef OPENUG2_AUDIO_H
 #define OPENUG2_AUDIO_H
+#define AUDIO_DRIVING_SOUNDS 1
 
 #include <SDL.h>
 #include <stdint.h>
+
+#define AUDIO_RACE_SOUNDS 1
 
 /* --- engine synth: 3 RPM bands (idle/powerband/scream) crossfaded by RPM,
  * timbre + volume shaped by load. All bands pitch-track the same engine
@@ -75,16 +78,35 @@ typedef struct {
     volatile float master_volume;   /* main thread writes */
 } EngineSynthState;
 
+/* A movie temporarily replaces the synth. The callback remains mono 44100 Hz S16.
+ * Detach before freeing user data; attach/detach wait for an active callback. */
+typedef struct AudioSink {
+    void (*fill)(void *user, int16_t *out, int frames);
+    void *user;
+} AudioSink;
+void audio_attach_sink(SDL_AudioDeviceID device, const AudioSink *sink);
+
 extern EngineSynthState g_engine;
 extern volatile float g_road_vol;   /* tyre/wind noise, scales with speed */
+extern volatile float g_road_mps;   /* road sample pitch input */
+extern volatile int g_sfx_gear;    /* current gear for shift samples */
 extern volatile float g_hit;        /* collision thud amplitude (main sets, cb decays) */
 extern volatile float g_skid;       /* tyre-screech volume while drifting */
-extern volatile float g_scrape;     /* quiet, continuous world-wall friction */
+extern volatile float g_vol_master, g_vol_engine, g_vol_tire, g_vol_sfx;   /* the Audio options, 0..1 */
+extern volatile float g_scrape;     /* continuous wall and car friction */
 void audio_wall_contact(float inward_mps,float tangent_mps,float dt);
+#define AUDIO_CRASH_SOUNDS 1
+typedef struct AudioContact { uint64_t key; int kind; float momentum, fallback; } AudioContact;
+void audio_contacts(SDL_AudioDeviceID device, const AudioContact *contacts, int count,
+                    float scrape, float dt);
 
 /* RPM crossfade weights for the 3 bands (pure function, used by the synth
  * and the selftest). */
 void eng_band_weights(float rpm, float w[3]);
+
+struct MusicPlayer;
+/* Main thread; device lock is held only while publishing the pointer. */
+void audio_set_music(SDL_AudioDeviceID device, struct MusicPlayer *music);
 
 /* 6-speed virtual gearbox: per-frame step. speed_frac = |speed|/top (0..1),
  * dt in seconds. Advances *gear / *shift_t and writes g_engine.target_rpm +
@@ -92,17 +114,35 @@ void eng_band_weights(float rpm, float w[3]);
 void eng_gearbox_step(float speed_frac, float throttle, float dt,
                       int *gear, float *shift_t);
 
+/* Apply the active profile levels to the driving and menu buses. */
+void audio_profile_volumes(float master, float engine, float tire, float sfx);
+
 /* Pick an engine bank (0..40) for a car folder name. Deterministic name
  * hash — every car gets a stable, distinct voice. NOT the game's authentic
  * assignment: no car->bank table exists in the data; the real per-car
  * recordings are the named Gnsu20 files (SOUND/ENGINE/GIN_*.gin). */
 int audio_bank_for_car(const char *carname);
 
+/* Optional collision samples. Game thread: start after audio_init, stop
+ * before closing the device. Missing banks retain the synthesized thud. */
+void audio_race_start(SDL_AudioDeviceID device, const char *root);
+void audio_race_stop(void);
+
 /* Load the game's engine sound bank (SOUND/ENGINE/CAR_%02d_ENG_MB_SPU.abk)
  * into g_engine's idle/accel/decel bands, freeing any previous bank. Call
  * BEFORE audio_init (no locking). Returns loops decoded (7), 0 = synth. */
 int audio_load_engine_bank(const char *dataroot, int carbank);
 
+/* Optional menu bus. Start after audio_init; stop before closing the device.
+ * Game thread only. gain is master times effects, default 1 until Audio options
+ * are implemented. The engine and music buses have independent ownership. */
+void audio_menu_start(SDL_AudioDeviceID device, const char *root);
+void audio_menu_volume(float gain);
+void audio_gps_connected(void);
+void audio_menu_stop(void);
+/* Freeze driving audio while menu interaction remains audible. */
+void audio_pause(SDL_AudioDeviceID device, int paused);
+#define AUDIO_HAS_BUS_PAUSE 1
 /* Load the car's native Gnsu20 sweeps: scans SOUND/ENGINE for GIN_*.gin
  * whose filename contains the car folder name (accel) and its _DCL/Decel
  * variant (decel; falls back to the accel sweep if absent). Call BEFORE

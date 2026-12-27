@@ -10,9 +10,15 @@
 /* Everything the HUD draws, sampled by the caller once per frame. The HUD
  * never reaches into engine globals: this struct is the whole contract, which
  * is what makes the layout and transform maths testable without a GL context. */
+/* A textured icon on the minimap at a world position (shops), tinted rgb. With
+ * no texture a square in rgb is drawn instead. */
+typedef struct HudMapIcon { float xy[2]; RhiTexture texture; float rgb[3]; } HudMapIcon;
+
 typedef struct {
     /* Approved bounded HUD inputs; map axes are translated at this boundary. */
     int skin_index, hide_map, hide_gauge;
+    int hide_position, hide_laps, hide_score;   /* the Player options, race HUD only */
+    int map_static;          /* north stays up and the player's arrow turns (Static map mode) */
     int career_context, suppress_cash;
     int map_heading_explicit;
     double map_heading_clockwise, map_window_world;
@@ -43,10 +49,12 @@ typedef struct {
     float car_heading;        /* radians, world +X = 0, CCW */
 
     /* --- mode --- */
+    int   style_enabled;      /* local event scoring */
     int   race_kind;
     int   race_event_id;      /* positive for an authored event, 0 otherwise */
     float drift_score,drift_chain,engine_heat;
     int shift_ready,engine_failed;
+    int lap_knockout,knocked_out; /* Circuit variant; eliminated result persists independently of notices */
     int   racing;             /* 0 = free roam, 1 = in an event */
     int   circuit;            /* race only: 1 = laps, 0 = sprint (progress) */
     int   lap, laps;          /* circuit only */
@@ -65,14 +73,17 @@ typedef struct {
     float map_radius_m;       /* retained baseline helper radius; asset maps use map_window_world */
     const float *opponent_xy; /* interleaved live rival positions, borrowed */
     int opponent_n;
+    const struct HudMapIcon *map_icons;  /* free-roam shop icons, borrowed; NULL for none */
+    int map_icon_n;
     int   route_loop;         /* 1 = circuit: close the polyline */
     int   route_next;         /* index of the armed gate, -1 = none */
 
     /* --- navigation --- */
+    int gps_destination_active, gps_satellite_state;
+    int   nav_marker_3d;      /* the host already drew the solid direction arrow */
     int   nav_active;         /* a destination is set AND a route was solved */
     float nav_target_x, nav_target_y;
     float nav_bearing;        /* radians, world bearing to the next route node */
-    float nav_dist_m;
 
     /* --- message indicator (free roam only) --- */
     int   message_waiting;    /* engine never sets this yet; see HUD_MSG_* */
@@ -129,18 +140,24 @@ typedef struct Hud Hud;
  * missing container or texture is NOT fatal — the affected element is skipped
  * and named by hud_missing(). */
 Hud *hud_init(const char *dataroot);
-/* Replace the city minimap with one baked from `scene` at size*size; 0 restores
- * the retail 512 map. Returns 1 when a baked map is active. */
-int hud_bake_city_map(Hud *h, const N2Scene *scene, const float *nav, int nnav,
-                      const int *start, const int *list, int size);
-/* What a race map is rebuilt from, and at what size; 0 keeps the retail image.
- * Borrowed, and read when a race map loads. */
+/* Sharp minimaps. The size follows the detail setting; 0 keeps the retail
+ * images. The HUD reads the world only when a map must be baked and is not in the
+ * cache. Everything else runs on a worker thread, and a
+ * finished map replaces the retail image on a later frame. Pointers are borrowed. */
 void hud_set_map_source(Hud *h, const N2Scene *scene, const float *nav, int nnav,
                         const int *start, const int *list, int size);
+/* Request the free-roam map, from the source above. */
+void hud_request_city_map(Hud *h);
+/* Block until a requested map is ready: for captures, which need one fixed frame. */
+void hud_set_map_sync(Hud *h, int on);
+/* Keep finished maps in <game>/OpenUG2Cache (default on). Off bakes every time. */
+void hud_set_map_cache(Hud *h, int on);
 void hud_free(Hud **h);
 #ifdef HUD_TEST_HOOKS
 /* Test only: a HUD with one white image node shown as the career widget backing; needs a GL context, no game data. */
 Hud *hud_test_white_widget(void);
+/* Test only: resolve a synthetic pack through the normal texture lookup. */
+Hud *hud_test_texture_widget(const unsigned char *data,size_t len,uint32_t key,const unsigned char tint[4]);
 #endif
 
 /* One frame. Restores every GL state and uniform it touches. */

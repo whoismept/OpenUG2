@@ -37,10 +37,21 @@ static const GtPackage k_packages[] = {
 };
 #define N_PACKAGES ((int)(sizeof k_packages / sizeof k_packages[0]))
 
+/* Read from the shipped package's own event handler; not one of the specification's table (tvg11), so
+ * gt_count / gt_at leave it out. */
+static const GtPackage k_measured[] = {
+    {"UI_OptionsMain.fng",
+     {"CALL", 180, 2, {{0xBDFD2DF9U, GT_TO_TARGETS, 0}, {0x35F8620BU, GT_TO_APP, 180}}},
+     {"FORWARD", 140, 2, {{0xAADD0187U, GT_TO_TARGETS, 0}, {0xE1FDE1D1U, GT_TO_APP, 140}}},
+     140},
+};
+
 const GtPackage *gt_find(const char *package) {
     if (!package) return NULL;
     for (int i = 0; i < N_PACKAGES; i++)
         if (!strcasecmp(k_packages[i].package, package)) return &k_packages[i];
+    for (size_t i = 0; i < sizeof k_measured / sizeof k_measured[0]; i++)
+        if (!strcasecmp(k_measured[i].package, package)) return &k_measured[i];
     return NULL;
 }
 int gt_count(void) { return N_PACKAGES; }

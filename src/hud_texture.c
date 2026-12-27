@@ -12,8 +12,10 @@ int ha_texture_decode(uint32_t format,unsigned w,unsigned h,const unsigned char*
  size_t pixels=(size_t)w*h;
  if(format==41){if(n<pixels||pn<1024||!palette)return -1;}
  else if(format==FOURCC('D','X','T','3')||format==FOURCC('D','X','T','1')){size_t need=((size_t)w+3)/4*((h+3)/4)*(format==FOURCC('D','X','T','3')?16:8);if(n<need)return -1;}
+ else if(format==21){if(n<pixels*4)return -1;}   /* A8R8G8B8, stored B G R A: White16x16.bmp */
  else return -2;
  unsigned char*rgba=malloc(pixels*4);if(!rgba)return -1;
+ if(format==21){for(size_t i=0;i<pixels;i++){const unsigned char*p=image+i*4;rgba[i*4]=p[2];rgba[i*4+1]=p[1];rgba[i*4+2]=p[0];rgba[i*4+3]=p[3];}out->rgba=rgba;out->width=w;out->height=h;out->format=format;return 1;}
  if(format==41){for(size_t i=0;i<pixels;i++){const unsigned char*p=palette+image[i]*4;rgba[i*4]=p[2];rgba[i*4+1]=p[1];rgba[i*4+2]=p[0];rgba[i*4+3]=p[3];}}
  else{unsigned bw=(w+3)/4,bh=(h+3)/4;int explicit_alpha=format==FOURCC('D','X','T','3');for(unsigned by=0;by<bh;by++)for(unsigned bx=0;bx<bw;bx++){
   const unsigned char*b=image+((size_t)by*bw+bx)*(explicit_alpha?16:8),*color=b+(explicit_alpha?8:0);uint16_t c0=rd16(color),c1=rd16(color+2);unsigned char colors[4][3];endpoint(c0,colors[0]);endpoint(c1,colors[1]);int opaque=explicit_alpha||c0>c1;
@@ -29,7 +31,9 @@ static int decode_collection(const unsigned char*base,const unsigned char*d,size
  for(size_t i=0;i<c.catalog_len/124;i++){const unsigned char*r=c.catalog+i*124;if(rd32(r+36)!=key)continue;size_t io=rd32(r+48),po=rd32(r+52),stored=rd32(r+56),pal=rd32(r+60),top=rd32(r+64);unsigned w=rd16(r+68),h=rd16(r+70);uint32_t format=rd32(c.formats+i*32+20);
  if(!w||!h||top>stored||io>available||stored>available-io||po>available||pal>available-po)return -1;
  if(format==41&&top!=(size_t)w*h)return -1;
- return ha_texture_decode(format,w,h,data+io,top,data+po,pal,out);
+ int result=ha_texture_decode(format,w,h,data+io,top,data+po,pal,out);
+ if(result==1)out->blend=r[86];
+ return result;
  }return 0;}
 static int scan(const unsigned char*base,const unsigned char*d,size_t n,uint32_t key,HaPixels*out,unsigned depth){if(depth>64)return -1;int failure=0;for(size_t at=0;at<n;){if(n-at<8)return failure?failure:-1;uint32_t type=rd32(d+at);size_t z=rd32(d+at+4);if(z>n-at-8)return -1;int r=0;if(type==0xb3300000u)r=decode_collection(base,d+at+8,z,key,out);else if(type&0x80000000u)r=scan(base,d+at+8,z,key,out,depth+1);if(r==1)return 1;if(r<0)failure=r;at+=8+z;}return failure;}
 int ha_texture_find(const unsigned char*d,size_t n,uint32_t key,HaPixels*out){memset(out,0,sizeof *out);return scan(d,d,n,key,out,0);}

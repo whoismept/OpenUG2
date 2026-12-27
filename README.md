@@ -19,7 +19,7 @@ installed. Windows users can follow the [MSYS2 guide](docs/WINDOWS.md).
 git clone --branch development https://github.com/whoismept/OpenUG2.git
 cd OpenUG2
 make debug
-./nfsu2 --path "/path/to/Underground 2" --hud
+./nfsu2 --path "/path/to/Underground 2"
 ```
 
 The source build is named `nfsu2`. Downloaded previews are named `openug2`
@@ -38,7 +38,8 @@ The source build is named `nfsu2`. Downloaded previews are named `openug2`
 | `Esc` | Pause or resume |
 | `1` | Open the developer menu in a debug build |
 
-The game starts in free roam. See the [playing guide](docs/PLAYING.md) for
+The game opens on the original title and main menu; Career starts or resumes
+free roam. See the [playing guide](docs/PLAYING.md) for
 starting a race, choosing a car, and using the customization menu.
 
 ## Explore and contribute

@@ -84,6 +84,17 @@ int gv_screen_ready(const GvScreen *s);
 /* Draws into the canvas (centred coordinates). Returns 1 when the canvas stayed complete; on failure
  * the screen's geometry is dropped and draw_ok is cleared. */
 int gv_screen_draw(GvScreen *s, UgCtx *ctx, UgCanvas *cv);
+/* Hits an image's evaluated quad in centred 640x480 coordinates, using the same transform and size
+ * as drawing. Hidden, transparent, missing-art and degenerate nodes cannot be hit. */
+int gv_image_hit(const GvScreen *s, int node, float x, float y);
+
+/* Application text / visibility for every object named `name_hash` (a shared name may repeat). The
+ * scene keeps the text pointer: it must outlive the screen. Returns the number of objects written. */
+int gv_set_text(GvScreen *s, uint32_t name_hash, const char *text);
+int gv_set_hidden(GvScreen *s, uint32_t name_hash, int hidden);
+/* Texture library index + 1 of a texture by its stored name (names longer than 23 characters are
+ * stored truncated, so the stored form is what a caller can know), 0 when missing. */
+int gv_texture_named(const UgAssets *a, const char *stored_name);
 
 /* ---- icon carousel (UI_pause.fng, UI_PauseOptionsMain.fng) -------------------------------- */
 typedef struct GvEntry { int tex; const char *label; } GvEntry;
@@ -97,12 +108,19 @@ typedef struct GvCarousel {
     int last_alpha[GC_MAX];
     unsigned seen_move;
     int bound;
+    unsigned enter_applied;      /* slots whose steady alpha was written after entry */
 } GvCarousel;
 
 /* Binds the carousel objects by name. The OPTION_MASTER centre is the anchor cached when the screen
  * was created (AMEND1 A6), never the object's current, script-evaluated position; it is copied into `car`. Returns 0 (and
  * leaves the screen's status) when a required object is missing or ambiguous. */
 int gv_carousel_bind(GvCarousel *v, GvScreen *s, GuiCarousel *car);
+/* The same with the caption object named `title_name` instead of ICON_TITLE (UI_ChoosePerformancePackage). */
+int gv_carousel_bind_title(GvCarousel *v, GvScreen *s, GuiCarousel *car, uint32_t title_name);
+/* The same for a package whose slots are a pool of identically named objects (UI_GenericParts_Browser):
+ * the first GC_MAX objects named `slot_name`, anchored on `master_name`, captioned by `title_name`. */
+int gv_carousel_bind_pool(GvCarousel *v, GvScreen *s, GuiCarousel *car,
+                          uint32_t master_name, uint32_t title_name, uint32_t slot_name);
 /* Writes the carousel state into the objects: slot icon, position, size, visibility, edge-fade alpha,
  * caption, header, rail/tab/arrows, focus and the arrow blink for `move_serial`. */
 void gv_carousel_apply(GvCarousel *v, const GuiCarousel *car, const GvEntry *entries, int n,
@@ -169,6 +187,9 @@ int gv_controls_bind(GvControls *v, GvScreen *s, const ControlsMenu *m);
 /* Writes the state of the Controls screen into the objects: texts (language file only), row placement and
  * window, focus scripts, capture pulse, selector arrows, scrollbar. */
 void gv_controls_sync(GvControls *v, const ControlsMenu *m, float dt_ms);
+
+void gv_carousel_rail(GvScreen *s, const GuiCarousel *c);
+void gv_stat_bars(GvScreen *s, float base[3][3], const float stat[3]);   /* the car screens' three bars */
 
 /* ---- two-button dialog (UI_InGameDialog / GenericDialog_SMALL) ---------------------------- */
 typedef struct GvDialog {

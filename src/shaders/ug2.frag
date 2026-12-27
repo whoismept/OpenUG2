@@ -30,6 +30,8 @@ uniform vec3 uHeadForward, uHeadRight, uHeadUp;
 uniform vec4 uHeadShape;  /* horizontal/vertical spread, downward slope, range */
 uniform float uHeadGain, uHeadLow;
 uniform float uHeadShadow;
+uniform float uPoolOn; uniform vec4 uPoolOrigin, uPoolFwd, uPoolRight, uPoolShape, uPoolColor;
+uniform sampler2D uHeadPool;
 uniform sampler2D uHeadShadowMap0, uHeadShadowMap1;
 uniform mat4 uHeadShadowMVP[2];
 float headVisibility(int h,vec3 position,vec3 normal,float along){
@@ -92,6 +94,15 @@ vec4 roadReflection(vec3 N,vec3 V,float wet,float puddle){
 }
 /* exp^2 distance fog: fades far batches into the sky colour (which is
    cleared to uFogColor, so the horizon and the haze always agree) */
+float poolClipTexel(float i){
+  if(i<33.0 || i>=48.0)return 0.0;
+  return floor(255.0*sqrt(max(0.0,1.0-(i-33.0)/15.0)))/255.0;
+}
+float poolClip(float depth){
+  float x=clamp(0.5+0.005*depth,0.0,1.0)*64.0-0.5;
+  float i=floor(x);
+  return mix(poolClipTexel(i),poolClipTexel(i+1.0),x-i);
+}
 void main(){
 /* diagnostic UV visualization: bypasses lighting/texture/fog entirely.
    R=u, G=v (raw, unclamped -- a mesh whose UVs run outside [0,1] shows
@@ -117,6 +128,19 @@ void main(){
    doubled, alpha NOT doubled, no lighting/tint/alpha test, world fog on the
    colour only. Vertex bytes are RGB 128 and alpha 0..127, so out.rgb is the
    texel colour x 256/255 and out.a = texel alpha x vertexAlpha/255. */
+/* Original-style headlight (low detail): the pool texture is projected down onto
+   the road ahead of the car, as the retail worldheadlight effect does, instead
+   of the per-pixel beams below. uHeadPos[0] is the pool's near edge on the
+   ground, uHeadForward/uHeadRight its axes, uHeadShape length, width and the
+   height band it may touch. Additive, so it fades to black with fog. */
+  if(uVista>2.5){
+    vec3 d=vPos-uHeadPos[0].xyz;
+    float f=dot(d,uHeadForward)/uHeadShape.x, s=dot(d,uHeadRight)/uHeadShape.y+0.5;
+    if(f<0.0||f>1.0||s<0.0||s>1.0||abs(d.z)>uHeadShape.z)discard;
+    float facing=smoothstep(0.35,0.8,normalize(vN).z);
+    gl_FragColor=vec4(texture2D(uTex,vec2(f,s)).rgb*uColor*facing*fog,1.0);
+    return;
+  }
   if(uVista>1.5){
     vec4 t = texture2D(uTex, vUV);
     gl_FragColor = vec4(mix(uFogColor, clamp(2.0*t.rgb*vColor.rgb, 0.0, 1.0), fog), t.a*vColor.a);
@@ -132,8 +156,11 @@ void main(){
   }
   if(uEmissiveTex>0.5){
     vec4 t=texture2D(uTex,vUV);
-    float a=t.a*uAlpha; if(a<0.02) discard;
-    gl_FragColor=vec4(mix(uFogColor,t.rgb*uColor,fog),a); return;
+    if(uEmissiveTex>1.5) t=mix(texture2D(uHeadShadowMap0,vUV),t,uSoft);
+    /* uVColor 3: batched flares carry their own colour and strength per vertex */
+    vec4 tint=uVColor>2.5?vColor:vec4(1.0);
+    float a=t.a*uAlpha*tint.a; if(a<0.02) discard;
+    gl_FragColor=vec4(mix(uFogColor,t.rgb*uColor*tint.rgb,fog),a); return;
   }
   if(uUnlit>0.5){ float a=uAlpha;
 /* Shadow footprints need a filled rounded rectangle; lamp/neon sprites
@@ -191,13 +218,13 @@ void main(){
    Pulling the body's own diffuse back leaves that headroom for them. */
   if(uSpec>0.001) d=uAmbient*0.35+uDiffuse*0.80*nl;
 /* uDecal: paint under an alpha-masked decal atlas (badges/vinyls) --
-   texture RGB shows only where its alpha says so, paint elsewhere */
+   texture RGB, times uDecal, shows only where its alpha says so, paint elsewhere */
   vec4 t = texture2D(uTex,vUV);
 /* N2_DRAW_CUTOUT world batches and authored wheel textures. Threshold 0.5
    matches the authored railing/fence texture's own 1-bit DXT1 alpha
    (fully 0 or 255, no partial value to tune against). */
   if(uAlphaTest>0.5 && t.a<0.5) discard;
-  vec3 base = uUseTex>0.5 ? (uDecal>0.5 ? mix(uColor,t.rgb,t.a) : t.rgb) : uColor;
+  vec3 base = uUseTex>0.5 ? (uDecal>0.5 ? mix(uColor,t.rgb*uDecal,t.a) : t.rgb) : uColor;
 /* Rim paint: recolor the diffuse toward uColor while KEEPING its detail.
    Luminance drives the shade, uColor picks the metal, so a gold OEM sheet
    becomes any painted colour (silver by default) with spokes/shadows
@@ -236,7 +263,20 @@ void main(){
 /* World prelight uses MODULATE2X (0.5 neutral); textureless vehicle assets
    use the same byte slot as direct diffuse color for windows and trim. */
   if(uVColor>1.5) lit *= vColor.rgb;
-  else if(uVColor>0.001) lit *= clamp(vColor.rgb*2.0, 0.0, 1.6);
+  else if(uVColor>0.001) lit *= uPoolOn>0.5 ? vColor.rgb*2.0 : clamp(vColor.rgb*2.0, 0.0, 1.6);
+  if(uPoolOn>0.5){
+    float poolGain=uPoolOn>1.5?2.0:1.0;
+    vec3 pd=vPos-uPoolOrigin.xyz;
+    float depth=dot(pd,uPoolFwd.xyz);
+    if(depth>=uPoolShape.z && depth<=uPoolShape.w){
+      vec3 up=cross(uPoolRight.xyz,uPoolFwd.xyz);
+      vec2 uv=vec2(0.5+dot(pd,uPoolRight.xyz)*uPoolShape.x/depth,
+                   0.5+dot(pd,up)*uPoolShape.y/depth);
+      if(uv.x>=0.0 && uv.x<=1.0 && uv.y>=0.0 && uv.y<=1.0)
+        lit+=poolGain*base*texture2D(uHeadPool,uv).rgb*uPoolColor.rgb*poolClip(depth);
+    }
+    lit=clamp(lit,0.0,1.0);
+  }
   if(wet>0.001){
     lit*=1.0-0.32*wet;
     float wf=0.025+0.975*pow(1.0-max(dot(N,V),0.0),5.0);
@@ -309,6 +349,7 @@ void main(){
    The 0.55 floor keeps the lamp clearly lit all over. */
   if(dot(uEmissive,uEmissive)>0.0) lit += uEmissive*(0.55+0.45*clamp(dot(N,V),0.0,1.0));
   float outA = uTextureAlpha>0.5 ? t.a*uAlpha : uAlpha;
+  if(uPoolOn>0.5 && uUseTex>0.5) outA=t.a*vColor.a*uAlpha;
 /* Glass (uFresnel, the car glass pass only). A flat per-pass alpha is what
    made the cabin read as a still pool: every window sat at one constant
    opacity regardless of angle, so it looked like a filled surface rather

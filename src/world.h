@@ -11,6 +11,7 @@
 #include "debug.h"   /* ScriptedDef, for world_scripted_defs */
 #include "world_instance.h"
 #include "ug2_track_collision.h"
+#include "career_roads.h"
 
 #define WORLD_MAXREG 16
 #define WORLD_MAXDIST 24
@@ -50,6 +51,15 @@ typedef struct {
     int mesh0, mesh1;                /* this region's mesh range in the scene */
 } WRegion;
 
+/* Per-mesh XY buckets of ground triangles (CSR, ascending triangle ids). */
+typedef struct {
+    const float *verts;
+    const uint16_t *idx;
+    int ntri, nx, ny;
+    float x0, y0, sx, sy;
+    int *start, *list;
+} WTriIndex;
+
 /* Owned uniform-grid acceleration data for ROAD/TERRAIN queries. Building a
  * second grid does not affect the active world; activation is explicit so a
  * replacement neighborhood can be validated before any gameplay query sees
@@ -62,6 +72,7 @@ typedef struct {
     int *start;
     int *list;
     float (*bounds)[4]; /* per mesh: XY bounds of its indexed triangles */
+    WTriIndex *tri;     /* per mesh; NULL list = scan every triangle */
 } WGroundGrid;
 
 typedef struct {
@@ -83,6 +94,7 @@ typedef struct {
 
 typedef struct {
     WDistrict dist[WORLD_MAXDIST]; int ndist;
+    CareerRoads career_roads;
     int *navcomp;
     float *nav; int nnav;
     int *navedge; int nnavedge;
@@ -96,6 +108,10 @@ typedef struct {
     WRace race;
 } WorldCity;
 
+static inline const char *world_event_caption(const WorldCity *city, int index, const char *fallback) {
+    return index >= 0 && index < city->nev ? city->ev[index].info.name : fallback;
+}
+
 typedef struct {
     WorldNeighborhood neighborhood;
     WorldCity city;
@@ -105,7 +121,7 @@ typedef struct {
     int enabled;
     float focus_x, focus_y;
     float view_radius;
-    int scenery_event; /* 0 unchanged, -1 free, positive event; load-time preview */
+    int scenery_event; /* 0 unchanged, -1 open, -2-stage career 0..4, positive event (| WG_RUN_BACKWARD if backward) */
 } WLoadOptions;
 
 /* Load the navigation graph for the loaded regions from TRACKS/ROUTES<REGION>/
@@ -137,6 +153,8 @@ int world_nav_nearest(const World *w, float x, float y);
 /* A* over the welded nav graph. Writes the node-index path (start..goal) into
  * out[] and the route length in metres into *outdist. Returns the node count,
  * 0 if unreachable. */
+/* Career free roam first avoids selected authored lines; an unreachable target
+ * retries the existing unrestricted search. Race corridors are unchanged. */
 int world_route(const World *w, int start, int goal, int *out, int cap, float *outdist);
 
 /* Parse the shipped race-event catalog for the loaded regions (Phase 71).
@@ -182,6 +200,8 @@ int world_set_mode(World *w, int mode, int evidx);
  * Returns the gate count (gate 0 = start/finish, 1.. = checkpoints). */
 int world_race_grid_ground(const N2Scene *scene,const WEvent *event,const float grid[3],float *z);
 int world_race_start(World *w, const char *troot, int evidx, int maxlaps);
+/* The same with the direction of travel: every event but the drift ones ships a backward grid and route. */
+int world_race_start_way(World *w, const char *troot, int evidx, int maxlaps, int backward);
 
 /* Feed the car's XY once per frame. Only the single armed gate can be cleared,
  * and only by CROSSING it (previous position -> current position segment test),

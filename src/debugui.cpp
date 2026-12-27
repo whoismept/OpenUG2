@@ -343,9 +343,15 @@ extern "C" void dbgui_frame(void) {
         }
         if (ImGui::CollapsingHeader("Body paint", ImGuiTreeNodeFlags_DefaultOpen)) {
             const char *quality[] = { "Low", "Medium", "High" };
-            ImGui::Combo("Vehicle detail", &g_dbg.vehicle_quality, quality, 3);
+            int vehicle_quality=g_dbg.vehicle_quality;
+            if(ImGui::Combo("Vehicle detail", &vehicle_quality, quality, 3))
+                dbg_set_vehicle_quality(&g_dbg,vehicle_quality);
             ImGui::TextDisabled("Low: square shadow. Medium/High: mesh shadows and local city reflections.");
             ImGui::TextDisabled("Controls paint, clear coat and glass reflections for every car.");
+            ImGui::Combo("Reflection updates", &g_dbg.car_reflection_rate,
+                         "Off\0Every third frame\0Every other frame\0Every frame\0");
+            ImGui::Combo("Reflection detail", &g_dbg.car_reflection_detail, "64 px\0128 px\0");
+            ImGui::Combo("Car shadows", &g_dbg.car_shadow_quality, "Square\0Projected\0");
             /* body paint -> u_PaintColor (uColor) when override is on; the draw
                loop reads g_dbg.paint for BODY/MISC meshes, so this repaints live. */
             ImGui::Checkbox("custom paint (override per-car colour)", (bool *)&g_dbg.paint_override);
@@ -378,25 +384,20 @@ extern "C" void dbgui_frame(void) {
         }
         if (shop_tab("Performance", ImVec4(0.4f, 0.65f, 1, 1))) {
             ImGui::TextUnformatted("Blue / Performance Shop");
-            const bool stock_drive=g_dbg.perf_stock_drivetrain!=0;
-            if(stock_drive)ImGui::TextWrapped("Stock drivetrain active. Latest driving setup is preserved; package upgrades are not composed in this mode.");
+            ImGui::TextWrapped("Installed packages are composed into the driving setup. Brake, suspension and tire packages require the dynamic drivetrain.");
             const char *levels[]={"Stock","Street / L1","Pro / L2","Extreme / L3"};
             if(ImGui::CollapsingHeader("Engine / ECU / induction",ImGuiTreeNodeFlags_DefaultOpen)){
                 if(g_dbg.perf_source_available){
-                    int level=stock_drive?0:g_dbg.perf_power_level;
-                    ImGui::BeginDisabled(stock_drive);
-                    if(ImGui::Combo("Combined power curve",&level,levels,4))g_dbg.perf_power_level=level;
-                    ImGui::EndDisabled();
-                    ImGui::Text("Peak power: %.1f kW",g_dbg.perf_peak_kw[level]);
+                    int level=g_dbg.perf_power_level;
+                    if(ImGui::Combo("Engine package",&level,levels,4))g_dbg.perf_power_level=level;
+                    ImGui::Text("Source peak power: %.1f kW",g_dbg.perf_peak_kw[level]);
                 }else ImGui::TextDisabled("No validated power record for this car.");
-                ImGui::TextWrapped("Individual engine, ECU, turbo, intake, fuel and exhaust packages need verified product mapping. No separate effects are invented.");
+                ImGui::TextWrapped("Engine packages use the engine target curve. ECU and turbo packages have separate shop levels.");
             }
             if(ImGui::CollapsingHeader("Transmission",ImGuiTreeNodeFlags_DefaultOpen)){
                 if(g_dbg.perf_source_available){
-                    int t=stock_drive?0:g_dbg.perf_transmission_level;
-                    ImGui::BeginDisabled(stock_drive);
+                    int t=g_dbg.perf_transmission_level;
                     if(ImGui::Combo("Gearbox package",&t,levels,4))g_dbg.perf_transmission_level=t;
-                    ImGui::EndDisabled();
                     ImGui::Text("%d gears, final drive %.3f",g_dbg.perf_gears[t],g_dbg.perf_final_drive[t]);
                 }else ImGui::TextDisabled("No validated gearbox record for this car.");
             }
@@ -546,6 +547,8 @@ extern "C" void dbgui_frame(void) {
             ImGui::Combo("Weather detail", &g_dbg.weather_quality, "Low\0Medium\0High\0");
             bool reflections=g_dbg.road_reflections!=0;
             if(ImGui::Checkbox("Road scene reflections (expensive)",&reflections))g_dbg.road_reflections=reflections;
+            ImGui::Combo("Road reflection detail", &g_dbg.road_reflection_quality,
+                         "Follow weather\0Medium\0High\0");
             if(ImGui::IsItemHovered())ImGui::SetTooltip("Reflects objects visible on screen. Low detail keeps surface highlights only.");
             if(g_dbg.road_reflection_draws<0)ImGui::TextDisabled("Scene reflections unavailable; using surface highlights.");
             else ImGui::TextDisabled("Visible-scene reflections: %d road draws (Medium/High)",g_dbg.road_reflection_draws);
@@ -559,6 +562,12 @@ extern "C" void dbgui_frame(void) {
             ImGui::SliderFloat("Low beam reach", &g_dbg.low_beam_range, 10.0f, 60.0f, "%.0f m");
             ImGui::SliderFloat("High beam reach", &g_dbg.high_beam_range, 40.0f, 140.0f, "%.0f m");
             ImGui::SliderFloat("Lamp intensity", &g_dbg.headlight_gain, 0.0f, 3.0f);
+            ImGui::SeparatorText("Road pool (original lighting)");
+            ImGui::SliderFloat("Pool length", &g_dbg.pool_length, 4.0f, 40.0f, "%.1f m");
+            ImGui::SliderFloat("Pool width", &g_dbg.pool_width, 2.0f, 24.0f, "%.1f m");
+            ImGui::SliderFloat("Pool start ahead of car centre", &g_dbg.pool_lead, -2.0f, 6.0f, "%.1f m");
+            ImGui::ColorEdit3("Pool colour", g_dbg.pool_tint);
+            ImGui::SliderFloat("Pool brightness", &g_dbg.pool_strength, 0.1f, 2.0f, "%.2fx");
             ImGui::SliderFloat("Clear lens opacity", &g_dbg.headlight_lens_alpha, 0.0f, 0.6f);
             bool shadows = g_dbg.headlight_shadows != 0;
             if (ImGui::Checkbox("Headlight shadows", &shadows)) g_dbg.headlight_shadows = shadows;
@@ -588,9 +597,14 @@ extern "C" void dbgui_frame(void) {
         if (ImGui::CollapsingHeader("District lights", ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SliderFloat("flare size", &g_dbg.light_halo, 0.2f, 3.0f, "%.2fx");
             ImGui::SliderFloat("flare brightness", &g_dbg.light_gain, 0.0f, 3.0f, "%.2fx");
+            ImGui::SliderFloat("flare range", &g_dbg.flare_range, 50.0f, 1000.0f, "%.0f m");
+            ImGui::SliderFloat("tail-light road glow", &g_dbg.tail_glow, 0.0f, 1.5f, "%.2f");
             ImGui::TextDisabled("authored street/district lamps; Night Mode must be on");
         }
         if (ImGui::CollapsingHeader("Lighting / Fog", ImGuiTreeNodeFlags_DefaultOpen)) {
+            bool prelit = g_dbg.world_prelit != 0;
+            if (ImGui::Checkbox("Night world: baked light only", &prelit)) g_dbg.world_prelit = prelit;
+            ImGui::SliderFloat("Night world brightness", &g_dbg.world_gain, 0.2f, 2.0f, "%.2fx");
             ImGui::SliderFloat("ambient",   &g_dbg.ambient,   0.0f, 1.0f);
             ImGui::SliderFloat("diffuse",   &g_dbg.diffuse,   0.0f, 1.5f);
             ImGui::SliderFloat("fog density", &g_dbg.fog_density, 0.0f, 0.01f, "%.4f");
@@ -890,7 +904,8 @@ extern "C" void dbgui_frame(void) {
             int rn = g_dbg.gps_n < 8192 ? g_dbg.gps_n : 8191;
             for (int i = 0; i < rn; i++) {
                 int nd = g_dbg.gps_path[i];
-                rp[i] = ImVec2(MAPX(g_dbg.nav[nd*2]), MAPY(g_dbg.nav[nd*2+1]));
+                const float *xy = g_dbg.gps_xy ? g_dbg.gps_xy : g_dbg.nav;
+                rp[i] = ImVec2(MAPX(xy[nd*2]), MAPY(xy[nd*2+1]));
             }
             dl->AddPolyline(rp, rn, IM_COL32(80,255,170,255), 0, 3.0f);
             dl->AddCircleFilled(rp[rn-1], 5.0f, IM_COL32(80,255,170,255));

@@ -130,7 +130,7 @@ Each `0x80034130` contains these leaves. Offsets are leaf/record-relative.
 | Leaf | Layout |
 |---|---|
 | `0x34131` | 48-byte header: `u32` section at +0; `u16` grid width/height at +4/+6; `f32` XY origin at +8/+12; minimum XYZ at +16/+20/+24; maximum XYZ at +32/+36/+40 |
-| `0x34134` | 32-byte polygon: group index byte +0; opaque byte +1 and `u16` +2; signed Z base +4; `u16 0xffff` +6; four `i16` X at +8, Y at +16, Z deltas at +24 |
+| `0x34134` | 32-byte polygon: group index byte +0; opaque byte +1; surface byte +2; flag byte +3 (4: a barrier without a height of its own, stored as -127..127 in all 51,202 such records of the eight retail maps and in no other record; the rest opaque); signed Z base +4; `u16 0xffff` +6; four `i16` X at +8, Y at +16, Z deltas at +24 |
 | `0x34136` | 4-byte reference: `u16` polygon index followed by opaque `u16` metadata |
 | `0x34137` | 4-byte cell: `u16` reference start and `u16` reference count |
 
@@ -437,7 +437,7 @@ free-roam groups and `SMOKEABLE`. Do not treat every group as race-only.
 
 The six RB start/finish graphics are **not** in this override table and carry
 zero placement flags. Thus group membership alone cannot hide every venue's
-race graphic. Neither direction-specific flag bits, runtime state changes,
+race graphic. The direction bits are described under M140 below; neither runtime state changes
 nor career-stage activation is proven here. The placement's `+0x1c` is **not**
 a global override index (6,430/6,431 RA reverse-link attempts fail); join by
 the override's section and placement fields instead.
@@ -469,8 +469,14 @@ or shared-with-ordinary memberships still win. L4RA demo-only panels at section
 619, rows 26/27 blocked the supported Circuit 4001 road; the shared selection fix
 lets its three test opponents finish without removing ordinary walls.
 Model names, whole sections and undecoded flag bits
-are not visibility rules. In particular, forward/backward graphics in a selected
-event remain together, and RB's six ungrouped graphics remain present.
+are not visibility rules.
+
+Two placement flag bits are decoded: `0x04` stands only when the race runs
+forward, `0x08` only when it runs backward. Across RA, RB, RF and RG they occur on nothing
+but the start/finish graphics, which exist twice and are named for it:
+`4164_FW_StartFinGraphic` carries `0x14`, `4164_BW_StartFinGraphic` `0x18`
+(`0x34`/`0x38` in RG). The selection hides the other direction's pair;
+RB's six ungrouped graphics have no flags and remain present.
 
 The builder checks every override target in the chosen home bundle, including
 targets outside the viewing radius: section/row/type bounds, matching copied
@@ -684,6 +690,48 @@ car textures may be raw BGRA, DXT1, DXT3 or DXT5 after decompression. Decoders
 populate `N2Tex.rgb` and retain a separate alpha plane only when at least one
 pixel is not fully opaque.
 
+**Streamed indexed texture slots (UI reader).** The image and palette fields
+share an origin: within a decoded image slot, the palette starts at `P - I`,
+where `P` is its stored palette offset and `I` its stored image offset. This
+interpretation was first learned from original-program disassembly. Independent
+read-only local inspection supports the displacement: 85 streamed packs,
+58,637 decoded slots with matching declared sizes, and 55,443 key-verified
+indexed records. Each has a 1,024-byte palette and an image extent equal to
+width × height summed over its mip levels. Of these, 27,746 carry the UI
+reader's P8 tag; the other 27,697 have the same size identity and palette layout.
+All 55,443 place the complete palette before the trailing record without
+pixel overlap. No asset contents are reproduced; file occurrences are counted
+without deduplication.
+
+Twelve slots have no matching key at the tested record position and remain
+unclassified. Every slot declares the same header distance, so that field does
+not resolve them. Six of those slots produce apparent palette extents at the
+assumed record position. The table retains these six candidates for transparency;
+they are excluded from the format conclusion. No texture-pack chunk region was
+truncated; nine malformed regions were outside texture packs.
+
+For each candidate below, positions are relative to the decoded image start;
+`S` is the declared image extent and `B` the start of the trailing record.
+Counts cover all 55,449 apparent palette declarations, including the six
+unclassified candidates. “In body” requires the complete declared palette before
+`B`; “mip end” means its start equals the dimension-derived 8-bit mip sum.
+
+| Palette start hypothesis | In body | Ends at record | Intersects pixels | At mip end |
+|---|---:|---:|---:|---:|
+| Shared origin: `P - I` | 55,443 | 55,443 | 6 | 27 |
+| Relative to image start: `P` | 31 | 31 | 2 | 0 |
+| Relative to image end: `S + P` | 0 | 0 | 0 | 0 |
+| Backward from image end: `S - P` | 0 | 0 | 37 | 0 |
+| Relative to trailing record: `B + P` | 0 | 0 | 2 | 0 |
+| Backward from trailing record: `B - P` | 31 | 0 | 34 | 0 |
+
+The shared-origin displacement leaves a gap after the mip data in 55,416 verified
+records; the recorded position must be retained. These relationships cannot
+identify the absolute common origin, so they do not distinguish a pack base
+from another shared base. The public-reference notes below cite Nikki for header
+fields, but do not independently establish streamed offset semantics. Runtime
+appearance and the twelve unclassified slots remain outside this conclusion.
+
 **Track TPK (uncompressed table).** Header block `0xb3310000` holds fixed
 `0x7c`-byte records. The record is the NFSU2 texture header (per the Nikki
 library, minus a `0x0C` padding prefix that this in-place variant omits):
@@ -693,7 +741,7 @@ library, minus a `0x0C` padding prefix that this in-place variant omits):
 +0x24 Offset (u32)          // texture data offset
 +0x28 PaletteOffset (u32)   // palette offset (P8 only)
 +0x2c Size (u32)
-+0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry RGBA
++0x30 PaletteSize (u32)     // 0 = not palettized; 1024 = 256-entry BGRA
 +0x38 Width  (u16)
 +0x3a Height (u16)
 +0x3e format (u8)           // PROVEN (M135-R): 0x08 P8, 0x22 DXT1, 0x24 DXT3
@@ -714,7 +762,7 @@ relative to the data start after the `0x11` alignment filler** that prefixes it
 (same quirk as vertex buffers). Three pixel formats occur, distinguished by the
 record, not the (always-0) compression byte:
 
-- **P8** (`format == 0x08`, palette present) — a 256-entry RGBA palette at
+- **P8** (`format == 0x08`, palette present) — a 256-entry BGRA palette at
   `PaletteOffset` then 8-bit indices at `Offset`. This is what the
   road-surface textures use (`RDP_AIRPORT_ROADPATCH_A` is 512×512 P8), which
   is why they looked like high-entropy noise until decoded through the
@@ -1105,6 +1153,90 @@ not entire padded records. Census over the shipped regions: **105 events
 `ROUTESL4RR` have no numeric event Paths files and empty `RoutesFreeRoam`
 route bodies in this dump. This does not prove absence of runtime AI there.
 
+### `0x80034602` — part catalogue (`GLOBALB.BUN`)
+
+| leaf | content |
+|---|---|
+| `0x34604` | 12,167 rows of 14 bytes: `u32` name hash, `u8` type `+4`, level in the top three bits of `+5`, `u16` name offset / 4 `+8`, `u16` attribute list `+10` (`0xffff` none) |
+| `0x34606` | name pool |
+| `0x3460c` | `u16` lists: a count, then that many indices into `0x34605` |
+| `0x34605` | `u32` key hash, `u32` value |
+
+Colours have the attributes `RED`, `GREEN`, `BLUE` (0–255). Type 48 are paints,
+their finish in `BRAND_NAME`: `GLOSS` 60 (level 1), `METAL` 60 (level 2), `PEARL`
+30 (level 3), `RIM`, `CALIPER`, `HOSE` and `MUFFLER` 60 each over the three levels —
+one page of `UI_Paint.fng` has 60 swatches. Type 49 is vinyl colours (60), 54
+neon (11, and the same 11 pulsing at level 3), 56 headlight bulbs, 65 twelve accent
+colours. Vinyls are type 50 (899): the low five bits of `+5` are the kind (0 Tear, 1 Tear
+Set, 2 Stripes ... 26 Art Factory, 27 Contest, 28 presets only), in the order of the
+`VINYL_GROUP_*` pictures and of price groups 41 on; `REMAP` and `NUMREMAPCOLOURS`
+say whether and how many colours the player picks, `NUMCOLOURS` is 16 or 64, and
+the name hash is that of the texture without the car's name in front.
+
+In `CARS/<car>/VINYLS.BIN` a design is an 8-bit texture (`+0x3e` of its record
+`0x80` for 16, `0x81` for 64, `0x08` for 256 colours). Its 256 B G R A palette is where the
+record's two file offsets say (`+0x28` minus `+0x24` into the unpacked data), 64 bytes
+after the byte count of the pixels ends. With `REMAP` the palette holds weights, red for
+the first picked colour, green for the second, blue for the third, times alpha.
+`<design>_MASK` is a grey picture of where the design covers the paint.
+
+A car's `0x34600` record names its two factory paints at `+0x84C` and
+`+0x850`: the 350Z's first is a burnt orange, the Supra's white, the RX-8's red.
+
+### `0x34A1B`, `0x34A16`, `0x34A17` — timed drives, showcases, messages (`GLOBALB.BUN`)
+
+In the career container `0x80034A10`, with names as offsets into its string pool
+`0x34A1D`. Read by `src/challenge.h`, whose comment gives every field used.
+
+- `0x34A1B`, 28 records of 24 bytes: name, start trigger, stage, what opens it
+  (0 races won in the stage, 2 outruns), how many, message name hash, destination
+  hash, seconds, type (1 unique visual part, 2 unique performance part,
+  4 showcase) and up to three part price groups to choose from.
+- `0x34A16`, 30 records of 64 bytes: a showcase's own name, stage, bank reward
+  (500 in all), title key `MAGAZINE_SETUP_*` (its texts are the keys with
+  `_TITLE` and `_BODY`), place trigger, 3 for a magazine or 4 for a DVD, and for
+  a DVD the stars the car needs.
+- `0x34A17`, 167 records of 20 bytes: message name (texts `<name>_SUBJECT` and
+  `<name>_BODY`), condition kind and parameters, sender's language key.
+
+Start triggers and places are type 13 records of `PathsFreeRoam.bin`; a shop's
+own trigger, type 14, is named `TRIGGER_` and the shop's name of `0x34A12`.
+
+### `0x30231`, `0x30230` — magazine layouts (`FRONTEND/MAGAZINES_SHOWCASE.BIN`, `MAGAZINES_FRONTEND.BIN`)
+
+One chunk per file. Rows found by the magazine's title key: in the showcase file
+(56 bytes, 14 magazines shot in the street) two printed layers at `+24`/`+28`;
+in the front end file (104 bytes, the others) three backgrounds at `+32`, two
+printed layers at `+44`/`+48`, three figures at `+52`. The textures are in
+`MAGAZINES_STREAMING_LOW.bin` and `_HIGH.bin`. Only the printed layers are used.
+
+### `0x30220` — preset cars (`GLOBALB.BUN`)
+
+32 records of 824 bytes: `+8` char[32] car folder, `+40` char[32] preset name
+(`CALEB_GTO`, `NIKKI_MUSTANGGT`, `DDAY_PLAYER_CAR`, ...), then from `+72` the name
+hashes of the parts fitted, one per slot: front and rear bumper at `+80` and `+84`,
+paint at `+328`, vinyl at `+332`, vinyl colours from `+384`. The other slots are not
+all named yet. A career event record (`0x34A11`, 136 bytes) names its
+opponents from `+64`: 12 bytes each, `u16` name in the string pool, `u16` 3,
+`u32` preset name hash (`RANDOM` for most), three skill bytes (easy, medium,
+hard) and one catch-up flag; `+124` is how many.
+
+### `0x3414a` — triggers of the city (`PathsFreeRoam.bin`)
+
+In the `0x80034147` container, `0x11` filler, then records of their own size:
+
+```
++0  u32 type        +4 f32 X  +8 f32 Y   +12/+16 f32 direction   +20 f32 Z
++24 u32, +28 u32    +32 4*f32 bounds (min X, min Y, max X, max Y)
++48 u32 name hash   +52/+56/+60 i32 a point on the road beside it, whole metres
++64 u16 corners     +66 u16 record size   +68 2*f32 per corner
+```
+
+L4RA has 671. Type 13 (196) is a career event's place, an 8 m square: all 117
+names of the career event records' `+40` are among them, and their Z is within
+0.6 m of the city's ground. Type 14 (23) is a shop's: its centre is 1.1–4.4 m
+from the shop's own marker effect, one to one. The other types are not decoded.
+
 ### `0x34146` — start grids (`TrackPosMarkers*.bin`)
 
 8-byte `0x11` filler, then **48-byte records**:
@@ -1124,13 +1256,32 @@ authored heading at `+32`; legacy unnamed grids derive heading from the course.
 `+8` is the marker-name hash (`h=0xffffffff; h=h*33+c`) and `+12` the slot index
 within that name. Measured names: `ForwardStartingPosition` (`0x8e55c895`, 8
 slots), `ForwardStartLine` (`0x6a56b90a`, 1), `BackwardStartingPosition`
-(`0x8f90f7bf`, 8) and `BackwardStartLine` (`0xeec70374`, 1). In all 35 events
+(`0x8f90f7bf`, 8) and `BackwardStartLine` (`0xeec70374`, 1); open courses also
+have `ForwardFinishLine` (`0xc96cd7fd`) and `BackwardFinishLine` (`0xdbe66fa7`),
+slot 1 — each other's start lines. In all 35 events
 whose two grids are at different ends, the Forward grid is the one at gate 0.
 On divided freeway circuits (L4RA 4001–4006, 4083) the two grids sit on opposite
 carriageways; the Backward one starts the field across the median. The loader
 therefore keeps only Forward slots when an event ships them, sorted by slot
-index. The fallback accepts unnamed positions; StartLine markers are always
-excluded. Four-car fields prefer four abreast, then two rows of two; six-car
+index. A backward race (Quick Race's Track Direction, `--event N --reverse`)
+keeps only the Backward ones, turned 180 degrees on circuits and at the far end
+on sprints, reads its lanes from `Routes<id>B.bin` instead of `...F.bin`, and
+walks the outline from its end. The fallback accepts unnamed positions; StartLine markers are always
+excluded.
+
+The line markers are where a race is counted: a circuit laps at its start line,
+an open course ends at its finish line, and the painted
+`<event>_FW/BW_StartFinGraphic` placements stand on the same spots. The ends of
+the `0x3414c` outline do not: they are up to 231 m off on sprints, 803 m on
+drags and 829 m on circuits, while the lines lie on the driven course (within
+11 m; about 20 m on the divided freeways) except at one end of 4107, 4123, 4127,
+4144, 4145 and 4179 and on 4004. `world_race_bind_course` puts the first and
+last gate on them and keeps the outline's own points only between them; a line
+farther from the course than the gate is wide is ignored.
+
+A marker's height can be stale (0 over a road at -6.6 for 4201 backward, 130 over
+one at -2 for 4211). The road is then the only one under it, or the topmost if it lies
+within 10 m below the marker. Four-car fields prefer four abreast, then two rows of two; six-car
 URL fields use three rows of two. The player occupies the last selected slot.
 The entire formation must pass ground, wheel support, body clearance,
 non-overlap and course-entry checks before placement.
@@ -1187,8 +1338,9 @@ falls back to measurements derived from that car's geometry.
 
 ### Source dimensions and inertia
 
-`n2_global_car_shape` exposes the following without changing live handling or
-wheel placement. Values must be finite, dimensions/inertia positive, and wheel
+`n2_global_car_shape` exposes the following without changing live handling.
+Wheel outer faces also set visual placement; see [wheel placement](parity/WHEEL-PLACEMENT.md).
+Values must be finite, dimensions/inertia positive, and wheel
 indices must match source order. The returned record offset provides provenance.
 
 | record offset | type | meaning |
@@ -1199,6 +1351,7 @@ indices must match source order. The returned record offset provides provenance.
 | `+0x120 + 0x30*k` | `2*f32` | wheel X/Y, metres, k=0..3 |
 | wheel `+0x10`, `+0x14` | `f32` each | tyre radius and width, metres |
 | wheel `+0x18` | `u32` | source wheel index |
+| wheel `+0x1c` | `f32` | signed wheel outer-face position, metres |
 
 Across all 46 local records, inertia matches the solid-box relation
 `Ixx = mass*(W²+H²)/12` and cyclic permutations. These physical dimensions are

@@ -58,6 +58,13 @@ typedef struct RhiDeviceDesc {
  * SDL_WindowFlags bits to create the window with.
  * RHI_ERR_UNSUPPORTED / 0 if the backend is not compiled in. */
 RhiResult rhi_prepare_window(RhiBackend backend);
+/* Multisampling of the main target: 0 or 1 off, else the samples per pixel wanted, at most caps->max_samples.
+ * Takes effect at the next rhi_frame_begin, at any time; caps->samples reports what is in use. The frame is
+ * drawn into a target of the backend's own and resolved for copies, readbacks and the window, so no special
+ * window is needed. */
+void      rhi_set_samples(int samples);
+/* Presents synchronised to the display refresh or not, from the next frame on. */
+void      rhi_set_vsync(int on);
 uint32_t  rhi_window_flags(RhiBackend backend);
 
 /* Creates the device for desc->window (GL: the context, made current) and fills
@@ -77,6 +84,7 @@ typedef struct RhiCaps {
     RhiBackend backend;          /* never RHI_BACKEND_DEFAULT */
     int32_t    max_viewport[2];  /* largest main target / viewport, pixels */
     float      max_anisotropy;   /* 1.0 = anisotropic filtering unavailable */
+    int32_t   samples, max_samples;   /* of the main target: 1 = no multisampling */
     uint8_t    tex_bc1, tex_bc2, tex_bc3;  /* S3TC DXT1/3/5 uploads supported */
     uint8_t    wireframe;        /* rhi_cmd_set_wireframe works (debug views) */
     uint8_t    gpu_timer;        /* RhiTimer measurements work (profiling) */
@@ -466,8 +474,9 @@ void rhi_viewport(int32_t viewport[4]);
  * equation, the array-buffer and element-buffer bindings, which vertex
  * attribute arrays are enabled, and the pointer description (size, type,
  * normalization, stride, offset, source buffer) of attributes
- * 0..RHI_MAX_VERTEX_ATTRIBS-1. Helpers
- * that bind their own pipelines save it on entry and restore it on exit, so
+ * 0..RHI_MAX_VERTEX_ATTRIBS-1. GL also preserves pending vertex/index bindings
+ * and stream offsets. Helpers that bind their own pipelines save it on entry
+ * and restore it on exit, so
  * callers that still draw with ambient state (HUD, frontend, debug UI) get
  * theirs back. Restore sends only what differs. Not included: stencil
  * functions and the cull face (set by every pipeline that uses them), the
@@ -475,7 +484,7 @@ void rhi_viewport(int32_t viewport[4]);
  * Current helpers do not change the scissor rectangle or wireframe mode;
  * a helper that does must preserve those explicitly. */
 #define RHI_STATE_TEXTURE_SLOTS 8
-typedef struct RhiStateSnapshot { uint32_t opaque[112]; } RhiStateSnapshot;
+typedef struct RhiStateSnapshot { uint32_t opaque[128]; } RhiStateSnapshot;
 void rhi_cmd_save_state(RhiStateSnapshot *out);
 void rhi_cmd_restore_state(const RhiStateSnapshot *state);
 /* Makes `state` restore `texture` (2D) on `slot` instead of what was there:

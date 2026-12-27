@@ -226,6 +226,14 @@ static void car_render_test(const RProg *r) {
     assert(env.size==128 && !env.ready && env.origin[0]==.5f);
     assert(!render_car_environment(r,&env,batches,count,NULL,0,origin,0));
     float ready;ug2_copy(&ready, &r->p->uEnvReady, 1);assert(ready==0);
+    CarEnvironment slow={0};
+    for(int face=0;face<6;face++)assert(render_car_environment_rate(r,&slow,batches,count,NULL,0,origin,0,1)>0);
+    assert(slow.ready && slow.size==64);
+    assert(!render_car_environment_rate(r,&slow,batches,count,NULL,0,origin,0,1));
+    assert(!render_car_environment_rate(r,&slow,batches,count,NULL,0,origin,0,1));
+    assert(render_car_environment_rate(r,&slow,batches,count,NULL,0,origin,0,1)>0);
+    for(int i=0;i<3;i++)assert(render_car_environment_rate(r,&slow,batches,count,NULL,0,origin,1,3)>0);
+    assert(slow.size==128);free_car_environment(&slow);
     GLuint cube=rhi_gl_texture_name(env.cube[0]);free_car_environment(&env);assert(cube && !glIsTexture(cube));
     render_batch_array_free(&batches,&count);for(int i=0;i<6;i++)rhi_texture_destroy(textures[i]);
     glActiveTexture(GL_TEXTURE0);r->p->uEnvReady = 0;
@@ -381,12 +389,35 @@ static void collision_wall_render_test(const RProg *r) {
 /* Quality changes and car/district resets must not consume a fixed pipeline budget. */
 static void environment_recreation_test(const RProg *r) {
     CarEnvironment env={0};N2Batch hidden={0};hidden.unresolved=1;float pos[3]={0};
+    const UG2OverlayPipelines *main_pipeline = render_overlay_pipelines(r);
+    RhiPipeline original = main_pipeline->screen;
     for(int i=0;i<40;i++) {
         assert(render_car_environment(r,&env,&hidden,1,NULL,0,pos,1+(i&1))>=0);
         assert(!env.failed && env.opaque.id && env.sky.id && env.add.id);
-        if(i%3==0)free_car_environment(&env);
+        assert(render_overlay_pipelines(&env.capture)->screen.id);
+        assert(main_pipeline == render_overlay_pipelines(r));
+        assert(main_pipeline->screen.id == original.id);
+        if(i%3==0) {
+            glUseProgram(env.capture.prog);
+            RhiStateSnapshot saved; rhi_cmd_save_state(&saved);
+            free_car_environment(&env);
+            rhi_cmd_restore_state(&saved);
+            GLint current; glGetIntegerv(GL_CURRENT_PROGRAM, &current);
+            assert(current == 0 && glGetError() == GL_NO_ERROR);
+        } else reset_car_environment(&env);
     }
     free_car_environment(&env);assert(glGetError()==GL_NO_ERROR);
+    GpuMesh quad = make_quad();
+    const float clip[] = {2,0,0,0, 0,2,0,0, 0,0,1,0, -1,-1,0,1};
+    ug2_copy(r->p->uMVP, clip, 16); render_model(r, NULL);
+    r->p->uUnlit = 1; r->p->uUseTex = 0; r->p->uEnv = 0;
+    r->p->uAlpha = 1; ug2_vec3(r->p->uColor, 1, 0, 0);
+    glViewport(0,0,64,64); glClearColor(0,0,0,1); glClear(GL_COLOR_BUFFER_BIT);
+    rhi_cmd_bind_pipeline(main_pipeline->screen); render_draw_gpumesh(&quad);
+    unsigned char pixel[4]; glReadPixels(32,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,pixel);
+    assert(pixel[0] > 100 && pixel[1] < 50 && pixel[2] < 50);
+    assert(glGetError()==GL_NO_ERROR);
+    rhi_buffer_destroy(quad.vbo); rhi_buffer_destroy(quad.nbo); rhi_buffer_destroy(quad.ibo);
 }
 
 int main(void) {

@@ -1,6 +1,7 @@
 /* gui_dialog.c -- see gui_dialog.h. Rules and data: SPEC_GUI_ART 2.4 (pause confirmation texts and
  * messages) and 6 (generic two-button dialog), SPEC_GUI 6 (Default Settings). */
 #include "gui_dialog.h"
+#include "gui_nav.h"
 
 #include <string.h>
 
@@ -69,6 +70,13 @@ void gd_spec(GdSpec *out, GdKind kind, const GdContext *ctx) {
         out->back_msg = MSG_DEFAULTS_NO;
         return;
     }
+    if (kind == GD_NOTICE) {                      /* button3, the package's centre button: one answer */
+        out->package = PKG_SMALL;
+        out->package_key = KEY_PKG_SMALL;
+        out->label_key[0] = 0x00000639u; out->label[0] = "OK";
+        out->initial_focus = 0;
+        return;
+    }
     switch (kind) {
     case GD_QUIT: t = quit_text(ctx); ok = 0x30ED2368u; break;
     case GD_RESTART: t = ctx->substate4 ? &T_RESTART_LOST : &T_RESTART; ok = 0xE1A57D51u; break;
@@ -96,6 +104,7 @@ void gd_open(GuiDialog *d, const GdSpec *spec) {
 }
 
 static void choose(GuiDialog *d, GdResult r) {
+    gui_nav_notify(r == GD_RES_SECOND ? GUI_NAV_BACK : GUI_NAV_ACCEPT);
     d->closing = 1;
     d->exit_left_ms = GD_EXIT_MS;
     d->pending = r;
@@ -103,9 +112,13 @@ static void choose(GuiDialog *d, GdResult r) {
 
 void gd_input(GuiDialog *d, GdInput in) {
     if (!d->open || d->closing) return;
+    if (d->spec.kind == GD_NOTICE) {
+        if (in == GD_IN_ACCEPT || in == GD_IN_BACK) choose(d, GD_RES_FIRST);
+        return;
+    }
     switch (in) {
-    case GD_IN_LEFT: d->focus = 0; break;                    /* authored responses: no wrap (6) */
-    case GD_IN_RIGHT: d->focus = 1; break;
+    case GD_IN_LEFT: if (d->focus != 0) gui_nav_notify(GUI_NAV_MOVE); d->focus = 0; break;                    /* authored responses: no wrap (6) */
+    case GD_IN_RIGHT: if (d->focus != 1) gui_nav_notify(GUI_NAV_MOVE); d->focus = 1; break;
     case GD_IN_ACCEPT: choose(d, d->focus ? GD_RES_SECOND : GD_RES_FIRST); break;
     case GD_IN_BACK: choose(d, GD_RES_SECOND); break;        /* Back posts the cancel message */
     default: break;                                          /* Up/Down/Start: nothing */
@@ -114,7 +127,7 @@ void gd_input(GuiDialog *d, GdInput in) {
 
 void gd_button_extent(GdKind kind, int button, float e[4]) {
     float cx = kind == GD_DEFAULTS || kind == GD_CONTROLS_RESET ? 150.0f : 151.0f;        /* button centres, 6 */
-    cx = button ? cx : -cx;
+    cx = kind == GD_NOTICE ? 9.0f : button ? cx : -cx;       /* button3's authored centre */
     e[0] = cx - 149.0f;                                      /* 128 + 21 */
     e[2] = cx + 149.0f;
     e[1] = 53.0f;
@@ -123,7 +136,7 @@ void gd_button_extent(GdKind kind, int button, float e[4]) {
 
 int gd_pointer_click(GuiDialog *d, float x, float y) {
     if (!d->open || d->closing) return 0;
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < (d->spec.kind == GD_NOTICE ? 1 : 2); b++) {
         float e[4];
         gd_button_extent(d->spec.kind, b, e);
         if (x >= e[0] && x <= e[2] && y >= e[1] && y <= e[3]) {

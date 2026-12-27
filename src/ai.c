@@ -148,13 +148,16 @@ static void ai_contact_world(AiCar *car,const float old[3],const AiTrafficWorld 
     }
 }
 
-static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
+static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world,
+                            const AiCar *player,AiSoundContact *sound) {
     float bb[6];ai_contact_bounds(a,bb);
     float thud=0;
     /* Recheck this pair after the world blocks a separation correction. */
     for(int pass=0;pass<8;pass++) {
         float olda[3]={a->pos[0],a->pos[1],a->pos[2]};
         float oldb[3]={b->pos[0],b->pos[1],b->pos[2]};
+        float rvx=a->vel[0]-b->vel[0],rvy=a->vel[1]-b->vel[1];
+        float pvx=player?player->vel[0]:0,pvy=player?player->vel[1]:0;
         float hit=phys_car_contacts(a->pos,a->vel,a->spd,a->head,bb,a->mass,b,1);
         g_ai_perf.pairs++;
         if(!hit)break;
@@ -166,6 +169,19 @@ static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
         float targeta[3]={a->pos[0],a->pos[1],a->pos[2]};
         float targetb[3]={b->pos[0],b->pos[1],b->pos[2]};
         float nx=targetb[0]-oldb[0],ny=targetb[1]-oldb[1],len=hypotf(nx,ny);
+        if (sound && len>1e-6f && (a==player || b==player)) {
+            float ux=nx/len,uy=ny/len;
+            float inward=fmaxf(0,(rvx*ux+rvy*uy)*PHYS_TICKRATE);
+            float delta=fabsf((player->vel[0]-pvx)*ux+(player->vel[1]-pvy)*uy)*PHYS_TICKRATE;
+            if (!sound->other || delta>sound->normal_delta) {
+                sound->other=a==player?b:a;
+                sound->normal_delta=delta;
+                sound->inward=inward; sound->tangent=fabsf(rvx*uy-rvy*ux)*PHYS_TICKRATE;
+                sound->radial_a=cosf(a->head)*ux+sinf(a->head)*uy;
+                sound->radial_b=cosf(b->head)*ux+sinf(b->head)*uy;
+                sound->hit=hit;
+            }
+        }
         ai_contact_world(a,olda,world);ai_contact_world(b,oldb,world);
         if(len>1e-6f) {
             nx/=len;ny/=len;
@@ -194,8 +210,9 @@ static float ai_car_contact(AiCar *a,AiCar *b,const AiTrafficWorld *world) {
     return thud;
 }
 
-float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
-                       const AiCar *player) {
+float ai_car_contacts_sound(AiCar *const cars[],int count,const AiTrafficWorld *world,
+                            const AiCar *player,AiSoundContact *sound) {
+    if (sound) memset(sound,0,sizeof *sound);
     float thud=0;int touched=0;
     /* ponytail: bounded all-pairs relaxation for the local vehicle pool. Use
        contact islands if traffic grows; impossible enclosures stay bounded. */
@@ -204,7 +221,7 @@ float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
     for(int pass=0;pass<passes;pass++) {
         int contacts=0;g_ai_perf.passes++;
         for(int i=0;i<count;i++)for(int j=i+1;j<count;j++) {
-            float hit=ai_car_contact(cars[i],cars[j],world);
+            float hit=ai_car_contact(cars[i],cars[j],world,player,sound);
             if(hit) {
                 contacts=1;touched=1;
                 if(cars[i]==player || cars[j]==player)thud=fmaxf(thud,hit);
@@ -230,6 +247,11 @@ float ai_car_contacts(AiCar *const cars[],int count,const AiTrafficWorld *world,
         }
     }
     return thud;
+}
+
+float ai_car_contacts(AiCar *const cars[], int count, const AiTrafficWorld *world,
+                      const AiCar *player) {
+    return ai_car_contacts_sound(cars,count,world,player,NULL);
 }
 
 static int ai_load_loop(const char *dataroot, const char *circuit, N2Path *aipath) {
@@ -628,14 +650,24 @@ static int traffic_supported_corners(const AiTrafficWorld *world,const AiCar *ca
     /* Preserve a valid selected plane before averaging the footprint: a
        centre-height probe uphill can choose pavement underneath the ramp. */
     int supported=0;
-    for(int pass=0;pass<(terrain && surface==WSURF_TERRAIN?2:1);pass++) {
+    for(int pass=0;pass<(terrain?2:1);pass++) {
         if(pass) {
             /* Pavement can change grade within the wheel footprint; one face's
                normal cannot describe both sides of that coherent transition. */
             WGroundHit hit={.cat=surface,.z=centre};
             int fitted=car->support.ax[0]-car->support.ax[2]>.1f;
-            world_ground_patch_normal(scene,x,y,heading,fitted?car->support.ax[0]:1.3f,
-                fitted?car->support.ax[2]:-1.3f,fitted?fabsf(car->support.ay[0]):.8f,&hit,normal);
+            float front=fitted?car->support.ax[0]:1.3f,rear=fitted?car->support.ax[2]:-1.3f;
+            if(surface==WSURF_TERRAIN)
+                world_ground_patch_normal(scene,x,y,heading,front,rear,fitted?fabsf(car->support.ay[0]):.8f,&hit,normal);
+            else {   /* a road that starts at the top of a terrain ramp (the L4RB drags): slope across the seam */
+                float ahead=centre,behind=centre;
+                if(front<.05f || rear>-.05f ||
+                   world_ground_at(scene,x+fx*front,y+fy*front,centre,&ahead)==WSURF_NONE ||
+                   world_ground_at(scene,x+fx*rear,y+fy*rear,centre,&behind)==WSURF_NONE ||
+                   fabsf(ahead-centre)>.2f+.55f*front || fabsf(behind-centre)>.2f-.55f*rear)return supported;
+                float along=(ahead-behind)/(front-rear),len=sqrtf(1+along*along);
+                normal[0]=-along*fx/len;normal[1]=-along*fy/len;normal[2]=1/len;
+            }
             if(normal[2]<.7f)return 0;
         }
         supported=0;
@@ -717,8 +749,13 @@ static float traffic_lane_tangent(const AiRoadNet *roads,const AiTrafficWorld *w
 
 /* Ground support alone does not make a road open: check the authored lane
  * against the same static collision used by the driver, with this car's size. */
+static int traffic_closed(const AiTrafficWorld *world,const float *a,const float *b) {
+    return world && !world->ambient_only && career_roads_cross(world->career_roads,a,b);
+}
+
 static int traffic_edge_clear(const AiRoadNet *roads,const AiTrafficWorld *world,
                               const AiCar *car,int from,int to,float z) {
+    if(traffic_closed(world,roads->xy+2*from,roads->xy+2*to))return 0;
     if(!world || !world->scene)return 1;
     float x=roads->xy[2*from],y=roads->xy[2*from+1];
     float dx=roads->xy[2*to]-x,dy=roads->xy[2*to+1]-y;
@@ -1089,6 +1126,9 @@ void ai_traffic_follow(AiCar cars[N_OPENWORLD_AI], AiTraffic routes[N_OPENWORLD_
 }
 
 typedef struct { int node; float score; } TrafficSpawnCandidate;
+/* Body colours of the roaming models; the host gives its racers their factory paint. */
+float g_ai_visual_colour[N_ROAM_VISUALS][3]={{.65f,.7f,.8f},{.2f,.55f,.3f},
+        {.8f,.65f,.3f},{.6f,.35f,.3f},{.95f,.2f,.12f},{.1f,.5f,.95f}};
 static int traffic_spawn_compare(const void *a,const void *b) {
     const TrafficSpawnCandidate *x=a,*y=b;
     if(x->score<y->score)return -1;
@@ -1129,6 +1169,7 @@ int ai_traffic_respawn(const AiRoadNet *roads, const AiTrafficWorld *world,
     for(int ci=0;ci<(ranked?nranked:roads->n);ci++) {
         int i=ranked?ranked[ci].node:ci;
         int next=roads->next[i];if(next<0)continue;
+        if(traffic_closed(world,roads->xy+2*i,roads->xy+2*next))continue;
         float x=roads->xy[i*2],y=roads->xy[i*2+1];
         float px=x-player[0],py=y-player[1],d2=px*px+py*py;
         if(d2<75.0f*75.0f || d2>350.0f*350.0f ||
@@ -1198,9 +1239,7 @@ int ai_traffic_respawn(const AiRoadNet *roads, const AiTrafficWorld *world,
     car->target_speed=car->spd;car->ride_ready=0;
     ai_motion_init(car,world);
     car->wheel_angle=car->turn_rate=0;car->braking=0;car->lap=car->prevrel=car->t=0;
-    static const float colors[N_ROAM_VISUALS][3]={{.65f,.7f,.8f},{.2f,.55f,.3f},
-        {.8f,.65f,.3f},{.6f,.35f,.3f},{.95f,.2f,.12f},{.1f,.5f,.95f}};
-    memcpy(car->col,colors[ai_traffic_visual(k)],sizeof car->col);
+    memcpy(car->col,g_ai_visual_colour[ai_traffic_visual(k)],sizeof car->col);
     return 1;
 }
 
@@ -1393,6 +1432,22 @@ static float roam_racer_limit(AiTraffic *route,const AiRoadNet *roads,
 void ai_traffic_step(AiCar *car, AiTraffic *route, const AiRoadNet *roads,
                      const AiTrafficWorld *world) {
     if(!car || !route || !roads)return;
+    int selection=world && !world->ambient_only && world->career_roads &&
+        world->career_roads->selection<=-2 && world->career_roads->selection>=-6
+        ?world->career_roads->selection:0;
+    if(route->closure_selection!=selection) {
+        route->closure_selection=selection;
+        route->nplan=0;route->plan_end=-1;route->navoid=0;
+        route->preview_valid=0;route->clearance_valid=0;
+        if(route->stop_reason==9 && route->to<0) {
+            route->to=route->after;route->after=-1;route->stop_reason=0;
+        }
+        if(route->from>=0 && route->to>=0) {
+            if(traffic_closed(world,roads->xy+2*route->from,roads->xy+2*route->to)) {
+                route->after=route->to;route->to=-1;route->stop_reason=9;
+            } else route->after=ai_road_next(roads,world,car,route->to,route->from,car->pos[2]);
+        }
+    }
     if(route->to<0 || route->from<0) {
         if(route->present)ai_vehicle_step(car,ai_throttle(0,car->spd),0,1,world);
         return;
@@ -1816,7 +1871,7 @@ static void race_course_round(const AiTrafficWorld *world,const AiCar *body,N2Pa
    source layers and unavailable resident ground leave the old course alone. */
 static void race_street_course(const char *root,const WEvent *event,const AiTrafficWorld *world,
         const AiCar *body,const AiCar *cars,int count,const AiCar *player,N2Path *path,const WRace *race,float widest) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return;
     AiRoadNet lanes={0};float *height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,NULL,&height,NULL);free(data);
@@ -1878,7 +1933,7 @@ static int race_course_read_mode(const char *root,const WEvent *event,N2Path *ou
     if(!root || !event || !out)return 0;
     N2Path raw={0};
     if(race_route_load(root,event,&raw)){*out=raw;return 1;}
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};float *distance=NULL,*height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,&distance,&height,widest);free(data);
@@ -2384,7 +2439,7 @@ static int race_route_topology(const char *root,const WEvent *event,N2Path *out)
 static int race_lane_topology(const char *root,const WEvent *event,N2Path *out) {
     if(!root || !event || !out || event->npoly<2 || event->npoly>WORLD_EVPOLY)return 0;
     for(int k=0;k<event->npoly;k++)if(!isfinite(event->poly[k][0]) || !isfinite(event->poly[k][1]))return 0;
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};int cap=0,ok=ai_roads_read(&lanes,data,bytes,&cap,NULL,NULL,NULL);free(data);
     int n=lanes.n;ok=ok && n>1 && n<=4096;
@@ -2436,7 +2491,7 @@ int ai_race_course(const char *root,const WEvent *event,N2Path *out) {
    ponytail: greedy lane continuity, not an overtaking/global route planner. */
 static void race_route_refine(const char *root,const WEvent *event,
         const AiTrafficWorld *world,const AiCar *car,const AiCar *grid,int count,N2Path *path,float *widest) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return;
     AiRoadNet lanes={0};float *distance=NULL,*height=NULL;int capacity=0;
     int ok=ai_roads_read(&lanes,data,bytes,&capacity,&distance,&height,widest);free(data);
@@ -2522,7 +2577,7 @@ float ai_course_lateral(const N2Path *path,const float pos[3]) {
 }
 
 static float race_lane_width(const char *root,const WEvent *event) {
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long n=0;unsigned char *data=n2_read_file(file,&n);if(!data)return 0;
     AiRoadNet lanes={0};int capacity=0;float widest=0;
     int ok=ai_roads_read(&lanes,data,n,&capacity,NULL,NULL,&widest);
@@ -2608,7 +2663,7 @@ static int race_corridor_course(const char *root,const WEvent *event,const AiTra
         (!event->circuit && race_course_read(root,event,&progress,1,NULL,NULL,NULL));
     free(progress.xy);
     if(decoded)return 0; /* A sound source course rejected by the world is not a progress-map failure. */
-    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%dF.bin",root,event->reg,event->id);
+    char file[1024];snprintf(file,sizeof file,"%s/ROUTES%s/Routes%d%c.bin",root,event->reg,event->id,event->backward?'B':'F');
     long bytes=0;unsigned char *data=n2_read_file(file,&bytes);if(!data)return 0;
     AiRoadNet lanes={0};float *height=NULL;int cap=0,ok=ai_roads_read(&lanes,data,bytes,&cap,NULL,&height,NULL);free(data);
     for(int k=-1;ok && k<count;k++){
@@ -2811,11 +2866,12 @@ int ai_race_prepare(const char *root,const WEvent *event,WRace *race,
         }
     }
     int source_profile=world && world->race_difficulty>=0 && world->race_difficulty<3
-        ?race_ai_source_select(world->race_source,event->id,wanted,world->race_source_choice):-1;
+        ?race_ai_source_select(world->race_source,event->id,world->race_field>0?world->race_field:wanted,world->race_source_choice):-1;
     for(int k=0;k<count;k++) {
         drivers[k].progress=*race;
         if(source_profile>=0){
-            const RaceAiSourceDriver *v=world->race_source->event[source_profile].driver+k;
+            const RaceAiSourceEvent *named=world->race_source->event+source_profile;
+            const RaceAiSourceDriver *v=named->driver+(k<named->count?k:named->count-1);   /* the host leaves out the rest */
             drivers[k].source=world->race_source;
             drivers[k].source_skill=v->skill[world->race_difficulty];
             drivers[k].source_scale=world->race_source->skill_scale[drivers[k].source_skill];
@@ -2940,6 +2996,7 @@ static int race_source_near_course(const AiDrive *d,const float pos[3]){
 }
 float ai_race_pace(const AiCar *car,const AiRace *driver,int k,
         const AiTrafficWorld *world,const AiCar *player){
+    if(driver && driver->eliminated)return 0;
     float pace=world && isfinite(world->race_pace) && world->race_pace>0
         ?fmaxf(40,fminf(180,world->race_pace+4*k)):50;
     if(world && isfinite(world->race_pace) && world->race_pace<0 && car)
@@ -3185,10 +3242,109 @@ static int race_drop_clear(const AiTrafficWorld *world,const AiCar *car,
     return ok;
 }
 
+/* A nose against a wall leaves a planner that only drives forward without a way on: back off a few metres
+   along the car's own axis, turning towards the course, and plan again. Not into anyone, not through
+   anything, and three times at one place at the most; after that the driver gives up as before. */
+#define RACE_BACK_M 7.0f
+#define RACE_BACK_TRIES 3
+static int race_back_clear(const AiCar *cars,int k,int count,const AiCar *player,
+        const AiTrafficWorld *world,float distance) {
+    const AiCar *car=cars+k;float fx=cosf(car->head),fy=sinf(car->head);
+    for(int j=0;j<count+(player!=NULL);j++)if(j!=k) {
+        const AiCar *other=j<count?cars+j:player;
+        float dx=other->pos[0]-car->pos[0],dy=other->pos[1]-car->pos[1],along=dx*fx+dy*fy;
+        if(fabsf(other->pos[2]-car->pos[2])<2 && along<0 && along>-distance-car->half_length-other->half_length-1 &&
+           fabsf(dy*fx-dx*fy)<car->half_width+hypotf(other->half_width,.5f*other->half_length*sinf(other->head-car->head))+.2f)return 0;
+    }
+    float z=car->pos[2];
+    for(float back=.5f;back<=distance;back+=.5f) {
+        float x=car->pos[0]-fx*back,y=car->pos[1]-fy*back;
+        if(world_ground_at(world->scene,x,y,z,&z)==WSURF_NONE || !race_pose_clear(world,car,x,y,z,car->head))return 0;
+    }
+    return 1;
+}
+static int race_back_away(AiCar *cars,AiRace *driver,int k,int count,const AiCar *player,
+        const AiTrafficWorld *world,AiDriveInput *input) {
+    AiCar *car=cars+k;AiDrive *drive=&driver->drive;
+    if(!world || !world->scene || drive->failed || drive->finished || driver->progress.finished)return 0;
+    if(!driver->back_ticks) {
+        if(driver->drop_phase || drive->stalled<PHYS_TICKRATE*1.5f || fabsf(PHYS_KMH(car->spd))>3 || car->ride.contact_mask!=15)return 0;
+        if(drive->progress>driver->back_progress+15)driver->back_tries=0;
+        if(driver->back_tries>=RACE_BACK_TRIES || !race_back_clear(cars,k,count,player,world,2))return 0;
+        driver->back_tries++;driver->back_progress=drive->progress;driver->back_ticks=(int)(3*PHYS_TICKRATE);
+        driver->back_from[0]=car->pos[0];driver->back_from[1]=car->pos[1];
+    }
+    float gone=hypotf(car->pos[0]-driver->back_from[0],car->pos[1]-driver->back_from[1]);
+    drive->stalled=0;
+    if(--driver->back_ticks<=0 || gone>=RACE_BACK_M || !race_back_clear(cars,k,count,player,world,1)) {
+        driver->back_ticks=0;return 0;
+    }
+    float heading=ai_course_heading(drive->path,car->pos);
+    if(drive->direction<0)heading+=3.14159265f;
+    float side=ai_course_lateral(drive->path,car->pos)*drive->direction;
+    float turn=heading-(side>0?.3f:-.3f)-car->head;turn=atan2f(sinf(turn),cosf(turn));
+    /* rolling backward the nose swings against the wheel */
+    input->steer=fmaxf(-1,fminf(1,-2*turn));input->throttle=PHYS_KMH(car->spd)>-12?-1:0;input->handbrake=0;
+    return 1;
+}
+
+/* A driver pushed off the road, or out of ways on, stood there for the rest of the race. Put the car back on the
+   course where it left it, at rest: after three seconds if the player is far off, after six wherever. A wrecked
+   drag car stays out. */
+#define RACE_LOST_NEAR 60.0f
+static int race_return_to_course(AiCar *cars,AiRace *driver,int k,int count,const AiCar *player,
+        const AiTrafficWorld *world) {
+    AiDrive *drive=&driver->drive;AiCar *car=cars+k;
+    if(!drive->failed || !drive->path || driver->progress.finished || driver->progress.kind==N2_RACE_DRAG ||
+       !world || !world->scene){driver->lost_ticks=0;return 0;}
+    int ticks=++driver->lost_ticks,second=(int)PHYS_TICKRATE;
+    if(ticks<3*second || ticks%(second/2))return 0;
+    if(ticks<6*second && player && hypotf(player->pos[0]-car->pos[0],player->pos[1]-car->pos[1])<RACE_LOST_NEAR)return 0;
+    float error,t=ai_projection(drive->path,drive->segment,car->pos,&error);
+    static const float across[]={0,1.5f,-1.5f,3,-3,4.5f,-4.5f};
+    /* a little before the place at first, then, as time goes on, past what stopped it */
+    float past=ticks>12*second?fminf(30,(float)(ticks-12*second)/second*2):0;
+    for(int q=0;q<(int)(sizeof across/sizeof *across);q++) {
+        AiCar candidate=*car;float point[2],heading;
+        ai_route_point(drive->path,drive->segment,t,drive->direction,past,point,&heading);
+        candidate.pos[0]=point[0]-sinf(heading)*across[q];candidate.pos[1]=point[1]+cosf(heading)*across[q];
+        candidate.head=heading;
+        if(race_ground_at(world->scene,candidate.pos[0],candidate.pos[1],car->pos[2],&candidate.pos[2])==WSURF_NONE ||
+           fabsf(candidate.pos[2]-car->pos[2])>6 ||
+           !race_pose_clear(world,&candidate,candidate.pos[0],candidate.pos[1],candidate.pos[2],heading))continue;
+        candidate.spd=candidate.vel[0]=candidate.vel[1]=0;candidate.ride_ready=0;
+        int near=0;
+        for(int j=0;j<count+(player!=NULL);j++)if(j!=k) {
+            const AiCar *other=j<count?cars+j:player;
+            near|=hypotf(other->pos[0]-candidate.pos[0],other->pos[1]-candidate.pos[1])<8;
+        }
+        if(near)continue;
+        ai_motion_init(&candidate,world);if(candidate.ride.contact_mask!=15)continue;
+        /* the gates between the two places still have to be crossed: count from where it left the course */
+        ai_route_point(drive->path,drive->segment,t,drive->direction,0,point,NULL);
+        driver->progress.px=point[0];driver->progress.py=point[1];
+        *car=candidate;
+        for(int step=0,at=drive->segment;step<12;step++) {
+            float before,after;ai_projection(drive->path,drive->segment,car->pos,&before);
+            at+=drive->direction;
+            if(at<0 || at>=drive->path->n-1){if(!drive->loop)break;at=at<0?drive->path->n-2:0;}
+            ai_projection(drive->path,at,car->pos,&after);
+            if(after<before)drive->segment=at;
+        }
+        drive->failed=drive->stalled=0;drive->checkpoint=drive->progress;drive->error=fabsf(across[q]);
+        driver->offset=across[q]*drive->direction;driver->pass_side=0;driver->blocked=0;driver->turn_speed=0;
+        driver->drop_phase=driver->back_ticks=driver->back_tries=driver->lost_ticks=0;
+        return 1;
+    }
+    return 0;
+}
+
 void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int count,
         int circuit,const AiTrafficWorld *world,const AiCar *player) {
     AiCar *car=&cars[k];AiRace *driver=&drivers[k];
+    if(driver->eliminated)return;
     if(driver->progress.lap<1)world_race_begin(&driver->progress,car->pos[0],car->pos[1]);
+    if(driver->drive.failed)race_return_to_course(cars,driver,k,count,player,world);
     /* A passing lane need not converge on the centreline after the finish. */
     if(driver->progress.finished && !driver->drive.loop &&
        driver->drive.length-driver->drive.progress<2 && fabsf(PHYS_KMH(car->spd))<2)
@@ -3247,6 +3403,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
             int rivals=0,engaged=0;
             for(int j=0;j<total;j++)if(j!=k) {
                 int slot=j-count-(player!=NULL);
+                if(j<count && drivers[j].eliminated)continue;
                 if(slot>=0 && !world->ambient_routes[slot].present)continue;
                 const AiCar *lead=j<count?&cars[j]:slot>=0?world->ambient+slot:player;
                 float lengths=car->half_length+lead->half_length,ahead,lateral,h;
@@ -3404,11 +3561,22 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                     /* This sweep restarts at the car, not at the approach's
                        downhill endpoint. Keep its layer reference local too. */
                     if(clear && !corridor_state[option+1]) {
-                        z=car->pos[2];
-                        for(float ahead=0;clear && ahead<=preview;ahead+=2) {
-                            float point[2];race_line_point(&driver->drive,t,ahead,offset,point,&heading);
-                            clear=race_ground_at(world->scene,point[0],point[1],z,&z)!=WSURF_NONE &&
-                                  race_pose_clear(world,car,point[0],point[1],z,heading);
+                        /* Over two metres a ramp can rise past the wheels' reach, which leaves the plan on the
+                           old floor running on underneath it. That floor is right under a jump, whose far end
+                           no wheel can follow; where it leads into the ramp's side, climb between samples. */
+                        for(int climb=0;climb<2;climb++) {
+                            z=car->pos[2];clear=1;
+                            for(float ahead=0;clear && ahead<=preview;ahead+=2) {
+                                float point[2];
+                                if(climb && ahead>0) {
+                                    race_line_point(&driver->drive,t,ahead-1,offset,point,NULL);
+                                    race_ground_at(world->scene,point[0],point[1],z,&z);
+                                }
+                                race_line_point(&driver->drive,t,ahead,offset,point,&heading);
+                                clear=race_ground_at(world->scene,point[0],point[1],z,&z)!=WSURF_NONE &&
+                                      race_pose_clear(world,car,point[0],point[1],z,heading);
+                            }
+                            if(clear)break;
                         }
                         corridor_state[option+1]=clear?1:-1;
                     }
@@ -3467,6 +3635,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
     float brake=RACE_BRAKE_SHARE*phys_vehicle_brake_decel(car->vehicle.accel>0?&car->vehicle:NULL)*PHYS_TICKRATE*PHYS_TICKRATE;
     for(int j=0;j<count+(player!=NULL)+ambient;j++)if(j!=k) {
         int slot=j-count-(player!=NULL);
+        if(j<count && drivers[j].eliminated)continue;
         if(slot>=0 && !world->ambient_routes[slot].present)continue;
         const AiCar *lead=j<count?&cars[j]:slot>=0?world->ambient+slot:player;
         if(fabsf(lead->pos[2]-car->pos[2])>2)continue;
@@ -3517,9 +3686,10 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
     car->target_speed=target/PHYS_TICKRATE;
     if(!driver->drive.failed && !driver->drive.finished)
         input.throttle=ai_throttle(car->target_speed,car->spd);
+    race_back_away(cars,driver,k,count,player,world,&input);
     float before[3]={car->pos[0],car->pos[1],car->pos[2]};
     int collision=race_vehicle_step(car,driver,input,world);
-    if(driver->progress.kind==N2_RACE_DRIFT)race_drift_step(&driver->progress.drift,
+    if(!driver->progress.finished && driver->progress.kind==N2_RACE_DRIFT)race_drift_step(&driver->progress.drift,
         car->vel,car->head,hypotf(car->pos[0]-before[0],car->pos[1]-before[1]),
         car->ride.contact_mask!=0,collision,1/PHYS_TICKRATE);
     world_race_progress_update(&driver->progress,circuit,car->pos[0],car->pos[1]);

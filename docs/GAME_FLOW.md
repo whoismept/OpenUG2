@@ -99,7 +99,8 @@ rewards. A failed attempt must not advance unlock counters. Hidden events, spons
 races, URL rounds/tournaments, outruns and photo events need distinct completion
 records; one generic `races_won` value cannot safely implement all these gates.
 The exact retail points table, tie resolution, timing limits and reward amounts
-remain to be verified before implementing each mode.
+remain to be verified before implementing each mode. URL events use the original
+game's table (PROVENANCE SHOP-14).
 
 ### Event mechanics, HUD and camera reference
 
@@ -482,17 +483,16 @@ are not normal dealer rewards.
 
 ## Vehicle presentation and world-placement follow-up
 
-The current default requests **14 cm** of body lowering (was 6 cm), limited by
-available body clearance; wheels retain their contact height. The clearance
-budget is measured against the **body shell only** and keeps 2 cm under it. The
-earlier limit used the whole car AABB, which also covers the rim and brake
-slices at hub height: that reported roughly zero clearance on every car and
-silently cancelled the entire requested drop, so the cars rode visibly tall. The
-shared body pose feeds rendering and collision; collision still uses the full
-AABB. `Vehicle Diagnostics -> body lowering` tunes it per car, and the boot log
-prints both the requested and the applied drop. This is an adjustable
-presentation trim, not a decoded performance suspension package. Clear coat is
-slightly stronger by default; Graphics owns its preview controls.
+The car models put the tyre's hub at the body origin, which leaves 14-23 cm
+between the tyre top and the fender lip, so the player's car rode tall on
+oversized-looking wheels. The source car table already gives each hub's height
+above the body origin (MIATA 12.2 cm, RX8 18.8 cm, 240SX 8.0 cm, SKYLINE 14.6 cm);
+opponents used it, the player's car did not. It now lowers the player's body too,
+for every car switch and body kit. A car without a table record falls back to a
+fit from its own model (the lowest fender vertex over either axle less the tyre
+radius and 3.5 cm, PROVENANCE VEH-01). `Vehicle Diagnostics -> body lowering`
+adds to either; wheels keep their contact height and collision keeps the full AABB. Clear
+coat is slightly stronger by default; Graphics owns its preview controls.
 
 Reported misplaced water/river and greenhouse-like scenery remain a separate
 investigation. First identify the location, source model and placement; then

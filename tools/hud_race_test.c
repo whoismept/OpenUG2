@@ -1,5 +1,6 @@
 #include "hud_race.h"
 #include "race.h"
+#include "drag_shift_rules.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -35,9 +36,11 @@ static void fields(void) {
     s.racing=1;s.position=2;s.cars=4;
     assert(hud_race_text(&s,HR_POSITION,out)&&!strcmp(out,"2"));
     assert(hud_race_text(&s,HR_ORDINAL,out)&&!strcmp(out,"nd"));
+    s.hide_position=1;assert(!hud_race_text(&s,HR_POSITION,out)&&!hud_race_text(&s,HR_CARS,out));s.hide_position=0;
     s.position=11;s.cars=12;assert(hud_race_text(&s,HR_ORDINAL,out)&&!strcmp(out,"th"));
     s.position=13;s.cars=12;assert(!hud_race_text(&s,HR_POSITION,out));
     s.circuit=1;s.lap=2;s.laps=3;assert(hud_race_text(&s,HR_LAP,out)&&!strcmp(out,"2"));
+    s.hide_laps=1;assert(!hud_race_text(&s,HR_LAP,out)&&!hud_race_text(&s,HR_LAPS,out)&&hud_race_text(&s,HR_POSITION,out)==0);s.hide_laps=0;
     s.lap=4;assert(hud_race_text(&s,HR_LAP,out)&&!strcmp(out,"3"));
     s.circuit=0;s.sprint_progress=.426f;
     assert(hud_race_text(&s,HR_LAP_LABEL,out)&&!strcmp(out,"Complete"));
@@ -55,10 +58,25 @@ static void fields(void) {
     s.elapsed_seconds=1;assert(!hud_race_text(&s,HR_BANNER,out));
     s.notice="OUTRUN WON";assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"OUTRUN WON")); /* outrun banner */
     s.notice="";assert(!hud_race_text(&s,HR_BANNER,out));s.notice=NULL;
+    s.race_kind=N2_RACE_DRAG;
+    for(int grade=RR_SHIFT_EARLY;grade<=RR_SHIFT_LATE;grade++) {
+        s.notice=rr_drag_grade_text(grade);
+        assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,s.notice));
+    }
+    s.notice=NULL;s.race_kind=N2_RACE_CIRCUIT;
     s.race_phase=HUD_RACE_FINISHED;s.position=1;s.cars=4;
     assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"WINNER"));
     s.race_phase=HUD_RACE_FAILED;s.engine_failed=1;
     assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"ENGINE BLOWN"));
+    s.knocked_out=1;s.notice="old notice";s.engine_failed=0;
+    for(int i=0;i<600;i++) {
+        s.elapsed_seconds=i;
+        assert(hud_race_text(&s,HR_BANNER,out)&&!strcmp(out,"KNOCKED OUT"));
+    }
+    s.knocked_out=0;s.notice=NULL;
+    s.lap_knockout=1;
+    assert(hud_race_text(&s,HR_LAP_LABEL,out)&&!strcmp(out,"Lap KO"));
+    s.lap_knockout=0;
     s.have_race_time=0;assert(!hud_race_text(&s,HR_TIME,out));
 }
 static void put32(unsigned char*p,unsigned x){for(int i=0;i<4;i++)p[i]=(unsigned char)(x>>(8*i));}

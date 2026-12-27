@@ -377,7 +377,9 @@ instead of popping. Occlusion behind buildings still comes from the ordinary
 depth test. `Lighting & Environment -> District lights` scales both size and
 brightness at runtime; neither knob changes which sources are selected.
 
-At night, sources inside the ordinary fog-derived view distance draw as
+At night, sources within 200 m (the distance at which the original drops lamp
+flares, per the [research notes](LIGHTING_RESEARCH.md); `flare range` in the
+developer menu) and inside the fog-derived view distance draw as
 camera-facing quads in `render_district_lights`. This late additive pass enables
 depth testing, turns depth writes off, consumes texture alpha through
 `uEmissiveTex`, and restores the incoming uniforms, texture, blend factors and
@@ -387,9 +389,9 @@ emission fades toward zero, not fog RGB, so distant black sprite edges do not
 add colored rectangles. `make light-state-test` verifies this on a real SDL/GL
 context with synthetic textures, including an occluded light and deliberately
 different incoming state; it requires no retail assets. Daylight
-draws zero authored light quads. Fixed M136 reference poses draw 197 of 2,228
-L4RA sources and 64 of 193 L4RB sources; these numbers prove distance culling,
-not a universal visibility count for every camera.
+draws zero authored light quads. Before the 200 m range, fixed M136 reference
+poses drew 197 of 2,228 L4RA sources and 64 of 193 L4RB sources; the counts are
+lower now and have not been re-measured.
 
 ### Next lighting-fidelity milestone
 
@@ -708,11 +710,11 @@ needs a later solution that preserves the selected wheel. Controlled HUMMER
 stock/NFSU02 speed sweeps and matched captures are reproducible under
 `scratchpad/vehicle_wheel_motion/`.
 
-Aftermarket rims now retain all material slices of the first selected source
-`tierid`, through `n2_rim_select_tier`, and draw them at each hub. Different
+Aftermarket rims retain all material slices of one source `tierid` and draw
+them at each hub. `n2_rim_select_size` picks it by the car's tyre (VEH-02). Different
 size variants in the same STYLE remain alternatives, not stacked geometry.
-The existing first-size choice and radius fitting are unchanged. An 80-style
-library census confirmed one shared diffuse key within each selected tier;
+The radius fitting is unchanged. An 80-style library
+census confirmed one shared diffuse key within each selected tier;
 the NFSU STYLE02 production draw changed from 120 to 433 triangles per hub in
 the first coverage fix, and now retains all 435 source triangles. The geometric
 edge-length filter is removed. Tier selection preserves source indices, UVs
@@ -954,7 +956,10 @@ static contacts and race-generated closure barriers must be logged separately.
 Generated race-corridor closures are approximate 18 m visual guides inferred
 from navigation links. Their dedicated collision/push has been removed: these
 estimates must not create additional walls across a drivable race course.
-Authored scenery barriers, walls and vehicle contacts remain physical.
+Authored scenery barriers, walls and vehicle contacts remain physical. The
+guides are drawn only for an event without its own `BARRIERS_<id>` group; every
+shipped event has one, and the guides otherwise added an invented glowing fence,
+for example across the 4311 drift stadium.
 
 ## 10. Racing, navigation and AI
 
@@ -1248,10 +1253,18 @@ The checked reader is shared from `src/world_group_reader.h`. The selection
 policy in `src/world_scenery.h` suppresses exclusively numeric-event
 memberships; positive isolated races also omit exclusive career/demo closures.
 Ordinary/shared/unknown placements remain. Both rendering and
-collision are built from that same filtered scene. Normal instance-driven free
-roam selects `free` by default; a live `--event` race selects that event's own
-authored group (M160, below). Retail direction/career activation timing is
-still undecoded, so nothing is filtered *within* the selected event.
+collision are built from that same filtered scene. Captures and play with
+`--no-career` select `free`; a live `--event` race selects that event's own
+authored group (M160, below). Direction activation remains undecoded, so nothing
+is filtered *within* the selected event.
+
+Interactive career free roam uses existing shop progress to select the named
+`BARRIERS_CAREER<n>` scenery and collision group for stages 1–4. Stage 5 opens
+the city. This is a project choice based on the authored group names, not a
+claim about original activation timing: a selection change rebuilds the resident
+before driving continues. Explicit previews and captures keep their existing
+selection. Ordinary wall response applies to all cars; navigation does not yet
+avoid these closures, and saved positions beyond a closure are not relocated.
 
 For a bounded city comparison, run these as three independent loads:
 
@@ -1601,23 +1614,67 @@ target, and an unreachable destination leaves the route empty so nothing is
 drawn. `make hud-test` covers the angle wrap, the map round-trip, aspect
 invariance, the sprint/lap rule, money visibility and the art gate.
 
+### Original-style lighting
+
+Every Level Of Detail lights the road in the original game's manner, which the
+retail executable names `worldheadlight.efx` with `HeadlightTex`, `HeadlightClipTex`
+and `HeadlightWVP`: the additive pool texture `2PLAYERHEADLIGHT1` (GLOBALB, key
+`0x45374719`) is laid on the road ahead instead of the per-pixel beams, and beam
+shadows are off. `--lighting modern` brings back the per-pixel beams and their
+shadow maps.
+
+At night the world is shaded by its baked vertex light alone: the sun term and the
+shader's 1.35 exposure are cancelled for world batches, and cars keep the shared
+ambient and diffuse pair. `Lighting / Fog -> Night world: baked light only` turns
+this off and `Night world brightness` scales it. Whether the original adds any
+directional light at night is not established; see [the research notes](LIGHTING_RESEARCH.md).
+
+`src/graphics_policy.h` turns the graphics settings into what is drawn, and the
+pause-menu apply hook refreshes it, so changes take effect on the next frame.
+`Car Headlight` off leaves the lenses lit but no light on the road, and `Light
+Glow` off drops the lamp halos and district flares. Level 1's preset turns both
+off, as the original does, so the projected pool first appears at level 2. With
+no saved level every value reads 0, so the pool and the glow are kept instead.
+
+The pool is one shared-vertex grid of `RENDER_POOL_ROWS` x `RENDER_POOL_COLS`
+quads whose corners take the road height, drawn in one call with the car halo
+pipeline. Redrawing the nearby world batches instead looked the same but cost
+more than the beams on dense city blocks. On an Intel HD 520 at 1080p the pool
+saves 0.7 ms of GPU time in the city and 1.35 ms in a three-car race. Its 15 m by
+10 m size, 1.6 m offset, cool white colour and 0.55 brightness were matched by eye
+to one retail night capture; the absent clip texture is still a guess. `Lighting &
+Environment -> Headlights -> Road pool` changes all five live.
+
+### Vehicle and road detail settings
+
+`detail_policy` in `src/graphics_policy.h` maps three more option rows, at startup
+and from the same apply hook. With no saved level the built-in defaults stay.
+
+| Setting | Engine control |
+| --- | --- |
+| Car Reflection Update Rate | 0 skips the city capture; 1, 2 and 3 refresh a cube face every third frame, every other frame and every frame |
+| Car Reflection Detail | Low captures 64 px faces, High 128 px |
+| Car Shadow / Neon | 0 draws the square footprint; 1 and 2 project the body and wheels |
+| Road Reflection Detail | 0 and 1 keep the wet surface highlights; 2 adds the scene reflections and 3 traces them with 32 steps instead of 16 |
+
+`--vehicle-quality` keeps its car reflection and shadow values over the settings,
+and `--road-reflections` or `--no-road-reflections` keeps its on/off choice. The
+paint response still follows `--vehicle-quality` alone. In a rainy city at 720p
+on an Intel HD 520, Level Of Detail 5 costs 1.0 ms of GPU time more than the
+built-in defaults, and level 3 saves 0.4 ms. Level 1 saves 1.7 ms, including its
+lighting changes. Fog, Horizon Fog and the remaining rows are not wired: the view
+distance is derived from the fog density, so turning fog off would show the edge
+where distant geometry is culled.
+
 ### Baked city map
 
 The 500 m minimap window shows only 45 texels of the retail image, which is
 what made it blurry at modern resolutions. `src/map_bake.h` rebuilds the map at
 load time from the road meshes, the navigation links and the retail colours;
-nothing is shipped or cached. The size follows the Level Of Detail slider, with
-no separate performance path:
-
-| Level | Map |
-|---|---|
-| 5, or no saved setting | 4096 |
-| 4 | 2048 |
-| 3 | 1024 |
-| 1, 2 | retail 512, no bake |
-
-`--map-detail 512|1024|2048|4096` overrides the slider. A baked map replaces
-TRACKMAP4000 in free roam, on L4RA only, because that image covers that bundle.
+nothing is shipped. It is opt-in: the game shows the retail 512 maps unless
+`--map-detail 1024|2048|4096` asks for a bake. The detail setting does not change
+it. A baked map replaces TRACKMAP4000 in free roam, on L4RA only, because that
+image covers that bundle.
 
 Races use their own TRACKMAP at every detail level. `GLOBALB` TrackInfo gives
 each map a frame, and they differ widely: about 11 m per texel for L4RA events,
@@ -1626,10 +1683,32 @@ close-ups. Maps wider than `MB_RACE_MIN_EXTENT` (2000 m) are rebuilt when the
 race loads, in the same frame, keeping that map's colours, dim roads and bright
 route. Smaller maps are already as sharp as a baked one and stay as shipped.
 
+A bake has two stages. `map_bake_layers` reads the scene on the main thread, once
+per map frame and size. `map_bake_from_layers` then runs on a worker and touches
+nothing else, so it stays safe while the world streams. A race shows its retail
+image at once and swaps in the sharp map when the worker finishes; the texture
+upload happens on the main thread. Captures set `hud_set_map_sync` so that a
+`--shot` always shows the finished map.
+
+Finished maps are kept in `<game>/OpenUG2Cache/`, a directory of our own; no game
+file is ever written. A name holds the map, size, `MB_CACHE_VERSION` and a hash of
+the source TRACKMAP, so a stale file is never opened. Bump the version whenever
+the bake's output changes. A cached map needs neither the layers nor the bake.
+Deleting the directory is always safe, a read-only game folder only means baking
+again, and a damaged file is removed. `--no-map-cache` bakes every run.
+
 Routing-graph links bridge breaks in the road layer, because material names miss
 paved surfaces such as gravel lanes. A link is stroked only where no road mesh
 lies under it, so existing roads keep their shape. Thin seams between adjoining
 meshes are filled by size and width, which leaves junction islands alone.
+
+Baked maps use a deliberately crisp style: road edges come from the geometry and
+are antialiased over about a texel, with a thin dark casing, and land and sea are
+flat palette zones. A race route comes from the engine's racing line, clipped to
+the road; a race with no line falls back to the links that its map draws brightly.
+The 512 image never shapes a route edge. A bundle holds only its own roads while
+every map shows the whole city, so beyond the loaded links the retail strokes are
+used on their own.
 
 The retail image settles disagreements with the meshes. A road it draws with no
 mesh under it is added from the stroke, and a mesh stub with neither a retail
