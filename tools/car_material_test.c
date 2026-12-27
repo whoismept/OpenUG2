@@ -1217,6 +1217,30 @@ static void rim_orientation_test(void) {
     n2_free_scene(&s);
 }
 
+static void wide_body_test(void) {
+    printf("\n  Wide body\n");
+    const float p[6][3]={{-1,0,-1},{1,0,-1},{1,0,1},{-1,0,1},{0,.2f,0},{0,-.2f,0}};
+    const uint16_t idx[]={0,1,2,0,2,3};const uint32_t tex[]={0x12345678};const SubSpec sub[]={{6,0,0,0}};
+    static const char *const name[]={"TEST_KIT00_BODY_A","TEST_KIT00_FRONT_BUMPER_A","TEST_KIT00_REAR_BUMPER_A","TEST_KIT00_SKIRT_A",
+        "TEST_KIT00_DOOR_PANEL_RIGHT","TEST_KIT00_HOOD_A","TEST_KIT05_FRONT_BUMPER_A","TEST_KITW02_BODY_A","TEST_KITW02_DOOR_PANEL_RIGH","TEST_KITW03_BODY_A"};
+    Buf f;f.n=0;
+    for(int i=0;i<10;i++)object(&f,name[i],tex,1,NULL,0,sub,1,p,6,idx,6);
+    for(int wide=0;wide<2;wide++) {
+        N2CarConfig cfg={0};N2Scene s;int seen[10]={0};
+        if(wide){cfg.parts[N2_PART_WIDE]=3;cfg.parts[N2_PART_FRONT]=6;}
+        n2_load_car(f.b,f.n,&s,tex,1,&cfg);
+        for(int i=0;i<s.count;i++) {
+            char at[64];n2_car_mesh_name(f.b,s.meshes[i].car_source,s.meshes[i].car_source+n2_u32(f.b+s.meshes[i].car_source-4),at);
+            for(int k=0;k<10;k++)if(!strcmp(at,name[k]))seen[k]++;
+        }
+        static const int want[2][10]={{1,1,1,1,1,1,0,0,0,0},{0,0,0,0,0,1,0,1,1,0}};
+        chk(wide?"the wide body stands for body, bumpers, skirts and doors, and leaves the hood":"without one none is loaded",
+            !memcmp(seen,want[wide],sizeof seen));
+        if(wide)chk("a bumper bought before stays under it",n2_mod_assemble(NULL,f.b,f.n,&cfg,&s)==1);
+        n2_free_scene(&s);
+    }
+}
+
 static void rim_tier_test(void) {
     printf("\n  Aftermarket rim complete model selection\n");
     Buf f; f.n=0;
@@ -1242,6 +1266,20 @@ static void rim_tier_test(void) {
     }
     n2_free_scene(&s);
     chk("missing library remains an empty fallback",n2_rim_select_tier(&s)==0 && n2_rim_select_tier(NULL)==0);
+
+    static const char *const size[]={"BBS_STYLE01_15_23_A","BBS_STYLE01_17_25_A","BBS_STYLE01_19_25_A","BBS_STYLE01_20_26_A"};
+    static const struct {float tyre;const char *want;} pick[]={{.292f,"15_23"},{.317f,"19_25"},{.338f,"20_26"},{.429f,"20_26"}};
+    int right=1;
+    for(int k=0;k<4;k++) {
+        Buf lib;lib.n=0;char name[64]="";
+        for(int i=0;i<4;i++)object(&lib,size[i],tex,2,NULL,0,sub,2,p,6,idx,12);
+        n2_load_car(lib.b,lib.n,&s,tex,2,&cfg);
+        int n=n2_rim_select_size(lib.b,&s,pick[k].tyre);
+        if(n)n2_car_mesh_name(lib.b,s.meshes[0].car_source,s.meshes[0].car_source+n2_u32(lib.b+s.meshes[0].car_source-4),name);
+        right &= n==2 && strstr(name,pick[k].want)!=NULL;
+        n2_free_scene(&s);
+    }
+    chk("the tyre nearest the car's own decides the size, with its largest rim",right);
 }
 
 /* Car offset-slot TPK, literal-only JDLZ payload: exercise the same loader
@@ -1948,6 +1986,7 @@ int main(int argc,char **argv) {
     car_texture_alpha_test();
     driver_head_cutout_test();
     rim_tier_test();
+    wide_body_test();
     rim_orientation_test();
     car_mount_test();
     textureless_car_color_test();
