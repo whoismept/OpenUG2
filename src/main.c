@@ -61,6 +61,7 @@
 #include "garage.h"
 #include "camera.h"
 
+#include "sky_morph.h"
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
@@ -3944,6 +3945,7 @@ int main(int argc, char **argv) {
        1 = ordinary (fog-derived range, no vista), 2 = full (range + vista). */
     int tier = 1;   /* production default: ordinary. full is opt-in (M132-R2) */
     int sky_profile = N2_SKY_NIGHT;
+    int sky_profile_explicit = 0;
     const char *poseshot = NULL; /* --pose-shot PREFIX: freeze the production
                                     start pose and capture four yaws there */
     float posefrac = -1.0f;      /* --pose-frac F: seed the SAME first-safe
@@ -4112,6 +4114,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--daylight")) daylight = 1;
         else if (!strcmp(argv[i], "--sky") && i+1 < argc) {
             const char *s = argv[++i];
+            sky_profile_explicit = 1;
             sky_profile = n2_sky_profile_parse(s);
             if (sky_profile < 0) {
                 fprintf(stderr, "unknown --sky '%s' -- expected sunrise, sunset, or night\n", s);
@@ -7797,6 +7800,22 @@ int main(int argc, char **argv) {
        the ordinary opaque city batches. Print a note if a region genuinely
        has no SKYDOME mesh — the shader just falls back to the flat fog
        clear colour, which is correct but worth knowing about. */
+    RhiTexture sky_textures[3][2] = {{{0}}};
+    int sky_ready = !sky_profile_explicit && !capture_window && !tex_override_dir;
+    SkyMorph sky_morph;
+    sky_morph_reset(&sky_morph);
+    if (sky_ready && world.neighborhood.loc4) {
+        const uint32_t source[2] = {n2_sky_remap_key(N2_SKY_SUNRISE, 0x2414a01eu),
+                                    n2_sky_remap_key(N2_SKY_SUNRISE, 0x5fb8bcd1u)};
+        for (int p = 0; p < 3; p++) for (int part = 0; part < 2; part++) {
+            uint32_t key = n2_sky_remap_key(p, source[part]);
+            N2Tex tex = {0};
+            if (n2_load_car_tex_by_key(world.neighborhood.loc4, world.neighborhood.loc4len, key, &tex))
+                sky_textures[p][part] = upload_tpk_keyed(key, "LOC4DYNTEX", &tex);
+            free(tex.rgb); free(tex.alpha); free(tex.dxt);
+            if (!sky_textures[p][part].id) sky_ready = 0;
+        }
+    } else sky_ready = 0;
     N2Batch *skybatch = world2 ? active_resident->resources.sky : NULL;
     int nsky = world2 ? active_resident->resources.sky_count
                       : upload_cat_batches(&scene, N2_SKY, mtex, &skybatch, NULL);
@@ -8856,6 +8875,7 @@ int main(int argc, char **argv) {
                    carpos[0], carpos[1], carpos[2], speed);
         }
         if (pause_frame) frame_scale = 0;
+        if (sky_ready) sky_morph_step(&sky_morph, frame_scale / PHYS_TICKRATE);
 
 #ifdef OPENUG2_MENU
         if (frontend_open) {
@@ -12065,12 +12085,20 @@ int main(int argc, char **argv) {
             rp.p->uAlpha = 1.0f;
             ug2_vec3(rp.p->uColor, 1.0f, 1.0f, 1.0f);
             rp.p->uFogDensity = 0.0f;
+            float saved_sky_soft = rp.p->uSoft;
+            int saved_sky_sampler = rp.p->uHeadShadowMap[0];
+            if (sky_ready && sky_morph.moving) {
+                rp.p->uEmissiveTex = 2.0f;
+                rp.p->uSoft = sky_morph.elapsed / 15.0f;
+                rp.p->uHeadShadowMap[0] = 1;
+            }
             rhi_cmd_bind_pipeline(wpipe.sky_dome);
             /* Dome first. Exact classification means ordinary assets such as
                XB_SKYDOMEB and XB_FACTORYSKYLIGHT never enter this list. */
             for (int k = 0; k < nsky; k++) {
                 if (skybatch[k].texkey != sky_dome_key || !skybatch[k].tex.id) continue;
-                rhi_cmd_bind_texture(0, skybatch[k].tex);
+                rhi_cmd_bind_texture(0, sky_ready ? sky_textures[sky_morph.current][0] : skybatch[k].tex);
+                if (sky_ready && sky_morph.moving) rhi_cmd_bind_texture(1, sky_textures[sky_morph.previous][0]);
                 render_draw_batch(&skybatch[k]);
                 g_dbg.drawn++; skydraws++;
             }
@@ -12078,11 +12106,16 @@ int main(int argc, char **argv) {
             rhi_cmd_bind_pipeline(wpipe.sky_cap);
             for (int k = 0; k < nsky; k++) {
                 if (skybatch[k].texkey != sky_cap_key || !skybatch[k].tex.id) continue;
-                rhi_cmd_bind_texture(0, skybatch[k].tex);
+                rhi_cmd_bind_texture(0, sky_ready ? sky_textures[sky_morph.current][1] : skybatch[k].tex);
+                if (sky_ready && sky_morph.moving) rhi_cmd_bind_texture(1, sky_textures[sky_morph.previous][1]);
                 render_draw_batch(&skybatch[k]);
                 g_dbg.drawn++; skydraws++;
             }
             rp.p->uEmissiveTex = 0.0f;
+            rp.p->uSoft = saved_sky_soft;
+            rp.p->uHeadShadowMap[0] = saved_sky_sampler;
+            if (sky_ready && sky_morph.moving && headlight_shadows.map[0].id)
+                rhi_cmd_bind_texture(1, headlight_shadows.map[0]);
             rp.p->uFogDensity = g_dbg.fog_density;
             rp.p->uUseTex = 0.0f;
             ug2_copy(rp.p->uMVP, MVP, 16);   /* restore the real camera */
@@ -15336,6 +15369,8 @@ int main(int argc, char **argv) {
     shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
     shop_cancel();
     for(int t=TM_TEX_ROAD;t<TM_TEX_COUNT;t++)if(g_tm_tex[t].id)rhi_texture_destroy(g_tm_tex[t]);
+    for (int p = 0; p < 3; p++) for (int part = 0; part < 2; part++)
+        if (sky_textures[p][part].id) rhi_texture_destroy(sky_textures[p][part]);
     free(race_ai_source);g_dbg.race_ai_source=NULL;
     if(opponent_wheelmesh.vbo.id) {
         rhi_buffer_destroy(opponent_wheelmesh.vbo);
