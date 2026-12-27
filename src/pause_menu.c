@@ -9,7 +9,6 @@
 #include "pause_menu.h"
 #include "pause_menu_layout.h"
 #include "pause_menu_binding.h"
-#include "fe_sms.h"
 #include "gui_timing.h"
 #include "gui_view.h"
 #include "pause_screen.h"
@@ -24,34 +23,14 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS, PM_MAP, PM_SMS, PM_CREDITS, PM_TRAX } PmView;
+typedef enum { PM_NONE = 0, PM_PAUSE, PM_HUB, PM_LIST, PM_CONTROLS } PmView;
 typedef enum { PMK_NONE = 0, PMK_LEFT, PMK_RIGHT, PMK_UP, PMK_DOWN, PMK_ACCEPT, PMK_BACK, PMK_START, PMK_RESET } PmKey;
-
-typedef struct PausePageOps {
-    PmView view;
-    PsEvent event;
-    int (*entry)(PauseMenu *, const PauseContext *, PauseEntry *, int);
-    void (*reset)(PauseMenu *, int);
-    void (*enter)(PauseMenu *);
-    int (*bind)(PauseMenu *);
-    void (*sync)(PauseMenu *, float);
-    int (*raw)(PauseMenu *, const SDL_Event *);
-    void (*key)(PauseMenu *, PmKey);
-    void (*press)(PauseMenu *, float, float);
-    void (*release)(PauseMenu *, float, float);
-    void (*update)(PauseMenu *, float);
-    int (*paint)(PauseMenu *);
-    void (*overlay)(PauseMenu *);
-    int (*continue_visible)(const PauseMenu *);
-    const char *(*continue_label)(const PauseMenu *);
-} PausePageOps;
 
 #define PAUSE_HEADING_KEY 0x6C839FBEu      /* "Pause" */
 #define PAUSE_ROOT_NAME 0x8D7E0C53u        /* presentation group of UI_pause.fng */
 #define PAUSE_HINT_GUID 0x000E24A1u        /* hint group, never shown */
 
 struct PauseMenu {
-    const PausePageOps *page, *pages[2];
     PauseScreen ps;
     PauseContext ctx;            /* host-described situation, applied at the next open */
     int ctx_set;
@@ -89,12 +68,6 @@ struct PauseMenu {
     int capture_actions, capture_last_action;
     char status[256];
     char dlg_status[220];
-    Career *career;
-    const ShopCareer *message_data;
-    char message_path[512];
-    FeSms sms;
-    uint32_t message_hash[FE_SMS_MAX];
-    int sms_active;
     char caption_status[160];
 };
 
@@ -128,11 +101,7 @@ static void pause_switch_view(PauseMenu *p, PmView want, OmScreen scr) {
     p->view = want;
     p->view_screen = scr;
     if (!p->assets_open || !p->compatible) return;
-    const char *name = p->page && p->page->view == want ? NULL : pause_package_for(p, want, scr);
-    if (p->page && p->page->view == want) {
-        p->visual = p->page->bind(p);
-        return;
-    }
+    const char *name = pause_package_for(p, want, scr);
     if (!name) return;
     int ok = gv_screen_load(&p->scr, &p->assets, name);
     if (ok) {
@@ -198,11 +167,6 @@ static void pause_entries_to_view(PauseMenu *p, GvEntry out[PE_MAX]) {
 
 /* Applies the state machines to the authored objects and advances the scenes. */
 static void pause_views_update(PauseMenu *p, float ms) {
-    if (p->page) {
-        if (p->view != p->page->view) pause_switch_view(p, p->page->view, OM_SCREEN_CLOSED);
-        if (p->page && p->page->sync) p->page->sync(p, ms);
-        return;
-    }
     PmView want = !om_is_open(&p->options) ? PM_PAUSE : om_screen(&p->options) == OM_SCREEN_HUB ? PM_HUB :
                   om_screen(&p->options) == OM_SCREEN_CONTROLS ? PM_CONTROLS : PM_LIST;
     OmScreen scr = want == PM_PAUSE ? OM_SCREEN_CLOSED : om_screen(&p->options);
@@ -299,21 +263,11 @@ static void pause_start_pause_screen(PauseMenu *p) {
     PauseContext c;
     if (p->ctx_set) c = p->ctx; else pe_context_default(&c);
     c.options_ok = c.options_ok && p->options_enabled;       /* the Options entry needs the settings the host lends */
-    PauseEntry entries[PE_MAX];
-    int n = pe_build(&c, entries), changed = 0;
-    for (int i = 0; i < 2; i++)
-        if (p->pages[i] && p->pages[i]->entry) {
-            int next = p->pages[i]->entry(p, &c, entries, n);
-            changed |= next != n; n = next;
-        }
-    if (changed) ps_open_entries(&p->ps, &c, entries, n);
-    else ps_open(&p->ps, &c);
+    ps_open(&p->ps, &c);
 }
 
 void pause_menu_open(PauseMenu *p) {
     if (!p) return;
-    p->page = NULL;
-    for (int i = 0; i < 2; i++) if (p->pages[i] && p->pages[i]->reset) p->pages[i]->reset(p, 0);
     p->front = 0;
     om_close(&p->options);
     om_reset_session(&p->options);
@@ -334,8 +288,6 @@ void pause_menu_open(PauseMenu *p) {
 }
 int pause_menu_open_options(PauseMenu *p) {
     if (!p || !p->options_enabled) return 0;
-    p->page = NULL;
-    for (int i = 0; i < 2; i++) if (p->pages[i] && p->pages[i]->reset) p->pages[i]->reset(p, 1);
     om_close(&p->options);
     om_reset_session(&p->options);
     OmConfig cfg;
@@ -460,47 +412,7 @@ static void pause_pill_clear(PauseMenu *p) {
     p->pill_hover = -1;
     if (p->pill_initialized) { ug_anim_stop(&p->pill_pulse); ug_anim_stop(&p->pill_glow); }
 }
-static const PausePageOps pause_sms_ops;
-void pause_menu_set_messages(PauseMenu *p, Career *career, const ShopCareer *data, const char *path) {
-    if (!p) return;
-    p->pages[0] = &pause_sms_ops;
-    p->career = career; p->message_data = data;
-    snprintf(p->message_path, sizeof p->message_path, "%s", path ? path : "");
-}
-static void pause_open_messages(PauseMenu *p) {
-    if (!p->career || !p->message_data) return;
-    FeSmsItem *items = calloc(FE_SMS_MAX, sizeof *items);
-    if (!items) { pause_start_pause_screen(p); return; }
-    int n = 0;
-    for (int k = 0; k < p->career->nowned && n < FE_SMS_MAX; k++) {
-        unsigned hash; int end = 0;
-        if (sscanf(p->career->owned[k], "SMS/%8x%n", &hash, &end) != 1 || p->career->owned[k][end]) continue;
-        for (int i = 0; i < p->message_data->nsms; i++) {
-            if (p->message_data->sms[i].hash != hash) continue;
-            if (!fe_sms_build(p->message_data, &p->assets.strings, &i, 1, items + n, 1)) break;
-            items[n].unread = !career_message_has(p->career, hash, 1);
-            p->message_hash[n++] = hash; break;
-        }
-    }
-    fe_sms_open_list(&p->sms, items, n); free(items);
-    p->sms_active = 1; p->page = &pause_sms_ops;
-}
-static void pause_message_read(PauseMenu *p) {
-    if (!p->sms.n) return;
-    uint32_t hash = p->message_hash[p->sms.sel];
-    if (career_message_has(p->career, hash, 1)) { fe_sms_open(&p->sms); return; }
-    Career before = *p->career;
-    if (!career_message_read(p->career, hash) ||
-        (p->message_path[0] && !career_save(p->career, p->message_path))) {
-        *p->career = before;
-        snprintf(p->status, sizeof p->status, "Message read state could not be saved");
-        fprintf(stderr, "pause: %s\n", p->status); return;
-    }
-    fe_sms_open(&p->sms);
-}
-
 static void pause_key(PauseMenu *p, PmKey k) {
-    if (p->page && p->open && k != PMK_NONE) { if (p->page->key) p->page->key(p, k); return; }
     if (!p->open || k == PMK_NONE) return;
     if (om_is_open(&p->options)) { om_input(&p->options, om_of(k)); return; }
     PsInput in = ps_of(k);
@@ -516,25 +428,16 @@ static UgRect pause_button_bounds(const PauseMenu *p, int region) {
     return r;
 }
 static int pause_pills_visible(const PauseMenu *p) {
-    return !p->front && (p->view == PM_PAUSE || p->page || om_is_open(&p->options)) && !pause_menu_dialog_open(p);
-}
-static int pause_continue_visible(const PauseMenu *p) {
-    return p->view == PM_PAUSE || (p->page && p->page->continue_visible && p->page->continue_visible(p));
+    return !p->front && (p->view == PM_PAUSE || om_is_open(&p->options)) && !pause_menu_dialog_open(p);
 }
 static void pause_pointer_press(PauseMenu *p, float x, float y) {
     if (!p->open) return;
     p->press_pill = 0;
-    if (p->view != PM_PAUSE && pause_pills_visible(p)) {
-        if (ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) {
-            if (om_controls_capturing(&p->options)) om_key_down(&p->options, SDL_SCANCODE_ESCAPE);
-            else pause_key(p, PMK_BACK);
-            p->press_pill = 1; return;
-        }
-        if (pause_continue_visible(p) && ug_rect_hit(pause_button_bounds(p, PAUSE_CONTINUE), x, y)) {
-            pause_key(p, PMK_ACCEPT); p->press_pill = 1; return;
-        }
+    if (om_is_open(&p->options) && pause_pills_visible(p) && ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) {
+        if (om_controls_capturing(&p->options)) om_key_down(&p->options, SDL_SCANCODE_ESCAPE);
+        else pause_key(p, PMK_BACK);
+        p->press_pill = 1; return;
     }
-    if (p->page) { if (p->page->press) p->page->press(p, x, y); return; }
     if (x < 0 || x >= 640 || y < 0 || y >= 480) return;
     if (om_is_open(&p->options)) { om_pointer_click(&p->options, x - 320, y - 240); return; }
     if (p->ps.exiting) return;
@@ -549,10 +452,8 @@ static void pause_pointer_release(PauseMenu *p, float x, float y) {
     int pill = p->press_pill;
     p->press_pill = 0;
     if (om_is_open(&p->options) || pill) return;
-    if (p->page) { if (p->page->release) p->page->release(p, x, y); return; }
     ps_pointer_release(&p->ps, x - 320, y - 240);
 }
-
 /* Complete primary click at a window point (press and release together). */
 void pause_menu_pointer(PauseMenu *p, float px, float py, int w, int h) {
     if (!pause_menu_is_open(p) || w <= 0 || h <= 0) return;
@@ -567,7 +468,7 @@ static void pause_pill_hover(PauseMenu *p, float x, float y) {
     int hover = -1;
     if (pause_pills_visible(p)) {
         if (ug_rect_hit(pause_button_bounds(p, PAUSE_BACK), x, y)) hover = 0;
-        else if (pause_continue_visible(p) && ug_rect_hit(pause_button_bounds(p, PAUSE_CONTINUE), x, y)) hover = 1;
+        else if (p->view == PM_PAUSE && ug_rect_hit(pause_button_bounds(p, PAUSE_CONTINUE), x, y)) hover = 1;
     }
     if (hover == p->pill_hover) return;
     p->pill_hover = hover;
@@ -577,7 +478,6 @@ static void pause_pill_hover(PauseMenu *p, float x, float y) {
 
 void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win) {
     if (!pause_menu_is_open(p)) return;
-    if (p->page && p->page->raw && p->page->raw(p, e)) return;
     PmKey k = PMK_NONE;
     if (e->type == SDL_KEYDOWN && !e->key.repeat && om_controls_capturing(&p->options)) {
         om_key_down(&p->options, (int)e->key.keysym.scancode);     /* a capture takes the raw key: Escape cancels */
@@ -609,8 +509,8 @@ void pause_menu_event(PauseMenu *p, const SDL_Event *e, SDL_Window *win) {
     } else if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_RIGHT) k = PMK_BACK;
     else if (e->type == SDL_MOUSEWHEEL && e->wheel.y) {
         if (om_is_open(&p->options) && om_screen(&p->options) != OM_SCREEN_HUB) return;   /* list wheel: unspecified (SPEC_GUI 11.2) */
-        int positive=(e->wheel.y>0)!=(e->wheel.direction==SDL_MOUSEWHEEL_FLIPPED);
-        k=positive?PMK_LEFT:PMK_RIGHT;
+        int d = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
+        k = d > 0 ? PMK_LEFT : PMK_RIGHT;
     } else if ((e->type == SDL_MOUSEBUTTONDOWN || e->type == SDL_MOUSEBUTTONUP) && e->button.button == SDL_BUTTON_LEFT && win) {
         int w, h;
         SDL_GetWindowSize(win, &w, &h);
@@ -661,10 +561,6 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
     p->ui.time_ms = p->ui_ms;
     if (p->pill_initialized) { ug_anim_update(&p->pill_pulse, ms); ug_anim_update(&p->pill_glow, ms); }
     FeAction a = FE_ACTION_NONE;
-    if (p->page) {
-        if (p->page->update) p->page->update(p, ms);
-        return a;
-    }
     if (om_is_open(&p->options) || p->options.nevents) {
         if (p->cx && om_controls_capturing(&p->options)) {          /* a joystick capture reads the device each frame */
             int pad = p->options.cm.dev[p->options.cm.cur].pad;
@@ -689,11 +585,6 @@ FeAction pause_menu_update(PauseMenu *p, float seconds) {
         ps_update(&p->ps, seconds);
         PsEvent e;
         while ((e = ps_poll(&p->ps)) != PS_EV_NONE) {
-            int handled = 0;
-            for (int i = 0; i < 2; i++) if (p->pages[i] && p->pages[i]->event == e) {
-                p->pages[i]->enter(p); handled = 1; break;
-            }
-            if (handled) continue;
             if (e == PS_EV_OPTIONS) {                                    /* exit-complete: switch to the options hub */
                 if (p->options_enabled) pause_open_hub(p);
                 else pause_start_pause_screen(p);                        /* cannot happen: the entry needs the settings */
@@ -755,13 +646,13 @@ static void pause_draw_pills(PauseMenu *p) {
     if (!pause_pills_visible(p) || !p->scr.loaded) return;
     float alpha = p->view == PM_PAUSE && p->pause_root >= 0 ? p->scr.scene.nodes[p->pause_root].wcolor.a / 255.0f : 1.0f;
     for (int k = 0; k < 2; k++) {
-        if (k && !pause_continue_visible(p)) continue;
+        if (k && p->view != PM_PAUSE) continue;
         UgRect r = pause_button_bounds(p, k ? PAUSE_CONTINUE : PAUSE_BACK);
         UgColor tint = k == p->pill_hover ? ug_anim_color(&p->pill_pulse) : UG_RGBA(255, 255, 255, 150);
         if (k == p->pill_hover) ug_kit_pill_glow(&p->canvas, r, ug_color_alpha(ug_anim_color(&p->pill_glow), alpha));
         ug_kit_pill_pc(&p->canvas, r, ug_color_alpha(tint, alpha));
         UgRect label = p->view == PM_PAUSE ? pause_menu_label_ink(k) : (UgRect){r.x+8,r.y+4,r.w-16,r.h-8};
-        native_text(p, k ? (p->page && p->page->continue_label ? p->page->continue_label(p) : "Continue") : "Back", label, .45f,
+        native_text(p, k ? "Continue" : "Back", label, .45f,
                     ug_color_alpha(k == p->pill_hover ? UG_ACCENT : UG_WHITE, alpha), UG_J_CENTER);
     }
 }
@@ -779,16 +670,12 @@ static void pause_compose(PauseMenu *p) {
         cv->visual_status = UG_VIS_UNAVAILABLE;
         return;
     }
-    if (p->page && p->page->paint && !p->page->paint(p)) {
-        p->visual=0;ug_cv_clear(cv);cv->visual_status=UG_VIS_UNAVAILABLE;return;
-    }
     if (p->dlg_loaded && pause_current_dialog(p) && !gv_screen_draw(&p->dlg_v.scr, &p->ui, cv)) {
         snprintf(p->dlg_status, sizeof p->dlg_status, "%s", p->dlg_v.scr.status);
         fprintf(stderr, "pause: %s\n", p->dlg_status);
     }
     ug_cv_translate(cv, -320, -240);
     pause_draw_pills(p);
-    if (p->page && p->page->overlay) p->page->overlay(p);
 }
 
 void pause_menu_draw(PauseMenu *p, int width, int height) {
@@ -877,54 +764,3 @@ int pause_menu_draw_reference(PauseMenu *p, int width, int height, float elapsed
     pause_menu_draw(p, width, height);
     return pause_menu_visual_available(p) && (!pause_menu_dialog_open(p) || pause_menu_dialog_visual_available(p));
 }
-
-
-static int pause_sms_entry(PauseMenu *p,const PauseContext *c,PauseEntry *e,int n) {
-    if (p->career && p->message_data && p->message_data->nsms && c->mode==PE_MODE_CAREER && !c->race && n>0 && n<PE_MAX) {
-        memmove(e+2,e+1,(size_t)(n-1)*sizeof e[0]);
-        e[1]=(PauseEntry){PE_SMS,PE_ACT_OPEN_SMS,0,0x62AA0DF6u,0,"INGAME_ICON_EXPLORE","Messages",0,0};n++;
-    }
-    return n;
-}
-static void pause_sms_reset(PauseMenu *p,int front) { (void)front;p->sms_active=0; }
-static int pause_sms_bind(PauseMenu *p) {
-    int ok=fe_sms_bind(&p->sms,&p->scr,&p->assets);
-    if(ok)fe_sms_sync(&p->sms,&p->scr);
-    else { snprintf(p->status,sizeof p->status,"%s",p->scr.status);fprintf(stderr,"pause: %s; screen not drawn (no native fallback)\n",p->status); }
-    return ok;
-}
-static void pause_sms_sync(PauseMenu *p,float ms) {
-    if(p->visual && p->scr.loaded) { gv_screen_update(&p->scr,ms);fe_sms_sync(&p->sms,&p->scr); }
-    pause_sync_dialog(p,ms);
-}
-static void pause_sms_key(PauseMenu *p,PmKey k) {
-    if (k == PMK_BACK || k == PMK_START) {
-        if (fe_sms_showing(&p->sms)) fe_sms_close(&p->sms);
-        else { p->sms_active=0;p->page=NULL;pause_start_pause_screen(p); }
-    } else if (!fe_sms_showing(&p->sms)) {
-        if (k == PMK_UP || k == PMK_LEFT) fe_sms_select(&p->sms, -1);
-        else if (k == PMK_DOWN || k == PMK_RIGHT) fe_sms_select(&p->sms, 1);
-        else if (k == PMK_ACCEPT) pause_message_read(p);
-    }
-}
-static void pause_sms_update(PauseMenu *p,float ms) { pause_views_update(p,ms); }
-static int pause_sms_continue(const PauseMenu *p) { return p->sms.n && !fe_sms_showing(&p->sms); }
-static const char *pause_sms_label(const PauseMenu *p) { (void)p;return "Read Message"; }
-static void pause_sms_overlay(PauseMenu *p) {
-    UgCanvas *cv=&p->canvas;
-    if (fe_sms_showing(&p->sms)) {
-        const FeSmsItem *m = fe_sms_text(&p->sms);
-        float scale = .6f, w, h;
-        do { ug_text_measure(m->body, scale, 500 / scale, 2, UG_GLYPHS_KEYS, &w, &h);
-             if (h <= 235 || scale <= .15f) break;
-             scale -= .01f;
-        } while (1);
-        ug_text_draw(cv, m->subject, 65, 92, .7f, UG_ACCENT, 0, 500 / .7f, 2, UG_GLYPHS_KEYS);
-        ug_text_draw(cv, m->body, 65, 130, scale, UG_WHITE, 0, 500 / scale, 2, UG_GLYPHS_KEYS);
-    }
-}
-static const PausePageOps pause_sms_ops = {
-    .view=PM_SMS,.event=PS_EV_SMS,.entry=pause_sms_entry,.reset=pause_sms_reset,
-    .enter=pause_open_messages,.bind=pause_sms_bind,.sync=pause_sms_sync,.key=pause_sms_key,
-    .update=pause_sms_update,.overlay=pause_sms_overlay,.continue_visible=pause_sms_continue,.continue_label=pause_sms_label
-};

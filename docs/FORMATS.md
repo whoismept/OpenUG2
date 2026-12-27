@@ -1141,6 +1141,25 @@ the first picked colour, green for the second, blue for the third, times alpha.
 A car's `0x34600` record names its two factory paints at `+0x84C` and
 `+0x850`: the 350Z's first is a burnt orange, the Supra's white, the RX-8's red.
 
+### `0x34A1B`, `0x34A16`, `0x34A17` — timed drives, showcases, messages (`GLOBALB.BUN`)
+
+In the career container `0x80034A10`, with names as offsets into its string pool
+`0x34A1D`. Read by `src/challenge.h`, whose comment gives every field used.
+
+- `0x34A1B`, 28 records of 24 bytes: name, start trigger, stage, what opens it
+  (0 races won in the stage, 2 outruns), how many, message name hash, destination
+  hash, seconds, type (1 unique visual part, 2 unique performance part,
+  4 showcase) and up to three part price groups to choose from.
+- `0x34A16`, 30 records of 64 bytes: a showcase's own name, stage, bank reward
+  (500 in all), title key `MAGAZINE_SETUP_*` (its texts are the keys with
+  `_TITLE` and `_BODY`), place trigger, 3 for a magazine or 4 for a DVD, and for
+  a DVD the stars the car needs.
+- `0x34A17`, 167 records of 20 bytes: message name (texts `<name>_SUBJECT` and
+  `<name>_BODY`), condition kind and parameters, sender's language key.
+
+Start triggers and places are type 13 records of `PathsFreeRoam.bin`; a shop's
+own trigger, type 14, is named `TRIGGER_` and the shop's name of `0x34A12`.
+
 ### `0x30220` — preset cars (`GLOBALB.BUN`)
 
 32 records of 824 bytes: `+8` char[32] car folder, `+40` char[32] preset name

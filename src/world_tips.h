@@ -1,21 +1,21 @@
 #ifndef OPENUG2_WORLD_TIPS_H
 #define OPENUG2_WORLD_TIPS_H
-#include "career_messages.h"
+#include "challenge.h"
 #include "asset_chunks.h"
 #include <limits.h>
 #include <math.h>
 
-#define WORLD_TIP_ZONES SHOP_CAREER_SMS
+#define WORLD_TIP_ZONES CAREER_MESSAGES
 typedef struct { uint32_t hash; float cx, cy, poly[4][2]; } WorldTipZone;
 typedef struct { WorldTipZone zone[WORLD_TIP_ZONES]; int nzone; } WorldTips;
 
-static int world_tip_sms(const ShopCareer *data, uint32_t hash) {
+static int world_tip_sms(const ChallengeData *data, uint32_t hash) {
     if (!data || !hash) return -1;
     for (int i = 0; i < data->nsms; i++)
-        if (data->sms[i].kind == 9 && data->sms[i].trigger == 15 && data->sms[i].arg == hash) return i;
+        if (data->sms[i].sms_class == 9 && data->sms[i].kind == 15 && data->sms[i].after == hash) return i;
     return -1;
 }
-typedef struct { WorldTips *tips; const ShopCareer *data; int found; } WorldTipParse;
+typedef struct { WorldTips *tips; const ChallengeData *data; int found; } WorldTipParse;
 static int world_tip_chunk(const unsigned char *d, uint32_t tag, long beg, long end, void *ctx) {
     WorldTipParse *p = ctx;
     if (tag != 0x3414au) return (tag >> 28) == 8;
@@ -45,7 +45,7 @@ static int world_tip_chunk(const unsigned char *d, uint32_t tag, long beg, long 
     }
     return 0;
 }
-static int world_tips_parse(WorldTips *tips, const ShopCareer *data, const unsigned char *buf, long len) {
+static int world_tips_parse(WorldTips *tips, const ChallengeData *data, const unsigned char *buf, long len) {
     if (!tips) return 0;
     memset(tips, 0, sizeof *tips);
     if (!data || !buf || len <= 0) return 0;
@@ -63,25 +63,25 @@ static int world_tip_contains(const WorldTipZone *z, float x, float y) {
     }
     return inside;
 }
-static int world_tip_nearest(const WorldTips *tips, const ShopCareer *data, const Career *career, const float car[3]) {
+static int world_tip_nearest(const WorldTips *tips, const ChallengeData *data, const Career *career, const float car[3]) {
     if (!tips || !data || !career || !car || !isfinite(car[0]) || !isfinite(car[1])) return -1;
     float best = 200.0f * 200.0f; int found = -1;
     for (int i = 0; i < tips->nzone; i++) {
         const WorldTipZone *z = &tips->zone[i]; int m = world_tip_sms(data, z->hash);
-        if (m < 0 || career_message_has(career, data->sms[m].hash, 0)) continue;
+        if (m < 0 || career_flag(career, "SMS", data->sms[m].hash)) continue;
         float dx = z->cx-car[0], dy = z->cy-car[1], d = dx*dx+dy*dy;
         if (d < best) { best = d; found = i; }
     }
     return found;
 }
-static int world_tip_collect(const WorldTips *tips, const ShopCareer *data, Career *career, float x, float y) {
+static int world_tip_collect(const WorldTips *tips, const ChallengeData *data, Career *career, float x, float y) {
     if (!tips || !data || !career || !isfinite(x) || !isfinite(y)) return -1;
     for (int i = 0; i < tips->nzone; i++) {
         const WorldTipZone *z = &tips->zone[i]; int m = world_tip_sms(data, z->hash);
-        if (m < 0 || career_message_has(career, data->sms[m].hash, 0) || !world_tip_contains(z, x, y)) continue;
+        if (m < 0 || career_flag(career, "SMS", data->sms[m].hash) || !world_tip_contains(z, x, y)) continue;
         int64_t reward = data->sms[m].reward;
         if ((reward > 0 && career->money > INT64_MAX-reward) || (reward < 0 && career->money < -reward)) return -1;
-        if (!career_message_receive(career, data->sms[m].hash)) return -1;
+        if (!career_flag_set(career, "SMS", data->sms[m].hash)) return -1;
         career->money += reward; return m;
     }
     return -1;

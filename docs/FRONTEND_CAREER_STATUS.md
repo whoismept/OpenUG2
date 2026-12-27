@@ -225,8 +225,20 @@ starts in free roam as before; captures skip the front end unless `--menu N`
 (0 title, 1 main menu, 2 career) asks for a screen, and `--menu-keys` then
 presses l / r / u / d / e(nter) / b(ack), one every 10 frames.
 
-Still open: the rest of the opening (the airport start, Rachel's messages, the
-garage and the first races as authored events), profiles, and the
+Messages from Rachel and the shops arrive while driving about: an envelope lights
+beside the phone at the top left, and Read SMS (Tab) opens the newest unread one
+in `UI_EngageMessageDialog`, or the list of them all in `UI_SMS_Mailbox`. Some
+tell of a star on the map (PROVENANCE CAR-08): stopping there and pressing Enter
+Race brings a call that gives so much time to reach a photographer, for a
+magazine cover and $500, or a shop, for one of its unique parts. Late, the drive
+can be tried again. Unique parts are locked everywhere else in the career.
+
+From the second stage on a sponsor is chosen on `UI_RewardsSponsor`: it pays on
+signing and for URL wins, and picks three of the stage's sponsor races
+(PROVENANCE CAR-12).
+
+Still open: the rest of the opening (the airport start, the garage and the
+first races as authored events), taking the cover's photo, DVD covers, profiles, and the
 retail front-end music and camera animation.
 
 `GAME_FLOW` remains a gameplay research reference. Its reported event inventories

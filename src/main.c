@@ -36,7 +36,6 @@
 #include "drive_presentation.h"
 #include "tire_marks.h"
 #include "tire_marks_drive.h"
-#include "host_career_start.h"
 #include "ai.h"
 #include "audio.h"
 #include "resource.h"
@@ -54,6 +53,7 @@
 #include "main_menu.h"
 #include "lap_records.h"
 #include "tournament.h"
+#include "challenge.h"
 #include "shop_cam.h"
 #include "pause_menu_layout.h"
 #include "garage.h"
@@ -62,7 +62,6 @@
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
-#include "world_tips.h"
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
@@ -149,11 +148,16 @@ static int shop_event_won(uint32_t hash, void *ctx) {
     char key[24]; snprintf(key, sizeof key, "CEV/%08x", hash);
     return career_owns((const Career *)ctx, key);
 }
+static ChallengeData g_chal; static int g_chal_read;   /* the career's sponsors, timed drives and messages */
 static ShopProgress shop_progress_of(const Career *career) {
     ShopProgress g; memset(&g, 0, sizeof g);
     for (int t = 0; t < 8; t++) g.found[t] = -1;
     for (int i = 0; career && i < career->nowned; i++) {
         int type, stage;
+        unsigned hash;
+        if (sscanf(career->owned[i], "SPONSOR/%d/%8x", &stage, &hash) == 2 && stage >= 0 && stage < 8)
+            for (int k = 0; k < g_chal.nsponsor; k++) if (g_chal.sponsor[k].hash == hash && g_chal.sponsor[k].stage == stage)
+                g.signed_on[stage] = shop_sponsor_events(&g_career_data, stage, g_chal.sponsor[k].mode, g.sponsor_ev[stage]);
         if (sscanf(career->owned[i], "FOUND/%d/%d", &type, &stage) == 2 && type >= 0 && type < 8 && stage > g.found[type]) g.found[type] = stage;
     }
     shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
@@ -176,12 +180,36 @@ static int g_career_race_ev = -1;   /* the career event being raced, or -1 */
 static Tournament g_tour;           /* its standings when it runs over several races (URL) */
 static char g_tour_notice[64];
 static unsigned char *g_marker_data[8]; static long g_marker_len[8]; static int g_markers_loaded;
+/* Rachel's messages and the timed drives (challenge.h, CAR-08). Career keys: OUTRUN/<stage>/<won>, OUTLOST/<lost>,
+   CHAL/<name hash> a drive done, SMS/<name hash> a message received, READ/<name hash> read. */
+static int g_star_n, g_star[CHALLENGES]; static float g_star_pos[CHALLENGES][3];
+static int g_star_near = -1, g_star_call = -1;   /* the star within reach; the one whose call is on the screen */
+static int g_run = -1, g_run_retry, g_unique_menu = -1;   /* the drive on; its failure being asked about; the reward being chosen */
+static int g_sponsor_ask = 1, g_sponsor_pick = -1;          /* look for a stage without a sponsor; the one being signed */
+static int g_unique_open = -1, g_roam_mail;                 /* the reward to open a menu for; free roam, where messages can be read */
+static float g_run_left, g_run_far, g_run_goal[3], g_roam_seconds;   /* seconds left, metres at the start, the place to reach */
+#define CHALLENGE_REACH_M 12.0f   /* within the authored square of the place, and the car's own length */
+static char g_mail_notice[96]; static Uint32 g_mail_notice_until;
+static ShopMail g_mail[CAREER_MESSAGES]; static uint32_t g_mail_hash[CAREER_MESSAGES]; static int g_mail_n;
+static char g_mail_from[CAREER_MESSAGES][64], g_mail_subject[CAREER_MESSAGES][96], g_mail_body[CAREER_MESSAGES][900];
+static int career_flag(const Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_owns(c, k); }
+static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_grant(c, k); }
+#include "world_tips.h"
+static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
+    int stage, n, lost = 0; memset(out, 0, 8 * sizeof *out);
+    for (int i = 0; c && i < c->nowned; i++) {
+        if (sscanf(c->owned[i], "OUTRUN/%d/%d", &stage, &n) == 2 && stage >= 0 && stage < 8) out[stage] = n;
+        else if (sscanf(c->owned[i], "OUTLOST/%d", &n) == 1) lost = n;
+    }
+    return lost;
+}
 static void career_offers_update(const char *dataroot, const Career *career, const World *world, const char *track) {
     if (!g_offer_dirty) return;
     if (!g_career_home[0] && track) snprintf(g_career_home, sizeof g_career_home, "%s", track);
     if (track && strcmp(track, g_career_home)) { g_offer_n = 0; return; }   /* offers live in the free-roam city only */
     g_offer_dirty = 0; g_offer_n = 0;
     if (!g_career_data_ok || !career) return;
+    if (!g_chal_read) { g_chal_read = 1; if (!challenge_read(g_gdata, g_glen, &g_chal)) printf("Career: no timed drives in the data\n"); }
     if (!g_markers_loaded) {
         g_markers_loaded = 1;
         static const char *const reg[8] = { "L4RA", "L4RB", "L4RC", "L4RD", "L4RF", "L4RG", "L4RH", "L4RR" };
@@ -213,17 +241,218 @@ static void career_offers_update(const char *dataroot, const Career *career, con
         memcpy(g_offer_road[g_offer_n], road, sizeof road);
         memcpy(g_offer_pos[g_offer_n], pos, sizeof pos); g_offer_n++;
     }
-    printf("Career: stage %d, %d races offered\n", g.stage, g_offer_n);
+    int outruns[8]; career_outruns(career, outruns); g_star_n = 0;
+    for (int i = 0; i < g_chal.n; i++) {   /* a star for every drive that has opened and is not done */
+        float road[2];
+        if (!challenge_open(&g_chal.c[i], &g, outruns) || career_flag(career, "CHAL", g_chal.c[i].hash) ||
+            !shop_event_place(g_place_data, g_place_len, g_chal.c[i].start, g_star_pos[g_star_n], road)) continue;
+        g_star[g_star_n++] = i;
+    }
+    printf("Career: stage %d, %d races offered, %d stars\n", g.stage, g_offer_n, g_star_n);
 }
-static const char *career_mode_icon(const ShopCareerEvent *x) {
-    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
-    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
-    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
+static void career_count(Career *c, const char *prefix) {   /* PREFIX/n becomes PREFIX/n+1 */
+    char k[CAREER_KEY]; size_t len = strlen(prefix); int n = 0;
+    for (int i = 0; i < c->nowned; i++) if (!strncmp(c->owned[i], prefix, len) && c->owned[i][len] == '/') {
+        n = atoi(c->owned[i] + len + 1); snprintf(k, sizeof k, "%s", c->owned[i]); career_revoke(c, k); break; }
+    snprintf(k, sizeof k, "%.30s/%d", prefix, n + 1); career_grant(c, k);
+}
+/* An outrun is over: its bank won, or as much of it as there is lost. Returns the change. */
+static int career_outrun_result(Career *c, int won) {
+    ShopProgress g = shop_progress_of(c); int bank = g_chal_read && g_chal.n ? g_chal.outrun_bank[g.stage] : 100;
+    if (bank < 0) bank = 0;
+    char k[24]; snprintf(k, sizeof k, "OUTRUN/%d", g.stage);
+    career_count(c, won ? k : "OUTLOST");
+    if (!won) bank = c->money < bank ? -(int)c->money : -bank;
+    c->money += bank;
+    g_offer_dirty = 1;
+    return bank;
+}
+static ShopProgress g_sms_progress; static int g_sms_outruns[8], g_unread;   /* as of the last look, once a second */
+static int career_sms_done(uint32_t hash, void *ctx) {   /* an event won, a drive opened, or a step of the opening behind us */
+    const Career *c = ctx;
+    if (shop_event_won(hash, ctx)) return 1;
+    for (int i = 0; i < g_chal.n; i++) if (g_chal.c[i].sms == hash) return challenge_open(&g_chal.c[i], &g_sms_progress, g_sms_outruns);
+    if (career_on_loan(c)) return 0;
+    for (int i = 0; i < g_career_data.nev; i++) if (g_career_data.ev[i].hash == hash) return g_career_data.ev[i].stage == 0;
+    return hash == shop_hash("CRIB_1");
+}
+static int career_unread(const Career *c) {   /* messages not read yet */
+    int n = 0; unsigned h;
+    for (int i = 0; c && i < c->nowned; i++) if (sscanf(c->owned[i], "SMS/%8x", &h) == 1 && !career_flag(c, "READ", h)) n++;
+    return n;
+}
+/* Take in the messages that are due. Returns how many came. */
+static int career_messages_update(Career *c) {
+    if (!g_chal_read || !g_chal.n) return 0;
+    g_sms_progress = shop_progress_of(c); int lost = career_outruns(c, g_sms_outruns), won = 0, came = 0;
+    for (int s = 0; s < 8; s++) won += g_sms_outruns[s];
+    for (int i = 0; i < g_chal.nsms; i++) {
+        const CareerMessage *m = &g_chal.sms[i];
+        if (career_flag(c, "SMS", m->hash)) continue;
+        /* the lot calls for Rachel's car while it is borrowed; her garage is not in OpenUG2; the X marks come with a sponsor */
+        int due = !strcmp(m->name, "SMS_LOC_GO_TO_CAR_LOT_NOW") ? career_on_loan(c) && g_roam_seconds > 20.0f
+                : !strcmp(m->name, "SMS_LOC_GO_TO_GARAGE") ? 0
+                : !strcmp(m->name, "SMS_LOC_X_SPONSOR") ? g_sms_progress.signed_on[2] != 0
+                : message_due(m, &g_sms_progress, career_sms_done, c, g_roam_seconds, won, lost);
+        if (due && career_flag_set(c, "SMS", m->hash)) { came++; printf("Career: message %s\n", m->name); }
+    }
+    g_unread = career_unread(c);
+    return came;
+}
+static uint32_t text_key_more(uint32_t key, const char *more) { for (; *more; more++) key = key * 33u + (unsigned char)*more; return key; }
+static const char *challenge_reward_name(const ShopUi *ui, int group) {
+    static const struct { int group; const char *name; } n[] = { {11,"Hoods"}, {12,"Spoilers"}, {13,"Rims"}, {22,"Wide Body Kits"}, {62,"Vinyls"} };
+    (void)ui;
+    for (int i = 0; i < (int)(sizeof n / sizeof *n); i++) if (n[i].group == group) return n[i].name;
+    return "Parts";
+}
+/* The texts of one message; those of the drives share a few general ones. */
+static void career_mail_text(const ShopUi *ui, const CareerMessage *m, char *from, size_t nfrom, char *subject, size_t nsubject, char *body, size_t nbody) {
+    const Challenge *c = NULL; char key[64], word[64] = "";
+    for (int i = 0; i < g_chal.n; i++) if (g_chal.c[i].sms == m->hash) c = &g_chal.c[i];
+    challenge_fill(shop_ui_text(ui, shop_hash("SMS_FROM_HEADER"), "From: %s"), shop_ui_text(ui, m->from, "Rachel"), from, nfrom);
+    if (!c) {
+        /* only the first of the seventeen car unlocks has a text */
+        uint32_t name = !strncmp(m->name, "SMS_CAR_UNLOCK_", 15) ? shop_hash("SMS_CAR_UNLOCK_1") : m->hash;
+        challenge_fill(shop_ui_text(ui, shop_hash("SMS_SUBJECT_HEADER"), "Subject: %s"), shop_ui_text(ui, text_key_more(name, "_SUBJECT"), m->name), subject, nsubject);
+        snprintf(body, nbody, "%s", shop_ui_text(ui, text_key_more(name, "_BODY"), ""));
+        return;
+    }
+    if (c->type == CHALLENGE_SHOWCASE) {   /* the first of the five is cut short in the language file */
+        snprintf(key, sizeof key, "SMS_SHOWCASE_GENERIC_%d", 2 + (int)(c->hash % 4u));
+        snprintf(word, sizeof word, "%s", shop_ui_text(ui, text_key_more(c->title, "_TITLE"), "a tuner magazine"));
+    } else if (c->type == CHALLENGE_VISUAL) {
+        snprintf(key, sizeof key, "SMS_VISUAL_GENERIC_%d", 1 + (int)(c->hash % 5u));
+        snprintf(word, sizeof word, "%s", challenge_reward_name(ui, c->reward[0]));
+    } else snprintf(key, sizeof key, "SMS_PERF_GENERIC_%d", 1 + (int)(c->hash % 3u));
+    char line[96]; uint32_t k = shop_hash(key);
+    challenge_fill(shop_ui_text(ui, text_key_more(k, "_SUBJECT"), "%s cover opportunity"), word, line, sizeof line);
+    challenge_fill(shop_ui_text(ui, shop_hash("SMS_SUBJECT_HEADER"), "Subject: %s"), line, subject, nsubject);
+    challenge_fill(shop_ui_text(ui, text_key_more(k, "_BODY"), "Head to the star on your map."), word, body, nbody);
+}
+static void career_mail_build(const ShopUi *ui, const Career *c) {   /* the newest first */
+    g_mail_n = 0;
+    for (int i = c->nowned - 1; i >= 0 && g_mail_n < CAREER_MESSAGES; i--) {
+        unsigned h; if (sscanf(c->owned[i], "SMS/%8x", &h) != 1) continue;
+        for (int k = 0; k < g_chal.nsms; k++) if (g_chal.sms[k].hash == h) {
+            int n = g_mail_n++;
+            career_mail_text(ui, &g_chal.sms[k], g_mail_from[n], sizeof g_mail_from[n], g_mail_subject[n], sizeof g_mail_subject[n], g_mail_body[n], sizeof g_mail_body[n]);
+            g_mail[n] = (ShopMail){ g_mail_from[n], g_mail_subject[n], g_mail_body[n], !career_flag(c, "READ", h) }; g_mail_hash[n] = h;
+            break;
+        }
+    }
+}
+/* The call at a star: how long there is to get to the photographer or the shop. */
+static void challenge_call(ShopUi *ui, const Challenge *c) {
+    char key[64], text[900], left[32], from[64];
+    snprintf(key, sizeof key, c->type == CHALLENGE_SHOWCASE ? "ENGAGE_SHOWCASE_GENERIC_%d_BODY" : c->type == CHALLENGE_VISUAL ? "ENGAGE_VISUAL_GENERIC_%d_BODY" : "ENGAGE_PERF_GENERIC_%d_BODY",
+             1 + (int)(c->hash % (c->type == CHALLENGE_PERF ? 3u : 5u)));
+    challenge_time(c->seconds, left, sizeof left);
+    challenge_fill(shop_ui_text(ui, shop_hash(key), "You have %s to get there."), left, text, sizeof text);
+    challenge_fill(shop_ui_text(ui, shop_hash("SMS_FROM_HEADER"), "From: %s"), shop_ui_text(ui, shop_hash("RACHEL"), "Rachel"), from, sizeof from);
+    shop_ui_open_call(ui, from, shop_ui_text(ui, shop_hash(c->type == CHALLENGE_SHOWCASE ? "WORLD_CHALLENGE_SUBJECT_REWARD_MAGAZINE" : "WORLD_CHALLENGE_SUBJECT_UNIQUE_PARTS"), "Subject: Special Event"), text);
 }
 static const char *career_mode_name(const ShopCareerEvent *x) {
     static const char *const name[6] = { "Circuit", "Sprint", "Street X", "GPS", "Drag", "Drift" };
     if (x->kind == SHOP_RACE_URL) return "Underground Racing League";
     return x->mode >= 0 && x->mode < 6 ? name[x->mode] : "Race";
+}
+/* The offer of a race, as its organiser puts it: one of the language file's texts for its kind, picked by the event. */
+static void career_race_call(ShopUi *ui, const ShopCareerEvent *x, const char *caption) {
+    static const struct { const char *name; int texts, sponsored; } kind[8] = { {"CIRCUIT",18,11}, {"SPRINT",15,10}, {"STREET",14,10}, {"",0,0},
+        {"DRAG",12,8}, {"DRIFT",13,11}, {"URL",12,0}, {"SUV",9,0} };
+    int k = x->kind == SHOP_RACE_URL ? 6 : x->suv ? 7 : x->mode >= 0 && x->mode < 6 ? x->mode : 0, spon = x->kind == SHOP_RACE_SPONSOR && kind[k].sponsored;
+    int texts = spon ? kind[k].sponsored : kind[k].texts;
+    char key[48], from[64], line[128], subject[128];
+    challenge_fill(shop_ui_text(ui, shop_hash("ENGAGE_FROM_HEADER"), "From: %s"), shop_ui_text(ui, shop_hash("ENGAGE_CIRCUIT_FROM"), "Simon"), from, sizeof from);
+    snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]);
+    snprintf(line, sizeof line, "%s - %s, Stage %d", career_mode_name(x), shop_ui_text(ui, shop_hash(key), caption), x->stage);
+    challenge_fill(shop_ui_text(ui, shop_hash("SMS_SUBJECT_HEADER"), "Subject: %s"), line, subject, sizeof subject);
+    snprintf(key, sizeof key, "ENGAGE_%s%s_RANDOM_%d", spon ? "SPON_" : "", kind[k].name, texts ? 1 + (int)(x->hash % (uint32_t)texts) : 0);
+    shop_ui_open_call(ui, from, subject, shop_ui_text(ui, shop_hash(key), caption));
+}
+/* Keep only the unique parts of one price group in a shop's menu, free to take. */
+static int shop_keep_uniques(ShopMenu *m, int group) {
+    static ShopMenu all; all = *m;
+    char title[40]; snprintf(title, sizeof title, "Unique %s", challenge_reward_name(NULL, group));
+    shop_menu_begin(m, all.site, all.kind);
+    int n = 0;
+    for (int c = 0; c < all.ncat; c++) for (int i = 0; i < all.cat[c].count; i++) {
+        const ShopItem *it = &all.item[all.cat[c].first + i];
+        if (it->unique != group) continue;
+        if (!n++) { shop_menu_category(m, title); shop_set_icon(m->cat[m->ncat - 1].icon, all.cat[c].icon); m->cat[m->ncat - 1].cam = all.cat[c].cam; }
+        ShopItem *to = shop_menu_item(m, it->label, it->key, it->action, it->a, it->b, 0);
+        if (to) { *to = *it; to->locked = 0; to->price = 0; to->why[0] = 0; }
+    }
+    return n;
+}
+/* Performance runs: the best package of a kind the car does not have yet. The original gives one part of three groups
+   (engine, transmission, tyres ...); OpenUG2 models engine and transmission. */
+static int shop_keep_perf(ShopMenu *m, const Career *career) {
+    static ShopMenu all; all = *m;
+    shop_menu_begin(m, all.site, all.kind);
+    int n = 0;
+    for (int c = 0; c < all.ncat; c++) for (int i = 0; i < all.cat[c].count; i++) {
+        const ShopItem *it = &all.item[all.cat[c].first + i];
+        if ((it->action != SHOP_DO_ENGINE && it->action != SHOP_DO_GEARBOX) || it->a != 3 || career_owns(career, it->key)) continue;
+        shop_menu_category(m, all.cat[c].title); shop_set_icon(m->cat[m->ncat - 1].icon, all.cat[c].icon); m->cat[m->ncat - 1].cam = all.cat[c].cam;
+        ShopItem *to = shop_menu_item(m, it->label, it->key, it->action, it->a, it->b, 0);
+        if (to) { *to = *it; to->locked = 0; to->price = 0; to->why[0] = 0; n++; }
+    }
+    return n;
+}
+/* The part taken from a reward menu is the player's, and the drive is done. */
+static void challenge_reward_taken(ShopMenu *menu, const ShopItem *it, Career *career, int writable, const char *file) {
+    if (g_unique_menu < 0 || !it->key[0] || career_owns(career, it->key)) return;
+    career_grant(career, it->key); career_flag_set(career, "CHAL", g_chal.c[g_unique_menu].hash);
+    printf("Career: %s: %s is yours\n", g_chal.c[g_unique_menu].name, it->label);
+    g_unique_menu = -1; g_offer_dirty = 1;
+    for (int i = 0; i < menu->nitem; i++)   /* one only */
+        if (strcmp(menu->item[i].key, it->key)) { menu->item[i].locked = 1; snprintf(menu->item[i].why, sizeof menu->item[i].why, "One unique part each time"); }
+    if (writable) { cam_mkdir_parents(file); career_save(career, file); }
+}
+/* A stage from the second on starts with the choice of a sponsor (CAR-12). The stage waiting for one, or 0. */
+static int career_sponsor_due(const Career *c) {
+    if (!g_chal.nsponsor) return 0;
+    ShopProgress g = shop_progress_of(c);
+    return g.stage >= 2 && g.stage < 8 && !g.signed_on[g.stage] && !(g_career_data.last[g.stage] && shop_event_won(g_career_data.last[g.stage], (void *)c)) ? g.stage : 0;
+}
+static int career_sponsor_menu(ShopMenu *m, const ShopUi *ui, int stage) {
+    shop_menu_begin(m, 0, SHOP_PERFORMANCE);
+    shop_menu_category(m, shop_ui_text(ui, shop_hash("SPONSORSHIPS_TITLE"), "Sponsorships")); shop_set_icon(m->cat[0].icon, "VISUAL_PART_DECALS");
+    int purse = 0; for (int i = 0; i < g_career_data.nev && !purse; i++) if (g_career_data.ev[i].stage == stage && g_career_data.ev[i].kind == SHOP_RACE_SPONSOR) purse = g_career_data.ev[i].prize;
+    for (int i = 0; i < g_chal.nsponsor; i++) {
+        const CareerSponsor *s = &g_chal.sponsor[i]; char key[64]; int ev[3];
+        if (s->stage != stage || !shop_sponsor_events(&g_career_data, stage, s->mode, ev)) continue;
+        snprintf(key, sizeof key, "SPONSOR_%s", s->name);
+        ShopItem *it = shop_menu_item(m, shop_ui_text(ui, shop_hash(key), s->name), "", SHOP_DO_SPONSOR, i, 0, 0);
+        if (!it) continue;
+        snprintf(key, sizeof key, "SPONSOR_DETAILS_%s", s->name); it->part_name[0] = shop_hash(key);
+        snprintf(key, sizeof key, "SPONSOR_INFO_%s", s->name); it->part_name[1] = shop_hash(key);
+        it->part_price[0] = s->bonus; it->part_price[1] = s->per_win; it->part_price[2] = purse;
+        char icon[64]; snprintf(icon, sizeof icon, "DECAL_ICON_%s", s->name); snprintf(it->icon, sizeof it->icon, "%.23s", icon);
+    }
+    return m->nitem;
+}
+/* What the sponsor signed in an event's stage adds to a won URL race. */
+static int career_sponsor_pay(const Career *c, const ShopCareerEvent *x) {
+    unsigned hash; int stage;
+    for (int i = 0; x->kind == SHOP_RACE_URL && i < c->nowned; i++)
+        if (sscanf(c->owned[i], "SPONSOR/%d/%8x", &stage, &hash) == 2 && stage == x->stage)
+            for (int k = 0; k < g_chal.nsponsor; k++) if (g_chal.sponsor[k].hash == hash) return g_chal.sponsor[k].per_win;
+    return 0;
+}
+/* Read SMS: the newest unread message, or the mailbox when all are read. */
+static void career_mail_open(ShopUi **ui, const char *dataroot, const Career *career) {
+    if (!*ui) *ui = shop_ui_create(dataroot);
+    career_mail_build(*ui, career);
+    int first = -1; for (int i = 0; i < g_mail_n && first < 0; i++) if (g_mail[i].unread) first = i;
+    shop_ui_open_mail(*ui, g_mail, g_mail_n, first);
+}
+static const char *career_mode_icon(const ShopCareerEvent *x) {
+    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
+    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
+    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
 /* the retail shop type of each of our shop kinds */
 static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
@@ -247,17 +476,11 @@ static int shop_part_level(const char *car, int p, int v) {
     return level < 0 ? 1 : level;
 }
 /* A unique part (level 4) is never on sale: the career gives it as the reward of a timed drive (CAR-08). */
-static int shop_unique_locked(ShopItem *it) {
+static int shop_unique_locked(ShopItem *it, int group) {
+    if (it) it->unique = group;
     if (!it || g_unlock_all || !g_shop_career || career_owns(g_shop_career, it->key)) return 0;
     it->locked = 1; snprintf(it->why, sizeof it->why, "Unique part: win outruns");
     return 1;
-}
-#include "career_messages.h"
-static void career_messages_prepare(const void *user, Career *career) {
-    const char *dataroot=user;
-    shop_prices_load(dataroot);
-    ShopProgress progress=shop_progress_of(career);
-    career_messages_deliver(career,&g_career_data,&progress,1);
 }
 static void shop_part_category(ShopMenu *m, int p, const char *car) {
     if (!g_dbg.mod_parts || g_dbg.mod_parts[p].count < 2) return;
@@ -280,7 +503,7 @@ static void shop_part_category(ShopMenu *m, int p, const char *car) {
         int level = stock ? 1 : shop_part_level(g_dbg.car_name, p, v); if (level < 1) level = 1;
         ShopItem *it = shop_menu_item(m, menu->options[i].label, key, SHOP_DO_PART, p, v,
                        stock || level == 4 ? 0 : group[p] >= 0 ? shop_retail(shop_group_price(&g_prices, group[p], level), shop_price(SHOP_DO_PART, 0)) : shop_price(SHOP_DO_PART, 0));
-        if (level == 4) shop_unique_locked(it);
+        if (level == 4) shop_unique_locked(it, p == N2_PART_WIDE ? 22 : group[p]);
         else shop_lock(it, group[p], level);
     }
 }
@@ -376,6 +599,11 @@ static void shop_perf_contents(ShopItem *it, int cat, int level) {
     it->nparts = g_prices.nperf[cat][level];
     for (int k = 0; k < it->nparts; k++) { it->part_name[k] = g_prices.perf[cat][level][k].name; it->part_price[k] = g_prices.perf[cat][level][k].price; }
 }
+/* A sponsor's car, promised for the end of its stage and not picked up yet: the stage, or 0 (CAR-12). */
+static int career_free_car(const Career *c) {
+    int stage; for (int i = 0; c && i < c->nowned; i++) if (sscanf(c->owned[i], "FREECAR/%d", &stage) == 1) return stage;
+    return 0;
+}
 static void shop_build(ShopMenu *m, int site, int kind, const Career *career, int career_on) {
     char car[32]; shop_key_text(car, sizeof car, g_dbg.car_name);
     char key[48], label[40];
@@ -413,7 +641,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                     if (level < 1) level = 1;
                     ShopItem *it = shop_menu_item(m, label, key, SHOP_DO_RIM, b, st, !b || level == 4 ? 0 :
                                                   shop_retail(shop_group_price(&g_prices, 13, level), shop_price(SHOP_DO_RIM, 0)));
-                    if (level == 4) shop_unique_locked(it); else shop_lock(it, 13, level);
+                    if (level == 4) shop_unique_locked(it, 13); else shop_lock(it, 13, level);
                     char up[24]; size_t k = 0;
                     for (; brand[k] && k < 5; k++) up[k] = (char)toupper((unsigned char)brand[k]);
                     up[k] = 0;
@@ -526,6 +754,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
                 const ShopVinyl *v = &g_vinyl_info[i]; if (v->kind != k) continue;
                 snprintf(label, sizeof label, "%s %s", v->name[0] >= '0' && v->name[0] <= '9' ? kinds[k].title : "", v->name);
                 snprintf(key, sizeof key, "%s/VINYL/%d", car, i + 1);
+                if (v->level == 4) { shop_unique_locked(shop_menu_item(m, label[0] == ' ' ? label + 1 : label, key, SHOP_DO_VINYL, i + 1, 0, 0), kinds[k].group); continue; }
                 shop_lock(shop_menu_item(m, label[0] == ' ' ? label + 1 : label, key, SHOP_DO_VINYL, i + 1, 0,
                                          shop_retail(shop_group_price(&g_prices, kinds[k].group, v->level < 3 ? v->level : 3), shop_price(SHOP_DO_VINYL, 0))),
                           kinds[k].group, v->level < 3 ? v->level : 3);
@@ -583,7 +812,7 @@ static void shop_build(ShopMenu *m, int site, int kind, const Career *career, in
             int owned = !career_on || career_owns(career, key) || i == g_dbg.sel_car;
             if (kind == SHOP_GARAGE && !owned) continue;
             ShopItem *it = shop_menu_item(m, g_dbg.car_list[i], key, SHOP_DO_CAR, i, 0,
-                                          kind == SHOP_GARAGE || m->first_car ? 0 : shop_retail(shop_car_cost(g_dbg.car_list[i]), shop_price(SHOP_DO_CAR, 0)));
+                                          kind == SHOP_GARAGE || m->first_car || (career_on && career_free_car(career)) ? 0 : shop_retail(shop_car_cost(g_dbg.car_list[i]), shop_price(SHOP_DO_CAR, 0)));
             if (it) { char up[24]; size_t k = 0;
                 for (; g_dbg.car_list[i][k] && k < 8; k++) up[k] = (char)toupper((unsigned char)g_dbg.car_list[i][k]);
                 up[k] = 0; snprintf(it->icon, sizeof it->icon, "SECONDARY_LOGO_%s", up); }
@@ -1245,6 +1474,7 @@ static unsigned char *load_global_car_data(const char *root, long *len) {
     }
     free(packed);return data;
 }
+
 #include "world_tip_draw.h"
 
 /* Traffic archives have an empty local pack; their authored skin keys live
@@ -5335,6 +5565,7 @@ int main(int argc, char **argv) {
     RhiTexture shop_icon_tex[SHOP_KINDS]; memset(shop_icon_tex, 0, sizeof shop_icon_tex);   /* SHOP_ICON_* */
     static const char *const race_icon_name[7] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", "MODE_ICON_DRAG",
                                                    "MODE_ICON_DRIFT", "MODE_ICON_U_RACING_LEAGUE", "MODE_ICON_SUV" };
+    RhiTexture star_icon_tex[4]; memset(star_icon_tex, 0, sizeof star_icon_tex);   /* the timed drives' markers and their star on the map; the X of a sponsor's race */
     RhiTexture race_icon_tex[7]; memset(race_icon_tex, 0, sizeof race_icon_tex);   /* the race markers' MODE_ICON_* */
     RhiTexture shop_fx_tex[2] = {{0},{0}};   /* XE_RINGWAVEA, SFX_SMOKE_A_CS */
     RhiBuffer rain_vbo = {0};
@@ -6134,11 +6365,18 @@ int main(int argc, char **argv) {
                     free(icon.rgb);free(icon.alpha);free(icon.dxt);
                 }
             }
+            for(int k=0;k<2;k++) {   /* the drives' own: the camera of a showcase, the globe of a parts run */
+                N2Tex icon;static const char *const name[2]={"ICON_SHOWCASE","MODE_ICON_WORLD_CHALLENGE"};
+                if(!star_icon_tex[k].id && n2_tpk_decode(globdata,globlen,globaltpk,shop_hash(name[k]),&icon)) {
+                    star_icon_tex[k]=upload_tex(&icon);render_texture_clamp_edges(star_icon_tex[k]);
+                    free(icon.rgb);free(icon.alpha);free(icon.dxt);
+                }
+            }
             if(!shop_fx_tex[0].id) {   /* the marker effects' ring wave and smoke (InGameCommon) */
                 char path[1024];snprintf(path,sizeof path,"%s/GLOBAL/InGameCommon.bun",dataroot);
                 long length=0;unsigned char *common=n2_read_file(path,&length);
-                static const char *const fx[2]={"XE_RINGWAVEA","SFX_SMOKE_A_CS"};
-                for(int k=0;common && k<2;k++) {
+                static const char *const fx[4]={"XE_RINGWAVEA","SFX_SMOKE_A_CS","MINIMAP_ICON_COP_STAR","MINIMAP_ICON_CROSS"};
+                for(int k=0;common && k<4;k++) {
                     N2Tpk tpk=n2_tpk_open(common,length);N2Tex t={0};
                     if(n2_tpk_decode(common,length,tpk,shop_hash(fx[k]),&t)) {
                         /* SFX_SMOKE_A_CS is stored at half scale on every channel (colour peaks at
@@ -6148,7 +6386,8 @@ int main(int argc, char **argv) {
                             for(long i=0;i<(long)t.w*t.h*3;i++) t.rgb[i]=(unsigned char)(t.rgb[i]>127?255:t.rgb[i]*2);
                             for(long i=0;t.alpha && i<(long)t.w*t.h;i++) t.alpha[i]=(unsigned char)(t.alpha[i]>127?255:t.alpha[i]*2);
                         }
-                        shop_fx_tex[k]=upload_tex(&t);render_texture_clamp_edges(shop_fx_tex[k]);
+                        RhiTexture *to=k<2?&shop_fx_tex[k]:&star_icon_tex[k];
+                        *to=upload_tex(&t);render_texture_clamp_edges(*to);
                     }
                     free(t.rgb);free(t.alpha);free(t.dxt);free(tpk.blk);
                 }
@@ -7944,7 +8183,6 @@ int main(int argc, char **argv) {
         }
         rda_prev_pos[0] = carpos[0]; rda_prev_pos[1] = carpos[1]; rda_prev_pos[2] = carpos[2];
     }
-    HostCareerStart career_start={0};
     WResidentJob *resident_job = NULL;
     unsigned resident_wait_frames = 0;
     long pf_frame = 0;
@@ -7959,7 +8197,6 @@ int main(int argc, char **argv) {
     AiCar ai_pose_before[N_WORLD_AI]={0},ai_pose_now[N_WORLD_AI]={0};
     int pose_ready=0,ai_pose_present[N_WORLD_AI]={0};
     unsigned ai_pose_generation[N_WORLD_AI]={0};
-    career_start.prepare=career_messages_prepare; career_start.prepare_user=dataroot;
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
@@ -8114,16 +8351,28 @@ int main(int argc, char **argv) {
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
                 continue;
             }
+            if (g_star_near >= 0 && g_run < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
+                ((e.type == SDL_KEYDOWN && !e.key.repeat && cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
+                 (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* at a star: the call */
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                g_star_call = g_star_near;
+                challenge_call(shop_ui, &g_chal.c[g_star[g_star_call]]);
+                continue;
+            }
+            if (career_on && g_roam_mail && !shop_ui_is_open(shop_ui) && !pause_menu_is_open(pause_menu) &&
+                ((e.type == SDL_KEYDOWN && !e.key.repeat && cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_READ_SMS)) ||
+                 (pad_edge & (1u<<CB_ACT_READ_SMS)))) {   /* the newest unread message, or the mailbox */
+                career_mail_open(&shop_ui, dataroot, &career);
+                continue;
+            }
             if (race_near >= 0 && race_near < g_offer_n && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat &&
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* a career race: the retail engage dialog */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
-                char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
                 g_career_race_ev = g_offer_ev[race_near];
-                printf("Career: offered %s\n", x->name);
+                printf("Career: offered %s\n", g_career_data.ev[g_career_race_ev].name);
                 continue;
             }
             int pause_allowed = 1;
@@ -8146,8 +8395,6 @@ int main(int argc, char **argv) {
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
-                    pause_menu_set_messages(pause_menu, career_on && !quick_ev ? &career : NULL,
-                        g_career_data_ok ? &g_career_data : NULL, career_writable ? career_file : NULL);
                     SDL_SetRelativeMouseMode(SDL_FALSE); mlook = 0;
                     if (adev) SDL_PauseAudioDevice(adev, 1);
                     printf("pause: opened at (%.3f %.3f %.3f), speed %.3f\n",
@@ -9431,7 +9678,6 @@ int main(int argc, char **argv) {
         }
         heat_running=heat_active;
         g_ai_contact_hook=heat_active?traffic_heat_contact:NULL;
-        int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
@@ -9447,7 +9693,6 @@ int main(int argc, char **argv) {
             printf("drivetrain: %s\n",stage1_active?"Stage 1/2/3/4/5 + dynamic body (supplied c=1, p=1; ordinary session lifecycle)":"legacy race-mode physics (drag/drift outside Stage 1)");
             stage1_previous=stage1_active;presentation_snap=1;
         }
-        starting_car_missing = !career_has_nonmessage_ownership(&career);
         int pf_spawns=0;
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
@@ -9528,7 +9773,7 @@ int main(int argc, char **argv) {
                 }
             }
         }
-        if (career_on && starting_car_ready && g_dbg.car_name[0] && starting_car_missing) {   /* the car you start with is yours */
+        if (career_on && g_dbg.car_name[0] && !career.nowned) {   /* the car you start with is yours */
             char name[32], key[48]; shop_key_text(name, sizeof name, g_dbg.car_name);
             snprintf(key, sizeof key, "CAR/%s", name);
             if (career_grant(&career, key) && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9539,25 +9784,68 @@ int main(int argc, char **argv) {
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
             race_near = -1;   /* a career race's marker within reach (SHOP-11): its 8 m square and half a car */
             if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world, trackname); }
-            if (career_on && g_career_data_ok && !tips_loaded) {
+            if (career_on && g_chal_read && g_chal.n && !tips_loaded) {
                 char path[1024]; long len = 0;
                 snprintf(path, sizeof path, "%s/TRACKS/ROUTESL4RA/PathsFreeRoam.bin", dataroot);
                 unsigned char *data = n2_read_file(path, &len);
-                world_tips_parse(&tips, &g_career_data, data, len); free(data); tips_loaded = 1;
+                world_tips_parse(&tips, &g_chal, data, len); free(data); tips_loaded = 1;
             }
-            if (career_on && roam && !pause_frame && !quick_ev && g_career_data_ok) {
+            if (career_on && roam && !pause_frame && !quick_ev && g_run < 0 && g_chal_read) {
                 int old_owned = career.nowned; int64_t old_money = career.money;
-                if (world_tip_collect(&tips, &g_career_data, &career, carpos[0], carpos[1]) >= 0) {
+                if (world_tip_collect(&tips, &g_chal, &career, carpos[0], carpos[1]) >= 0) {
                     if (career_writable) cam_mkdir_parents(career_file);
                     if (!career_writable || !career_save(&career, career_file)) {
                         career.nowned = old_owned; career.money = old_money;
                         if (career_writable) fprintf(stderr, "Career: could not write %s\n", career_file);
-                    }
+                    } else g_unread = career_unread(&career);
                 }
             }
             for (int i = 0; roam && career_on && shop_near < 0 && i < g_offer_n; i++) {
                 float dx = g_offer_pos[i][0] - ground_pos[0], dy = g_offer_pos[i][1] - ground_pos[1];
                 if (fabsf(dx) < CAREER_ENGAGE_M && fabsf(dy) < CAREER_ENGAGE_M && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
+            }
+            g_star_near = -1;
+            for (int i = 0; roam && career_on && g_run < 0 && shop_near < 0 && race_near < 0 && i < g_star_n; i++)
+                if (fabsf(g_star_pos[i][0] - ground_pos[0]) < CAREER_ENGAGE_M && fabsf(g_star_pos[i][1] - ground_pos[1]) < CAREER_ENGAGE_M &&
+                    fabsf(g_star_pos[i][2] - ground_pos[2]) < 8.0f) { g_star_near = i; break; }
+            g_roam_mail = roam && career_on;
+            if (roam && career_on && !shop_ui_is_open(shop_ui)) {   /* messages come while driving about */
+                static float since; float dt = shot ? 1.0f / 60.0f : (float)fmin(frame_seconds, .1);
+                g_roam_seconds += dt; since += dt;
+                if (since > 1.0f) {
+                    since = 0; int came = career_messages_update(&career);
+                    if (came) {
+                        if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                        snprintf(g_mail_notice, sizeof g_mail_notice, came > 1 ? "%d new messages: Read SMS key" : "New message: Read SMS key", came);
+                        g_mail_notice_until = SDL_GetTicks() + 6000;
+                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    }
+                }
+            }
+            if (g_run >= 0 && !roam && !shop_ui_is_open(shop_ui)) { printf("Career: the drive to %s was left\n", g_chal.c[g_run].name); g_run = -1; }
+            if (g_run >= 0 && !g_run_retry && !shop_ui_is_open(shop_ui)) {   /* on the way: the time runs */
+                const Challenge *c = &g_chal.c[g_run];
+                g_run_left -= shot ? 1.0f / 60.0f : (float)fmin(frame_seconds, .1);
+                float far = hypotf(g_run_goal[0] - ground_pos[0], g_run_goal[1] - ground_pos[1]);
+                if (far < CHALLENGE_REACH_M && fabsf(g_run_goal[2] - ground_pos[2]) < 12.0f) {
+                    printf("Career: %s reached with %.1f s left\n", c->name, g_run_left);
+                    if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                    if (c->type == CHALLENGE_SHOWCASE) {
+                        char text[400], title[96];
+                        career.money += c->pay; career_flag_set(&career, "CHAL", c->hash);
+                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                        snprintf(title, sizeof title, "%s", shop_ui_text(shop_ui, text_key_more(c->title, "_TITLE"), "Magazine cover"));
+                        snprintf(text, sizeof text, "%s^^%s: $%d", shop_ui_text(shop_ui, text_key_more(c->title, "_BODY"), "Magazine cover awarded!"),
+                                 shop_ui_text(shop_ui, shop_hash("HUD_MAGAZINE_REWARD"), "Bank Reward for Magazine"), c->pay);
+                        shop_ui_open_note(shop_ui, title, shop_ui_text(shop_ui, shop_hash("MAGAZINES_TITLE"), "Magazines"), text);
+                        g_run = -1; g_offer_dirty = 1; g_dbg.gps_n = 0; speed = vel[0] = vel[1] = 0;
+                    } else { g_unique_open = g_run; g_run = -1; g_dbg.gps_n = 0; speed = vel[0] = vel[1] = 0; }
+                } else if (g_run_left <= 0) {
+                    printf("Career: too late for %s, %.0f m short\n", c->name, far);
+                    g_run_retry = 1; speed = vel[0] = vel[1] = 0;
+                    if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                    shop_ui_open_call(shop_ui, "", "", shop_ui_text(shop_ui, shop_hash("WORLD_CHALLENGE_FAIL"), "You did not get to the target zone on time. ^Do you wish to retry?"));
+                }
             }
             if (!roam && !g_customizing && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (career_on && !career_on_loan(&career)) loan_guided = 0;
@@ -9599,21 +9887,28 @@ int main(int argc, char **argv) {
                 shop_click_pending = shop_click_opt[0] >= 0 ? 20 : 0;   /* frames: let the bar load first */
                 shop_open_opt = -1000;   /* once */
             }
+            if (shop_open_opt > -3 && shop_open_opt != -1000 && g_star_near >= 0 && !shop_ui_is_open(shop_ui)) {   /* at a star: the call, and its answer */
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                g_star_call = g_star_near; challenge_call(shop_ui, &g_chal.c[g_star[g_star_call]]);
+                if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                shop_open_opt = -1000;   /* once */
+            }
             if (shop_open_opt > -3 && shop_open_opt != -1000 && shop_near < 0 && race_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 /* beside a career race marker: -2 shows its engage dialog, -1 and up accept it */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
-                const ShopCareerEvent *x = &g_career_data.ev[g_offer_ev[race_near]];
-                char key[32], suffix[32]; snprintf(key, sizeof key, "TRACK_NAME_%d", x->track[0]); snprintf(suffix, sizeof suffix, " - Stage %d", x->stage);
-                shop_ui_open_race(shop_ui, career_mode_name(x), shop_hash(key), world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name), suffix);
+                career_race_call(shop_ui, &g_career_data.ev[g_offer_ev[race_near]], world_event_caption(&world.city, g_offer_world[race_near], g_career_data.ev[g_offer_ev[race_near]].name));
                 g_career_race_ev = g_offer_ev[race_near];
                 if (shop_open_opt >= -1) shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
                 shop_open_opt = -1000;   /* once */
             }
             static char notice[64];
-            shop_notice = NULL;
+            shop_notice = SDL_GetTicks() < g_mail_notice_until ? g_mail_notice : NULL;
             if (shop_near >= 0 && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP TO ENTER %s",
                          shop_kinds[shop_sites[shop_near].kind].label);
+                shop_notice = notice;
+            } else if (g_star_near >= 0 && !shop_ui_is_open(shop_ui)) {
+                snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %s" : "STOP FOR THE CALL: %s", g_chal.c[g_star[g_star_near]].type == CHALLENGE_SHOWCASE ? "PHOTOGRAPHER" : "UNIQUE PART");
                 shop_notice = notice;
             } else if (race_near >= 0 && race_near < g_offer_n && !shop_ui_is_open(shop_ui)) {
                 snprintf(notice, sizeof notice, fabsf(g_dbg.kmh) < 3.0f ? "ENTER RACE KEY: %.40s" : "STOP TO ENTER %.40s",
@@ -9818,7 +10113,7 @@ int main(int argc, char **argv) {
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
-                host_career_start(&career_start,&career,career_file,career_on,career_writable,&career_saved);
+                if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
                 if (g_garage_on) { garage_new(&g_garage);
                     if (loan_car >= 0) { snprintf(g_garage.current, sizeof g_garage.current, "%s", CAREER_LOAN_CAR); loan_car_look(dataroot, &g_garage); }
                     cam_mkdir_parents(g_garage_file); garage_save(&g_garage, g_garage_file); }
@@ -9872,6 +10167,7 @@ int main(int argc, char **argv) {
                     int bought = g_shop_txn_buy && career_buy(&career, it->key, it->price) == CAREER_BUY_DONE;
                     if (bought && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
                     shop_remember(it);
+                    challenge_reward_taken(&shop_menu, it, &career, career_writable, career_file);
                     if (bought) snprintf(shop_menu.message, sizeof shop_menu.message, "Purchased for $%d", it->price);
                     else snprintf(shop_menu.message, sizeof shop_menu.message, "Installed");
                     printf("SHOP: %s %s (%s)\n", shop_kinds[shop_menu.kind].label, it->label, bought ? "bought" : "fitted");
@@ -9882,12 +10178,27 @@ int main(int argc, char **argv) {
                 shop_ui_notice(shop_ui, shop_menu.message);
                 g_shop_txn = g_shop_txn_result = 0;
             }
+            if (pick >= 0 && !g_shop_txn && shop_menu.item[pick].action == SHOP_DO_SPONSOR) {
+                char text[160]; g_sponsor_pick = shop_menu.item[pick].a;
+                challenge_fill(shop_ui_text(shop_ui, shop_hash("SPONSOR_ACCEPT"), "Want to sign on with %s?"), shop_menu.item[pick].label, text, sizeof text);
+                shop_ui_close(shop_ui);
+                shop_ui_open_call(shop_ui, "", shop_ui_text(shop_ui, shop_hash("SPONSORSHIPS_TITLE"), "Sponsorships"), text);
+                pick = -1;
+            }
             if (pick >= 0 && !g_shop_txn) {
                 int chosen_before = g_shop_car_chosen; g_shop_car_chosen = 0;
                 shop_choose(&shop_menu, pick, &career, career_on && !g_customizing, career_writable, career_file);
+                if (!g_shop_txn) challenge_reward_taken(&shop_menu, &shop_menu.item[pick], &career, career_writable, career_file);
                 const ShopItem *chosen = &shop_menu.item[pick];
                 if (!g_shop_car_chosen) g_shop_car_chosen = chosen_before;   /* nothing changed hands this time */
                 else if (chosen->action == SHOP_DO_CAR) {
+                    int promised = shop_menu.kind == SHOP_CARLOT && !shop_menu.first_car && chosen->key[0] && !career_owns(&career, chosen->key) ? career_free_car(&career) : 0;
+                    if (promised && career_grant(&career, chosen->key)) {   /* the sponsor's car */
+                        char car_key[24]; snprintf(car_key, sizeof car_key, "FREECAR/%d", promised); career_revoke(&career, car_key);
+                        if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                        shop_menu.open = 0;   /* the others cost money again */
+                        printf("Career: sponsor car %s\n", chosen->label);
+                    }
                     if (shop_menu.first_car && career_choose_first_car(&career, chosen->key)) {   /* Rachel's car goes back */
                         garage_remove(&g_garage, CAREER_LOAN_CAR);   /* a 350Z bought later is a stock one */
                         if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
@@ -9904,6 +10215,73 @@ int main(int argc, char **argv) {
                 if (!shop_menu.open) shop_ui_close(shop_ui);
             }
         }
+        {
+            int read = shop_ui_take_read(shop_ui);
+            if (read >= 0 && read < g_mail_n && !career_flag(&career, "READ", g_mail_hash[read])) {
+                career_flag_set(&career, "READ", g_mail_hash[read]); g_mail[read].unread = 0; g_mail_notice_until = 0; g_unread = career_unread(&career);
+                if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+            }
+        }
+        if ((g_star_call >= 0 || g_run_retry) && !shop_ui_is_open(shop_ui)) {   /* the call, or the question after a late arrival, is answered */
+            int yes = shop_ui_take_race(shop_ui), c = g_run_retry ? g_run : g_star[g_star_call]; float road[2], pos[3];
+            if (yes && c >= 0 && challenge_place(&g_chal.c[c], g_place_data, g_place_len, g_run_goal, road)) {
+                if (g_run_retry && shop_event_place(g_place_data, g_place_len, g_chal.c[c].start, pos, road)) {   /* from the star again */
+                    memcpy(carpos, pos, sizeof carpos); race_state = 1; speed = vel[0] = vel[1] = 0; g_ride_ready = 0; sim_reset = 1;
+                    heading = atan2f(road[1] - pos[1], road[0] - pos[0]);
+                }
+                g_run = c; g_run_left = (float)g_chal.c[c].seconds; g_run_far = hypotf(g_run_goal[0] - carpos[0], g_run_goal[1] - carpos[1]);
+                g_dbg.gps_want_x = g_run_goal[0]; g_dbg.gps_want_y = g_run_goal[1]; g_dbg.gps_request = 1;
+                printf("Career: %s, %d s to (%.0f, %.0f)\n", g_chal.c[c].name, g_chal.c[c].seconds, g_run_goal[0], g_run_goal[1]);
+            } else g_run = -1;
+            g_star_call = -1; g_run_retry = 0;
+        }
+        if (g_sponsor_pick >= 0 && !shop_ui_is_open(shop_ui)) {   /* "Want to sign on with ...?" is answered */
+            const CareerSponsor *s = &g_chal.sponsor[g_sponsor_pick];
+            if (shop_ui_take_race(shop_ui)) {
+                char key[32]; snprintf(key, sizeof key, "SPONSOR/%d/%08x", s->stage, s->hash);
+                if (career_grant(&career, key)) career.money += s->bonus;
+                if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                g_offer_dirty = 1; printf("Career: signed with %s, $%d now and $%d for each URL win\n", s->name, s->bonus, s->per_win);
+            } else g_sponsor_ask = 1;   /* back to the list */
+            g_sponsor_pick = -1;
+        }
+        if (career_on && g_roam_mail && g_run < 0 && !career_on_loan(&career) && !shop_ui_is_open(shop_ui) && !pause_menu_is_open(pause_menu) && fabsf(g_dbg.kmh) < 3.0f) {
+            /* at the first standstill; left without one, again at the next after driving on */
+            int due = g_sponsor_ask ? career_sponsor_due(&career) : 0;
+            if (due) {
+                if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+                shop_prices_load(dataroot); g_sponsor_ask = 0;
+                if (career_sponsor_menu(&shop_menu, shop_ui, due)) {
+                    shop_ui_open(shop_ui, &shop_menu); shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                    printf("Career: stage %d: %d sponsors to choose from\n", due, shop_menu.nitem);
+                }
+            }
+        } else if (career_on && g_roam_mail && fabsf(g_dbg.kmh) > 60.0f) g_sponsor_ask = 1;
+        if (g_unique_open >= 0) {   /* at the shop in time: its unique parts, one to keep */
+            const Challenge *c = &g_chal.c[g_unique_open]; int site = shop_near;
+            for (int i = 0; site < 0 && i < shop_nsites; i++)
+                if (hypotf(shop_sites[i].pos[0] - g_run_goal[0], shop_sites[i].pos[1] - g_run_goal[1]) < 25.0f) site = i;
+            if (!shop_ui) shop_ui = shop_ui_create(dataroot);
+            spec_tint_load(dataroot); shop_prices_load(dataroot); g_shop_career = &career;
+            int kind = c->reward[0] == 62 ? SHOP_GRAPHICS : c->type == CHALLENGE_PERF ? SHOP_PERFORMANCE : SHOP_BODY, have = 0;
+            if (kind == SHOP_GRAPHICS && !g_dbg.vinyl_catalog_ready) g_dbg.vinyl_catalog_request = 1;   /* loaded within a frame or two */
+            else {
+                if (site >= 0) {
+                    shop_build(&shop_menu, site, kind, &career, 1);
+                    have = c->type == CHALLENGE_PERF ? shop_keep_perf(&shop_menu, &career) : shop_keep_uniques(&shop_menu, c->reward[0]);
+                }
+                if (have) {
+                    shop_ui_open(shop_ui, &shop_menu); shop_ui_key(shop_ui, SHOP_UI_ACCEPT);
+                    g_unique_menu = g_unique_open; printf("Career: %d unique parts to choose from\n", have);
+                } else {   /* an SUV has no wide bodies, a finished car nothing left to give */
+                    career_flag_set(&career, "CHAL", c->hash); career.money += 500; g_offer_dirty = 1;
+                    if (career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); }
+                    printf("Career: no unique part for this car, $500 instead\n");
+                }
+                g_unique_open = -1;
+            }
+        }
+        if (g_unique_menu >= 0 && !shop_ui_is_open(shop_ui)) g_unique_menu = -1;   /* left without one: the star stays */
         if (shop_ui && shop_ui_take_race(shop_ui) && g_career_race_ev >= 0) {   /* Accept: the career race starts */
             int wi = -1, region = 0, slot = -1; const ShopCareerEvent *x = &g_career_data.ev[g_career_race_ev];
             for (int i = 0; i < g_offer_n; i++) if (g_offer_ev[i] == g_career_race_ev) { wi = g_offer_world[i]; region = g_offer_region[i]; slot = i; }
@@ -10910,6 +11288,11 @@ int main(int argc, char **argv) {
                     outrun_notice=e==AI_ENCOUNTER_WON?"OUTRUN WON":"OUTRUN LOST";
                     printf("OUTRUN: %s after %.1f s, %d lead changes\n",e==AI_ENCOUNTER_WON?"won":"lost",
                            r->outrun_ticks/PHYS_TICKRATE,r->lead_changes);
+                    if(career_on && g_career_data_ok) {
+                        static char banked[48];int bank=career_outrun_result(&career,e==AI_ENCOUNTER_WON);
+                        snprintf(banked,sizeof banked,"%s  %c$%d",outrun_notice,bank<0?'-':'+',abs(bank));outrun_notice=banked;
+                        if(career_writable){cam_mkdir_parents(career_file);career_save(&career,career_file);}
+                    }
                 }
             }
         }
@@ -11144,9 +11527,14 @@ int main(int argc, char **argv) {
                         char key[24]; snprintf(key, sizeof key, "CEV/%08x", g_career_data.ev[ev].hash);
                         career_grant(&career, key);
                         ShopProgress after = shop_progress_of(&career);
-                        career_messages_deliver(&career, &g_career_data, &after, 0);
                         printf("Career: %s won (stage %d%s)\n", g_career_data.ev[ev].name, after.stage, after.stage > g.stage ? ", new stage" : "");
+                        if (g.signed_on[g.stage] && (after.stage > g.stage || g_career_data.ev[ev].hash == g_career_data.last[g.stage])) {   /* the contract is filled */
+                            char car_key[24]; snprintf(car_key, sizeof car_key, "FREECAR/%d", g.stage); career_grant(&career, car_key);
+                            snprintf(g_mail_notice, sizeof g_mail_notice, "Free sponsor car at the car lot"); g_mail_notice_until = SDL_GetTicks() + 20000;
+                        }
+                        g_sponsor_ask = 1;
                         if (pay < 0) pay = 0;
+                        { int prize = g_career_data.ev[ev].prize + career_sponsor_pay(&career, &g_career_data.ev[ev]); career.money += prize - pay; pay = prize; }   /* the event's own (CAR-02) */
                         g_offer_dirty = 1;
                     }
                 }
@@ -13317,10 +13705,10 @@ int main(int argc, char **argv) {
                 if (nicon[k] && shop_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, shop_icon_tex[k], icon + first[k], nicon[k], MVP, 1);
         }
         if (career_on && !g_customizing && !main_menu_is_open(main_menu) &&
-            g_dbg.show_track && !pause_frame && !ai_race && !world.city.race.active && !quick_ev &&
+            g_dbg.show_track && !pause_frame && !ai_race && !world.city.race.active && !quick_ev && g_run < 0 &&
             race_state == 1 && (passmode==0 || passmode==2)) {
             static TipDraw tip_draw;
-            int tip_near = world_tip_nearest(&tips, &g_career_data, &career, carpos);
+            int tip_near = world_tip_nearest(&tips, &g_chal, &career, carpos);
             float pos[3] = {0, 0, 0};
             if (tip_near >= 0) {
                 pos[0] = tips.zone[tip_near].cx; pos[1] = tips.zone[tip_near].cy;
@@ -13370,6 +13758,32 @@ int main(int argc, char **argv) {
                 }
             }
             if (nr && shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], rring, nr, MVP, 1);
+        }
+
+        /* the timed drives (CAR-08): a camera or a globe over the same rings at each star, or at the place being driven to */
+        if (career_on && (g_star_n || g_run >= 0) && g_dbg.show_track && !ai_race && !world.city.race.active && (passmode==0 || passmode==2)) {
+            float rl = hypotf(look[0], look[1]); if (rl < 1e-4f) rl = 1;
+            float lz = sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if (lz < 1e-4f) lz = 1;
+            float rt[3] = { look[1]/rl, -look[0]/rl, 0 }, ld[3] = { look[0]/lz, look[1]/lz, look[2]/lz };
+            float up[3] = { rt[1]*ld[2], -rt[0]*ld[2], rt[0]*ld[1]-rt[1]*ld[0] };
+            static const float cell[4][4] = { {0,0,.5f,.5f}, {.5f,0,1,.5f}, {0,.5f,.5f,1}, {.5f,.5f,1,1} };
+            for (int i = 0; i < (g_run >= 0 ? 1 : g_star_n); i++) {
+                const float *p = g_run >= 0 ? g_run_goal : g_star_pos[i]; const Challenge *c = &g_chal.c[g_run >= 0 ? g_run : g_star[i]];
+                float d = hypotf(p[0]-cam[0], p[1]-cam[1]); if (d > 300.0f) continue;
+                float fade = d > 240.0f ? (300.0f - d) / 60.0f : 1.0f; RhiTexture art = star_icon_tex[c->type != CHALLENGE_SHOWCASE];
+                RenderSprite ic, ring[3];
+                for (int a = 0; a < 3; a++) { ic.c[a] = p[a] + (a == 2 ? 2.6f : 0); ic.ax[a] = rt[a]*2.25f; ic.ay[a] = up[a]*1.125f; }
+                ic.uv[0]=0; ic.uv[1]=0; ic.uv[2]=1; ic.uv[3]=1;
+                ic.rgba[0]=255; ic.rgba[1]=225; ic.rgba[2]=90; ic.rgba[3]=(unsigned char)(230*fade);
+                if (art.id) g_dbg.drawn += render_sprites(&rp, art, &ic, 1, MVP, 1);
+                for (int w = 0; w < 3; w++) {
+                    float u = fmodf(weather_time / 1.5f + w / 3.0f, 1.0f), r = 1.0f + 9.0f * u;
+                    for (int a = 0; a < 3; a++) { ring[w].c[a] = p[a] + (a == 2 ? 0.08f : 0); ring[w].ax[a] = a == 0 ? r : 0; ring[w].ay[a] = a == 1 ? r : 0; }
+                    memcpy(ring[w].uv, cell[(int)(u * 4) & 3], sizeof ring[w].uv);
+                    ring[w].rgba[0] = 255; ring[w].rgba[1] = 225; ring[w].rgba[2] = 40; ring[w].rgba[3] = (unsigned char)(160 * (1.0f - u));
+                }
+                if (shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], ring, 3, MVP, 1);
+            }
         }
 
         g_dbg.road_reflection_draws=0;
@@ -13783,8 +14197,13 @@ int main(int argc, char **argv) {
                 int e=traffic_routes[outrun_slot].encounter;
                 if(e==AI_ENCOUNTER_RACING || (e>AI_ENCOUNTER_RACING && SDL_GetTicks()<outrun_until))outrun=e;
             }
-            hs.racing = (event_race || (ai_race && race_state != 3) || outrun>=0) ? 1 : 0;
-            if (outrun>=0) {
+            int timed = g_run >= 0 && !event_race && !ai_race && outrun < 0;
+            hs.racing = (event_race || (ai_race && race_state != 3) || outrun>=0 || timed) ? 1 : 0;
+            if (timed) {   /* a drive against the clock (CAR-08): the sprint HUD with the time left and how much of the way is behind */
+                hs.circuit = 0; hs.race_kind = N2_RACE_SPRINT; hs.race_phase = HUD_RACE_RUNNING; hs.route_next = -1;
+                hs.have_race_time = 1; hs.elapsed_seconds = fmaxf(.5f, g_run_left);
+                hs.sprint_progress = g_run_far > 1 ? fmaxf(0, fminf(1, 1 - hypotf(g_run_goal[0]-carpos[0], g_run_goal[1]-carpos[1]) / g_run_far)) : 0;
+            } else if (outrun>=0) {
                 /* An outrun reuses the sprint HUD: progress is the player's lead. */
                 const AiTraffic *r=&traffic_routes[outrun_slot];
                 static float rival_xy[2];
@@ -13866,7 +14285,8 @@ int main(int argc, char **argv) {
             hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
                       !hs.racing && outrun_offer>=0?"ENTER RACE KEY: OUTRUN":
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
-            static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS];
+            hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
+            static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS + CHALLENGES + 1];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
                 HudMapIcon *ic = &shop_icons[shop_icon_n++];
@@ -13883,8 +14303,18 @@ int main(int argc, char **argv) {
                 HudMapIcon *ic = &shop_icons[shop_icon_n++];
                 ic->xy[0] = g_offer_pos[i][0]; ic->xy[1] = g_offer_pos[i][1];
                 ic->texture = race_icon_tex[k]; ic->rgb[0] = 1; ic->rgb[1] = .8f; ic->rgb[2] = .25f;
+                if (x->kind == SHOP_RACE_SPONSOR && star_icon_tex[3].id) ic->texture = star_icon_tex[3];   /* "See the X icons" */
             }
-            hs.map_icons = hs.racing ? NULL : shop_icons; hs.map_icon_n = hs.racing ? 0 : shop_icon_n;
+            for (int i = 0; career_on && g_run < 0 && i < g_star_n; i++) {   /* the flashing star of a drive on offer (CAR-08) */
+                HudMapIcon *ic = &shop_icons[shop_icon_n++]; float blink = .65f + .35f * sinf(weather_time * 6.0f);
+                ic->xy[0] = g_star_pos[i][0]; ic->xy[1] = g_star_pos[i][1]; ic->texture = star_icon_tex[2];
+                ic->rgb[0] = blink; ic->rgb[1] = .85f * blink; ic->rgb[2] = .1f;
+            }
+            if (career_on && g_run >= 0) {   /* and where it goes */
+                HudMapIcon *ic = &shop_icons[shop_icon_n++];
+                ic->xy[0] = g_run_goal[0]; ic->xy[1] = g_run_goal[1]; ic->texture = star_icon_tex[2]; ic->rgb[0] = 1; ic->rgb[1] = .85f; ic->rgb[2] = .1f;
+            }
+            hs.map_icons = hs.racing && !timed ? NULL : shop_icons; hs.map_icon_n = hs.racing && !timed ? 0 : shop_icon_n;
 
             /* Guidance: only when a route was actually solved. The bearing is
                to the next node ALONG THE ROUTE, never the straight line to the

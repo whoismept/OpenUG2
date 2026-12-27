@@ -57,7 +57,7 @@ HDRS += src/ug2_track_collision.h src/drivetrain.h src/braking.h src/resistance.
 HDRS += src/drive_trace.h src/drive_presentation.h src/drive_session.h
 SRC += src/hud_race.c
 HDRS += src/hud_race.h src/dir_scan.h
-HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h src/tournament.h
+HDRS += src/player_motion.h src/map_bake.h src/graphics_policy.h src/career.h src/shop.h src/shop_ui.h src/shop_cam.h src/garage.h src/save_replace.h src/main_menu.h src/lap_records.h src/tournament.h src/challenge.h
 
 career-test: tools/career_test.c src/career.h src/save_replace.h
 	@mkdir -p build
@@ -77,11 +77,18 @@ race-caption-test: tools/race_caption_test.c src/world.h
 .PHONY: race-caption-test
 
 # needs the game data: make career-check DATA=/path/to/game
-career-check: tools/career_check.c src/shop.h src/career.h src/save_replace.h src/nfsu2.h
+career-check: tools/career_check.c src/shop.h src/challenge.h src/career.h src/save_replace.h src/nfsu2.h
 	@mkdir -p build
 	$(CC) $(CFLAGS) -Isrc tools/career_check.c -o build/career_check -lz -lm
 	./build/career_check $(DATA)
 .PHONY: career-check
+
+# with the game data it also checks the shipped tables: make challenge-test DATA=/path/to/game
+challenge-test: tools/challenge_test.c src/challenge.h src/shop.h src/nfsu2.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) -Isrc tools/challenge_test.c -o build/challenge_test -lz -lm
+	./build/challenge_test $(if $(filter command environment,$(firstword $(origin DATA))),$(DATA))
+.PHONY: challenge-test
 
 tournament-test: tools/tournament_test.c src/tournament.h
 	@mkdir -p build
@@ -702,9 +709,9 @@ ugui-gl-state-test: tools/ugui_gl_state_test.c $(UGUI_SRC) src/ugui/ugui_gl.c sr
 	./build/ugui_gl_state_test
 
 PAUSE_TEST_INC := $(wildcard tools/pause_menu_*_test.inc)
-build/pause_menu_test: tools/pause_menu_test.c $(PAUSE_TEST_INC) $(PAUSE_TEST_SRC) $(PAUSE_TEST_HDR) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
+build/pause_menu_test: tools/pause_menu_test.c $(PAUSE_TEST_INC) tools/synth_pkgs.h tools/synth_fng.h src/pause_menu.c src/gui_view.c src/options_menu.c src/settings.c $(GUI_ART_SRC) $(HDRS) $(UGUI_SRC)
 	@mkdir -p build
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c $(PAUSE_TEST_SRC) src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/pause_menu_test.c src/gui_view.c $(GUI_ART_SRC) src/options_menu.c src/settings.c src/controls_store.c src/controls_sdl.c $(UGUI_SRC) src/ugui/ugui_gl.c src/rhi_gl_state.c -o $@ $(SDL_LIBS) $(GL_LIBS) $(UGUI_IMAGE_LIBS) $(SETTINGS_LIBS) -lm
 pause-menu-test: build/pause_menu_test
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_vector_check.py build/pause_menu_test tools/pause_menu_vectors
 	env -u UGUI_DATA -u NFSU2_DATA python3 tools/pause_menu_supplement_check.py build/pause_menu_test tools/pause_menu_vectors

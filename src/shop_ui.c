@@ -40,6 +40,15 @@
 #define K_ACCEPT      0x4F876B6Fu    /* "Accept" */
 #define K_DECLINE     0x2C119933u    /* "Decline" */
 
+/* UI_EngageMessageDialog: a text message; its lines 2 to 10 are for the original's own line breaking */
+#define N_MSG_BODY    0xDE075B61u
+static const uint32_t msg_more[9] = { 0xDE075B62u, 0xDE075B63u, 0xDE075B64u, 0xDE075B65u, 0xDE075B66u, 0xDE075B67u, 0xDE075B68u, 0xDE075B69u, 0x9EF2C7B1u };
+/* UI_SMS_Mailbox: ten rows, their backings, and the count under the header */
+#define MAIL_ROWS 10
+#define N_MAIL_COUNT  0x980822B3u
+static const uint32_t mail_row[MAIL_ROWS] = { 0x0C6E4198u, 0x0C6E4199u, 0x0C6E419Au, 0x0C6E419Bu, 0x0C6E419Cu, 0x0C6E419Du, 0x0C6E419Eu, 0x0C6E419Fu, 0x0C6E41A0u, 0x9A3674C8u };
+static const uint32_t mail_back[MAIL_ROWS] = { 0x949F4946u, 0x949F4947u, 0x949F4948u, 0x949F4949u, 0x949F494Au, 0x949F494Bu, 0x949F494Cu, 0x949F494Du, 0x949F494Eu, 0x28887236u };
+
 /* Language keys. */
 #define K_ENTER_SHOP  0x054B17DCu    /* "Enter Shop" */
 #define K_ASK_SHOP    0x15D6B438u    /* "Would you like to enter the Shop?" */
@@ -81,8 +90,10 @@ struct ShopUi {
     GvScreen bar;                 /* UI_PC_Help_Bar under the shop screens; optional */
     int bar_hover;                /* button under the pointer (0..2) or -1 */
     int race;                     /* the engage dialog offers a race, not a shop */
-    int race_accepted;
-    char race_subject[64], race_msg[128];
+    int race_accepted, race_note;   /* race_note: nothing to decline */
+    char race_from[64], race_subject[96], race_msg[900];
+    const ShopMail *mail; int mail_n, mail_at, mail_read, mail_direct, mail_opened, mail_lit;   /* the text messages */
+    char mail_line[MAIL_ROWS][112], mail_count[48];
     int lock_shown;               /* the lock over the chosen slot: 1 shown, 0 hidden, -1 unknown */
     GuiDialog quit;               /* Quit Game: the in-game quit confirmation (GD_QUIT) */
     GvDialog quit_v; int quit_loaded, quit_failed, quit_dimmed, quit_chosen;
@@ -99,6 +110,7 @@ struct ShopUi {
     int pick;                     /* chosen item, delivered by update */
     char price_only[16];
     char cash[32], price[48], total_text[32], notice[64], header[48];
+    char sponsor_line[40][40], sponsor_text[2][128], sponsor_sum[3][16]; int sponsor_top;
     char caption[GC_MAX][72];     /* screens without a price field: label and price in the caption */
     char pc_name[4][64], pc_price[4][16];   /* a performance package's contents */
     char status[256];
@@ -111,7 +123,7 @@ static int generic_browser(const ShopUi *u) {
     if (!u->menu || u->cat < 0 || u->cat >= u->menu->ncat) return 0;
     const ShopCategory *c = &u->menu->cat[u->cat];
     const ShopItem *first = c->count ? &u->menu->item[c->first] : NULL;
-    return first && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
+    return first && first->action != SHOP_DO_SPONSOR && first->action != SHOP_DO_RIM && first->action != SHOP_DO_CAR &&
            first->action != SHOP_DO_ENGINE && first->action != SHOP_DO_GEARBOX && !specialty_screen(u);
 }
 #define N_LOT_LOGO    0xB05DD708u    /* UI_CareerCarLot: 256x64 car logo box */
@@ -129,6 +141,10 @@ static int generic_browser(const ShopUi *u) {
 #define N_POOL_MASTER 0xEF8BB088u
 #define N_POOL_TITLE  0x6C9E933Eu    /* Category_Title */
 
+static int sponsors(const ShopUi *u) { return u->menu && u->menu->nitem && u->menu->item[0].action == SHOP_DO_SPONSOR; }
+#define N_SPONSOR_NAME 0xF13F76B4u    /* UI_RewardsSponsor: the sponsor's name, its logo's box and the five OPTION_n icons */
+#define N_SPONSOR_BOX  0xDF422345u
+static const uint32_t sponsor_option[5] = { 0x4B4E3888u, 0x4B4E3889u, 0x4B4E388Au, 0x4B4E388Bu, 0x4B4E388Cu };
 static int car_lot(const ShopUi *u) { return u->menu && u->menu->kind == SHOP_CARLOT; }
 /* Car Specialties: neon colours in the custom neon screen, trunk audio in the ICE shop screen. */
 static const char *specialty_screen(const ShopUi *u) {
@@ -156,7 +172,9 @@ static uint32_t swatch_name(int k) {          /* PAINT_SWATCH_<k>, k = 1..60 */
 }
 
 static const char *package_for(const ShopUi *u, SuScreen s) {
+    if (s == SU_ENGAGE && u->mail) return u->mail_read ? "UI_EngageMessageDialog.fng" : "UI_SMS_Mailbox.fng";
     if (s == SU_ENGAGE) return u->race ? "UI_EngageEventDialog.fng" : "UI_EngageShopDialog.fng";
+    if (s == SU_ITEMS && sponsors(u)) return "UI_RewardsSponsor.fng";
     if (s == SU_ITEMS && car_lot(u)) return "UI_CareerCarLot.fng";
     if (s == SU_ITEMS && swatches(u)) return "UI_Paint.fng";
     if (s == SU_ITEMS && perf_packages(u)) return "UI_ChoosePerformancePackage.fng";
@@ -256,6 +274,50 @@ static void set_window(ShopUi *u, int focus) {
     gc_snap_to(&u->car, focus - u->off);
 }
 
+static uint32_t text_key(const char *name) { uint32_t h = 0xFFFFFFFFu; for (; *name; name++) h = h * 33u + (unsigned char)*name; return h; }
+static void mail_unread(ShopUi *u, int but) {   /* "%d unread messages", without the one being read */
+    int unread = 0; for (int i = 0; i < u->mail_n; i++) unread += u->mail[i].unread && i != but;
+    const char *count = gv_text(&u->assets, text_key("SMS_MSG_NUM_UNREAD"), "%d unread messages"), *at = strstr(count, "%d");
+    snprintf(u->mail_count, sizeof u->mail_count, "%.*s%d%s", at ? (int)(at - count) : 0, count, unread, at ? at + 2 : "");
+    gv_set_text(&u->scr, N_MAIL_COUNT, u->mail_count);
+    int line = ug_scene_find_name(&u->scr.scene, N_MAIL_COUNT);
+    if (line >= 0) ug_scene_start_script(&u->scr.scene, line, S_HIGHLIGHT);
+}
+static void mail_lines(ShopUi *u) {   /* the ten rows around the chosen message */
+    int top = u->mail_at - MAIL_ROWS / 2;
+    if (top > u->mail_n - MAIL_ROWS) top = u->mail_n - MAIL_ROWS;
+    if (top < 0) top = 0;
+    for (int k = 0; k < MAIL_ROWS; k++) {
+        int i = top + k, on = i < u->mail_n, chosen = i == u->mail_at;
+        gv_set_hidden(&u->scr, mail_row[k], !on); gv_set_hidden(&u->scr, mail_back[k], !on);
+        if (!on) continue;
+        snprintf(u->mail_line[k], sizeof u->mail_line[k], "%s%s", u->mail[i].unread ? "* " : "", u->mail[i].subject);
+        gv_set_text(&u->scr, mail_row[k], u->mail_line[k]);
+        int row = ug_scene_find_name(&u->scr.scene, mail_row[k]), back = ug_scene_find_name(&u->scr.scene, mail_back[k]);
+        if (row >= 0) ug_scene_start_script(&u->scr.scene, row, chosen ? S_HIGHLIGHT : S_UNHIGHLIGHT);
+        if (back >= 0) ug_scene_start_script(&u->scr.scene, back, chosen ? S_HIGHLIGHT : S_UNHIGHLIGHT);
+    }
+    mail_unread(u, -1);
+    u->mail_lit = u->mail_at;
+}
+static void load_mail(ShopUi *u) {
+    if (!u->mail_read) {
+        gv_set_text(&u->scr, N_EV_HEADER, gv_text(&u->assets, text_key("SMS_HEADER_RECEIVED"), "Received Mobile Messages"));
+        mail_lines(u);
+        return;
+    }
+    const ShopMail *m = &u->mail[u->mail_at];
+    snprintf(u->race_from, sizeof u->race_from, "%s", m->from);
+    snprintf(u->race_subject, sizeof u->race_subject, "%s", m->subject);
+    snprintf(u->race_msg, sizeof u->race_msg, "%s", m->body);
+    gv_set_text(&u->scr, N_EV_HEADER, gv_text(&u->assets, text_key("SMS_HEADER"), "Incoming Mobile Message"));
+    gv_set_text(&u->scr, N_EV_FROM, u->race_from);
+    gv_set_text(&u->scr, N_EV_SUBJECT, u->race_subject);
+    gv_set_text(&u->scr, N_MSG_BODY, u->race_msg);
+    for (int k = 0; k < 9; k++) gv_set_hidden(&u->scr, msg_more[k], 1);
+    mail_unread(u, u->mail_at);
+    u->mail_opened = u->mail_at;
+}
 static void load_screen(ShopUi *u, SuScreen s, int focus) {
     drop_screen(u);
     u->lock_shown = -1;
@@ -286,6 +348,13 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
             gv_set_text(&u->scr, N_PAINT_NAME, u->notice);
             gv_set_text(&u->scr, N_PAINT_CASH, u->price);
         }
+    } else if (ok && s == SU_ITEMS && sponsors(u)) {            /* one contract at a time */
+        u->total = entry_count(u, s); u->lot = focus < u->total ? focus : 0; u->sponsor_top = 0;
+        for (int k = 1; k < 5; k++) gv_set_hidden(&u->scr, sponsor_option[k], 1);
+        int logo = ug_scene_find_name(&u->scr.scene, sponsor_option[0]);
+        if (logo >= 0) ug_scene_start_script(&u->scr.scene, logo, S_FADE_IN);
+        static const uint32_t bar[5] = { 0x5BA12CE1u, 0xF985DFDEu, 0u, 0u, 0u };   /* the terms' scroll bar; its arrows stay */
+        for (int k = 0; bar[k]; k++) gv_set_hidden(&u->scr, bar[k], 1);
     } else if (ok && s == SU_ITEMS && car_lot(u)) {             /* one car at a time between the two arrows */
         u->total = entry_count(u, s);
         u->lot = focus < u->total ? focus : 0;
@@ -347,12 +416,17 @@ static void load_screen(ShopUi *u, SuScreen s, int focus) {
         int panel = ug_scene_find_name(&u->scr.scene, N_PART_PANEL);
         if (panel >= 0) ug_scene_start_script(&u->scr.scene, panel, S_FADE_IN);
     }
-    if (ok && s == SU_ENGAGE && u->race) {
-        gv_set_hidden(&u->scr, N_EV_FROM, 1);
+    if (ok && s == SU_ENGAGE && u->mail) load_mail(u);
+    else if (ok && s == SU_ENGAGE && u->race) {
+        if (u->race_from[0]) gv_set_text(&u->scr, N_EV_FROM, u->race_from); else gv_set_hidden(&u->scr, N_EV_FROM, 1);
         gv_set_text(&u->scr, N_EV_SUBJECT, u->race_subject);
         gv_set_text(&u->scr, N_EV_MSG, u->race_msg);
         gv_set_text(&u->scr, N_ENG_LBL_L, gv_text(&u->assets, K_ACCEPT, "Accept"));
         gv_set_text(&u->scr, N_ENG_LBL_R, gv_text(&u->assets, K_DECLINE, "Decline"));
+        if (u->race_note) {
+            gv_set_hidden(&u->scr, N_ENG_LBL_R, 1); gv_set_hidden(&u->scr, N_ENG_RIGHT, 1);
+            gv_set_text(&u->scr, N_ENG_LBL_L, gv_text(&u->assets, K_CONTINUE, "Continue"));
+        }
         gv_set_hidden(&u->scr, N_ENG_YES, 1);
         u->engage_focus = 0;
     } else if (ok && s == SU_ENGAGE) {
@@ -378,7 +452,7 @@ ShopUi *shop_ui_create(const char *dataroot) {
     ug_cv_init(&u->canvas);
     ug_ctx_init(&u->ui);
     u->assets.main_face = -1;
-    u->pick = -1;
+    u->pick = -1; u->mail_opened = -1;
     u->assets_open = ug_assets_open_ingame(&u->assets, dataroot, NULL, u->status, sizeof u->status);
     if (u->assets_open) {
         ug_skin_resolve(&u->skin, &u->assets);
@@ -406,17 +480,39 @@ void shop_ui_destroy(ShopUi *u) {
 
 void shop_ui_open_race(ShopUi *u, const char *subject, uint32_t name_key, const char *name, const char *suffix) {
     if (!u) return;
-    u->menu = NULL; u->race = 1; u->race_accepted = 0;
+    u->menu = NULL; u->race = 1; u->race_accepted = 0; u->race_note = 0; u->race_from[0] = 0; u->mail = NULL;
     snprintf(u->race_subject, sizeof u->race_subject, "%s", subject ? subject : "");
     snprintf(u->race_msg, sizeof u->race_msg, "%s%s", name_key ? gv_text(&u->assets, name_key, name ? name : "") : name ? name : "",
              suffix ? suffix : "");
     u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
     load_screen(u, SU_ENGAGE, 0);
 }
+void shop_ui_open_call(ShopUi *u, const char *from, const char *subject, const char *text) {
+    if (!u) return;
+    shop_ui_open_race(u, subject, 0, text, NULL);
+    snprintf(u->race_from, sizeof u->race_from, "%s", from ? from : "");
+    load_screen(u, SU_ENGAGE, 0);
+}
+void shop_ui_open_note(ShopUi *u, const char *from, const char *subject, const char *text) {
+    if (!u) return;
+    shop_ui_open_call(u, from, subject, text);
+    u->race_note = 1;
+    load_screen(u, SU_ENGAGE, 0);
+}
+void shop_ui_open_mail(ShopUi *u, const ShopMail *mail, int n, int read) {
+    if (!u || !mail || n < 1) return;
+    u->menu = NULL; u->race = 0; u->race_accepted = 0;
+    u->mail = mail; u->mail_n = n; u->mail_opened = -1; u->mail_lit = -1;
+    u->mail_direct = u->mail_read = read >= 0 && read < n; u->mail_at = u->mail_read ? read : 0;
+    u->want = SU_ENGAGE; u->pick = -1; u->notice[0] = 0; u->ui_ms = 0;
+    load_screen(u, SU_ENGAGE, 0);
+}
+int shop_ui_take_read(ShopUi *u) { int i = u ? u->mail_opened : -1; if (u) u->mail_opened = -1; return i; }
+const char *shop_ui_text(const ShopUi *u, uint32_t key, const char *fallback) { return u && u->assets_open ? gv_text(&u->assets, key, fallback) : fallback; }
 int shop_ui_take_race(ShopUi *u) { int a = u && u->race_accepted; if (u) u->race_accepted = 0; return a; }
 void shop_ui_open(ShopUi *u, ShopMenu *menu) {
     if (!u || !menu) return;
-    u->race = 0;
+    u->race = 0; u->mail = NULL;
     u->menu = menu;
     u->want = SU_ENGAGE;
     u->cat = 0;
@@ -444,7 +540,7 @@ void shop_ui_close(ShopUi *u) {
     drop_bar(u);
     u->want = SU_CLOSED;
     if (u->menu) u->menu->open = 0;
-    u->menu = NULL;
+    u->menu = NULL; u->mail = NULL;
 }
 /* Pointer, in top-left virtual units (640 x 480): a click on the bar's buttons, or on the quit
    confirmation's buttons while it is up. */
@@ -468,7 +564,7 @@ static SuScreen first_screen(const ShopUi *u) {
     return SU_CATEGORY;
 }
 
-static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u)) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
+static int focused(const ShopUi *u) { return (car_lot(u) || swatches(u) || sponsors(u)) && u->shown == SU_ITEMS ? u->lot : u->off + u->car.cur; }
 
 void shop_ui_key(ShopUi *u, int key) {
     if (!shop_ui_is_open(u)) return;
@@ -477,9 +573,21 @@ void shop_ui_key(ShopUi *u, int key) {
         if (key >= 0 && key < 6) gd_input(&u->quit, map[key]);
         return;
     }
+    if (u->want == SU_ENGAGE && u->mail) {
+        if (u->mail_read) {
+            if (key != SHOP_UI_ACCEPT && key != SHOP_UI_BACK) return;
+            if (u->mail_direct) { shop_ui_close(u); return; }
+            u->mail_read = 0; load_screen(u, SU_ENGAGE, 0);
+        } else if (key == SHOP_UI_UP || key == SHOP_UI_DOWN) {
+            int to = u->mail_at + (key == SHOP_UI_DOWN ? 1 : -1);
+            if (to >= 0 && to < u->mail_n) u->mail_at = to;
+        } else if (key == SHOP_UI_ACCEPT) { u->mail_read = 1; load_screen(u, SU_ENGAGE, 0); }
+        else if (key == SHOP_UI_BACK) shop_ui_close(u);
+        return;
+    }
     if (u->want == SU_ENGAGE && u->race) {   /* Accept starts the race, Decline or Back closes */
-        if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT;
-        else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && u->engage_focus)) { shop_ui_close(u); u->race = 0; }
+        if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) u->engage_focus = key == SHOP_UI_RIGHT && !u->race_note;
+        else if (key == SHOP_UI_BACK || (key == SHOP_UI_ACCEPT && (u->engage_focus || u->race_note))) { shop_ui_close(u); u->race = 0; }
         else if (key == SHOP_UI_ACCEPT) { shop_ui_close(u); u->race = 0; u->race_accepted = 1; }
         return;
     }
@@ -492,8 +600,8 @@ void shop_ui_key(ShopUi *u, int key) {
     if (key == SHOP_UI_LEFT || key == SHOP_UI_RIGHT) {
         int dir = key == SHOP_UI_RIGHT ? 1 : -1;
         u->notice[0] = 0;
-        if (car_lot(u) && u->shown == SU_ITEMS) {
-            if (u->lot + dir >= 0 && u->lot + dir < u->total) u->lot += dir;
+        if ((car_lot(u) || sponsors(u)) && u->shown == SU_ITEMS) {
+            if (u->lot + dir >= 0 && u->lot + dir < u->total) { u->lot += dir; u->sponsor_top = 0; }
             return;
         }
         if (swatches(u) && u->shown == SU_ITEMS) {
@@ -507,6 +615,10 @@ void shop_ui_key(ShopUi *u, int key) {
             else return;
         }
         u->move_serial++; u->move_dir = dir;
+        return;
+    }
+    if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && sponsors(u) && u->shown == SU_ITEMS) {
+        u->sponsor_top += key == SHOP_UI_DOWN ? 1 : u->sponsor_top > 0 ? -1 : 0;   /* held to the end by the update */
         return;
     }
     if ((key == SHOP_UI_UP || key == SHOP_UI_DOWN) && swatches(u) && u->shown == SU_ITEMS) {
@@ -574,6 +686,11 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
     } else if (u->quit_loaded || u->quit_dimmed) drop_quit(u);
     GdResult qr = gd_poll(&u->quit);
     if (qr == GD_RES_FIRST && u->quit.spec.kind == GD_QUIT) u->quit_chosen = 1;
+    if (u->shown == SU_ENGAGE && u->mail) {
+        if (!u->mail_read && u->mail_lit != u->mail_at) mail_lines(u);
+        ug_scene_relayout(&u->scr.scene);
+        return pick;
+    }
     if (u->shown == SU_ENGAGE) {
         int l = ug_scene_find_name(&u->scr.scene, N_ENG_LEFT), r = ug_scene_find_name(&u->scr.scene, N_ENG_RIGHT);
         int want = u->engage_focus ? r : l;
@@ -626,6 +743,43 @@ int shop_ui_update(ShopUi *u, float seconds, int64_t bank,
         ug_scene_relayout(&u->scr.scene);
         int line = ug_scene_find_name(&u->scr.scene, N_LOT_TEXT);   /* its Show script stops at a faint alpha */
         if (line >= 0) { float white[4] = { 255, 255, 255, 255 }; ug_scene_app_write(&u->scr.scene, line, UG_P_COLOR, 4, white); }
+        return pick;
+    }
+    if (u->shown == SU_ITEMS && sponsors(u)) {   /* 1 the terms, 2 the bonuses, 3 the races asked for */
+        const ShopItem *it = &u->menu->item[u->menu->cat[u->cat].first + focused(u)];
+        static const uint32_t line[10] = { 0xFCC58DDAu, 0xFCC58DDBu, 0xFCC58DDCu, 0xFCC58DDDu, 0xFCC58DDEu, 0xFCC58DDFu, 0xFCC58DE0u, 0xFCC58DE1u, 0xFCC58DE2u, 0x9577494Au };
+        static const uint32_t sum[3] = { 0xF25B6BBAu, 0x7D8E1791u, 0x195D8D22u };   /* signing bonus, each URL win, race purse */
+        /* the terms, broken into the package's own ten lines; Up and Down move through them */
+        const char *t = gv_text(&u->assets, it->part_name[0], ""); int nl = 0;
+        while (*t && nl < 40) {
+            int n = 0, cut = 0;
+            while (t[n] && t[n] != '^' && n < 33) { if (t[n] == ' ') cut = n; n++; }
+            if (t[n] && t[n] != '^' && cut) n = cut;
+            snprintf(u->sponsor_line[nl++], sizeof u->sponsor_line[0], "%.*s", n, t);
+            t += n; if (*t == '^' || *t == ' ') t++;
+        }
+        if (u->sponsor_top > nl - 10) u->sponsor_top = nl > 10 ? nl - 10 : 0;
+        for (int k = 0; k < 10; k++) {
+            int l = u->sponsor_top + k;
+            gv_set_hidden(&u->scr, line[k], l >= nl || !u->sponsor_line[l][0]);
+            if (l < nl) gv_set_text(&u->scr, line[k], u->sponsor_line[l]);
+        }
+        gv_set_hidden(&u->scr, 0x3760818Du, u->sponsor_top == 0); gv_set_hidden(&u->scr, 0x3760818Eu, u->sponsor_top + 10 >= nl);
+        const char *races = gv_text(&u->assets, it->part_name[1], ""); while (*races == '^') races++;
+        snprintf(u->sponsor_text[1], sizeof u->sponsor_text[1], "%s", races);
+        gv_set_text(&u->scr, 0xF13CEF3Fu, u->sponsor_text[1]);
+        for (int k = 0; k < 3; k++) { snprintf(u->sponsor_sum[k], sizeof u->sponsor_sum[k], "$%d", it->part_price[k]); gv_set_text(&u->scr, sum[k], u->sponsor_sum[k]); }
+        gv_set_text(&u->scr, N_SPONSOR_NAME, it->label);
+        gv_set_text(&u->scr, H_HEADER_NAME, u->menu->cat[u->cat].title);
+        int logo = ug_scene_find_name(&u->scr.scene, sponsor_option[0]), box = ug_scene_find_name(&u->scr.scene, N_SPONSOR_BOX);
+        if (logo >= 0 && box >= 0) {
+            u->scr.scene.nodes[logo].tex_override = item_texture(u, it, NULL);
+            ug_scene_app_set_world_pos(&u->scr.scene, logo, u->scr.scene.nodes[box].we, u->scr.scene.nodes[box].wf);
+        }
+        int la = ug_scene_find_name(&u->scr.scene, 0x444969FDu), ra = ug_scene_find_name(&u->scr.scene, 0x444969FEu);
+        if (la >= 0) u->scr.scene.nodes[la].app_hidden = u->lot == 0;
+        if (ra >= 0) u->scr.scene.nodes[ra].app_hidden = u->lot >= u->total - 1;
+        ug_scene_relayout(&u->scr.scene);
         return pick;
     }
     gc_update(&u->car, seconds);

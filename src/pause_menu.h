@@ -1,7 +1,6 @@
 /* Host adapter for the pause menu. Game state and audio stay with the host. */
 #ifndef OPENUG2_PAUSE_MENU_H
 #define OPENUG2_PAUSE_MENU_H
-#include "career_messages.h"
 #include <SDL.h>
 #include "frontend/frontend.h"
 #include "options_menu.h"
@@ -12,8 +11,6 @@
 int pause_menu_capture_duration_valid(float elapsed_ms);
 
 typedef struct PauseMenu PauseMenu;
-/* Lent state must outlive the menu; NULL removes the career mailbox entry. */
-void pause_menu_set_messages(PauseMenu *p, Career *career, const ShopCareer *data, const char *path);
 PauseMenu *pause_menu_create(const char *dataroot);
 void pause_menu_destroy(PauseMenu *p);
 void pause_menu_open(PauseMenu *p);

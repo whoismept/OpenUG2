@@ -14,7 +14,6 @@
 #include "pause_menu_authored_test.inc"
 #include "pause_menu_behavior_test.inc"
 #include "pause_menu_options_test.inc"
-#include "pause_menu_sms_test.inc"
 
 static void focused_checks(void) {
     authored_checks();
@@ -125,8 +124,6 @@ static void correction_vector(int index) {
 
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
-    if (!strcmp(argv[1], "sms-data")) return sms_data_checks(argc > 2 ? argv[2] : NULL);
-    if (!strcmp(argv[1], "sms")) { sms_checks(); return 0; }
     if (!strcmp(argv[1], "binding")) { binding_vector(argv[2]); return 0; }
     if (!strcmp(argv[1], "motion")) { motion_vector(argc, argv); return 0; }
     if (!strcmp(argv[1], "authored-samples")) { authored_sample_fixture(); return 0; }
