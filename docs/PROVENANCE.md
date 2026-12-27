@@ -59,6 +59,7 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | HUD-11 | Gear text colour rule | provisional | `src/hud_asset.h` | C1-3/C3-3/E1 |
 | HUD-12 | Glow speed 0.82 ms per unit (fitted to captures) | fixture | `src/hud_asset.h` | capture set 5 |
 | HUD-13 | D-pad centre figure omitted (lookup key unknown) | unknown | — | C1-9 |
+| STYLE-01 | Looking into the original program established that style scores, mode masks and occurrence limits come from the player's style records; Head Start uses a short post-start window and first place, and gained-position awards compare against the first position sampled after that window. Choices in this first piece: existing local race ranks, separate player messages shown for one second without animation, and borrowed race text for Street X where popup objects are absent. Route-dependent awards and the nitrous bottle/refill system remain unported. | inferred / choice | `src/style_points.h` | `make style-points-test`, `make style-data-check` |
 
 ## Settings backend
 

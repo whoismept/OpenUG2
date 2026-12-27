@@ -4,6 +4,7 @@
 #include "hud_texture.h"
 #include "hud_baseline.h"
 #include "hud_race.h"
+#include "style_race.h"
 #include "race.h"
 #include "map_bake.h"
 #include "tex_override.h"
@@ -66,6 +67,8 @@ struct Hud {
  struct { int node,skin,scale; Texture texture; } skin_cache[256]; size_t skin_cache_count;
  HaMapFrame pick_frame; unsigned char *mask_alpha; int mask_width,mask_height;
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
+ int style_nodes[2], style_fallback, style_row, style_score, style_multiplier;
+ double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
  char *data_root;
@@ -349,7 +352,7 @@ static double fit_shift(const Hud*h,int i,int w,int ht){
  * elements, readout text). Authoring sample items and event widgets are excluded. */
 static int fit_eligible(Hud*h,int i){
  const HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return 0;
- if(n->kind==HA_KIND_TEXT){for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
+ if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1])return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
  if(i==h->drift_angle_left||i==h->drift_angle_right||i==h->drift_angle_compact||
@@ -505,6 +508,10 @@ static int load_layout(Hud*h,int mode){
   h->drift_turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  }
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=mode?node_key(h,hud_race_field_key(kind,k),HA_KIND_TEXT):-1;
+ h->style_nodes[0]=mode?node_key(h,0x27754c7fu,HA_KIND_TEXT):-1;
+ h->style_nodes[1]=mode?node_key(h,0x15d0e247u,HA_KIND_TEXT):-1;
+ h->style_fallback=mode==4 && (h->style_nodes[0]<0 || h->style_nodes[1]<0);
+ if(h->style_fallback)h->style_nodes[0]=h->style_nodes[1]=node_key(h,0x565f28aeu,HA_KIND_TEXT);
  fit_classify(h);h->layout_ready=1;return 1;
 }
 Hud *hud_init(const char*root){
@@ -519,6 +526,7 @@ Hud *hud_init(const char*root){
   if(h->packs[i].data){h->packs[i].tpk=n2_tpk_open(h->packs[i].data,(long)h->packs[i].len);catalog(h->packs+i,h->packs[i].data,h->packs[i].len,0);}else diagnostic(h,path);
  }
  for(int i=0;i<7;i++)if(h->packs[i].data)metadata(h,h->packs[i].data,h->packs[i].len,0);
+ style_config_read(&h->style_config,h->packs[5].data,h->packs[5].len);
  h->track_ok=track_map_origin(&h->packs[5],4000,h->origin);
  if(!h->track_ok)diagnostic(h,"city track metadata missing or invalid");
  load_layout(h,0);init_shader(h);return h;
@@ -735,6 +743,37 @@ static void map_overlay(Hud*h,const HudState*s,int show_route){
   if(ok)map_vertices(h,vertices,4,0,1,s->racing?.3f:.55f,s->racing?.15f:.05f);
  }
 }
+/* Each Hud belongs to one player; its live rank and clock arrive after the
+ * split-screen adapter has supplied that player's telemetry. */
+static void style_race_text(Hud *h,const HudState *s,int w,int height) {
+ unsigned mode=style_mode(s->race_kind==N2_RACE_DRAG,0,s->race_kind==N2_RACE_STREETX,
+                          s->race_kind==N2_RACE_SPRINT);
+ if(h->style_race.active && (h->style_race.event!=s->race_event_id ||
+    s->elapsed_seconds<h->style_race.elapsed))h->style_until=0;
+ StyleRaceAward award=style_race_step(&h->style_race,&h->style_config,mode,
+     s->style_enabled,s->race_phase==HUD_RACE_RUNNING,s->race_event_id,
+     s->elapsed_seconds,s->position,s->cars,s->speed_kmh/3.6f);
+ if(!s->style_enabled || s->race_phase==HUD_RACE_COUNTDOWN)h->style_until=0;
+ if(award.event.phase) {
+  h->style_row=award.row;h->style_score=award.event.score;h->style_multiplier=award.event.multiplier;
+  h->style_until=s->clock_ms+1000;
+ }
+ if(!s->style_enabled || s->clock_ms>=h->style_until || !isfinite(s->clock_ms))return;
+ const char *caption=style_language_text(h->packs[1].data,h->packs[1].len,
+                                        h->style_config.row[h->style_row].language);
+ if(!caption)return;
+ char score[48];int multiplier=h->style_multiplier>0?h->style_multiplier:1;
+ if(multiplier>1)snprintf(score,sizeof score,"+%dx%d",h->style_score/multiplier,multiplier);
+ else snprintf(score,sizeof score,"+%d",h->style_score);
+ for(int k=0;k<2;k++) {
+  int i=h->style_nodes[k];if(i<0)continue;
+  HaNode *n=h->package.nodes+i;HaNode saved=*n;n->appearance=1;
+  if(h->style_fallback){n->position[0]=284;n->position[1]=k?-2:-9;
+   n->size[0]=n->size[1]=.9f;n->justification=2;}
+  h->tint_rgba[0]=202;h->tint_rgba[1]=244;h->tint_rgba[2]=138;h->tint_rgba[3]=255;h->tint_on=1;
+  text(h,i,k?score:caption,w,height);h->tint_on=0;*n=saved;
+ }
+}
 /* Text with its role's tint (C1-3/E1 gear colour; others authored). */
 static void role_text(Hud*h,int i,int role,int gear,int change,double speed_mps,const char*s,int w,int height){if(i<0)return;HaNode*n=h->package.nodes+i;ha_text_tint(role,gear,change,speed_mps,h->settings.gear_standstill_mps,n->color,h->settings.gear_colour,h->tint_rgba);h->tint_on=1;text(h,i,s,w,height);h->tint_on=0;}
 void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int height){if(!h)return;
@@ -863,6 +902,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  quad(h,i,rect,uv,t,angle,w,height,i==h->player,roads,mapuv,heading);if(owned)rhi_texture_destroy(t.id);if(roads)map_overlay(h,s,!authored_map);}
  h->tint_on=0;h->clip[3]=0;
  if(!s->hide_gauge){char buf[32];if(ha_speed(s->speed_kmh/3.6,!s->imperial_units,buf))text(h,h->speed,buf,w,height);else diagnostic(h,"speed suppressed: invalid or outside 0..INT_MAX");if(!ha_gear(s->gear,buf))diagnostic(h,"unsupported gear state");role_text(h,h->gear,HA_TEXT_GEAR,s->gear,s->gear_change_in_progress!=0,s->speed_kmh/3.6,buf,w,height);text(h,h->unit,s->imperial_units?"MPH":"KM/H",w,height);}
+ style_race_text(h,s,w,height);
  if(s->racing)race_text(h,s,w,height,compact_angle);
  else notice_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
