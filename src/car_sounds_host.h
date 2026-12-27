@@ -46,6 +46,10 @@ static void car_audio_render(int16_t *out,int frames,float volume)
 {
     /* Upstream grants legacy nitrous without fitted upgrade levels: stock bank.
      * PROVENANCE[CAR-SOUND-01] */
-    car_sounds_render(car_audio,car_audio_active,0,volume,out,frames);
+    /* The original level is relative to the engine, and this engine is played
+     * below full level: the nitrous follows it, so their balance is kept.
+     * 11000 is the output scale the engine gets in driving_audio_cb. */
+    float engine=fminf(1.f,fmaxf(0.f,g_engine.master_volume))*(11000.f/32767.f);
+    car_sounds_render(car_audio,car_audio_active,0,volume*engine,out,frames);
 }
 #endif

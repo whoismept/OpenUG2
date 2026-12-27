@@ -40,7 +40,7 @@ int main(void)
         SDL_PauseAudioDevice(device,1);
         audio_race_start(device,"build/scratch/no-such-car-sounds");
         assert(car_audio && car_audio_device==device);
-        g_engine.master_volume=0;g_road_vol=g_skid=g_hit=g_scrape=0;
+        g_vol_engine=0;g_engine.master_volume=1;g_road_vol=g_skid=g_hit=g_scrape=0;
         g_vol_master=g_vol_sfx=1;
         CarNitrous *v=&car_audio->nos[0];v->loaded=1;
         car_audio->nos_bus=1;v->envelope_ms=450;v->delay_ms=300;
@@ -53,6 +53,12 @@ int main(void)
         v->gain[0]=v->gain[1]=v->gain[2]=1;
         audio_car_sounds_input(device+1,1,0);render(out);assert(!energy(out,1024));
         audio_car_sounds_input(device,1,0);render(out);assert(energy(out,1024)>0);
+        /* The nitrous follows the level the engine is played at: half gives a quarter of the energy. */
+        audio_car_sounds_input(device,0,1);audio_car_sounds_input(device,1,0);render(out);
+        long long full=energy(out,1024);
+        g_engine.master_volume=.5f;audio_car_sounds_input(device,0,1);audio_car_sounds_input(device,1,0);render(out);
+        long long half=energy(out,1024);assert(full>0 && half>full/5 && half<full/3);
+        g_engine.master_volume=1;
         /* Pause discards one-shots and loops before an engine callback can return. */
         audio_pause(device,1);assert(!car_audio_active && !car_audio->nos_on);
         render(out);assert(!energy(out,1024));
