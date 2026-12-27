@@ -8,7 +8,8 @@
  * 0x34A16, 64 bytes each: name +0, own name hash +32, u8 stage +37, u16 bank reward +38, title language key
  *         +40, place trigger hash +44, u8 +52 (3 magazine, 4 DVD), float stars needed +60 (DVD).
  * 0x34A17, 20 bytes each: name offset +0, condition kind +2, u8 class +3, four parameter bytes +8, sender
- *         language key +16. The texts are the language entries <name>_SUBJECT and <name>_BODY.
+ *         language key +16. Tip rows have class 9 at +5 and signed bank reward +12.
+ *         The texts are the language entries <name>_SUBJECT and <name>_BODY.
  * 0x34A19, 16 bytes each: a sponsor's name offset +0, u16 bank for each URL win +2, three race modes it asks for
  *         +4 (1 circuit, 2 drift, 3 drag, 4 sprint, 5 street X: they match the SPONSOR_INFO texts), name hash +8,
  *         u16 signing bonus +12, u16 +14 not decoded. A stage's five sponsors: hashes at +8..+24 of its 0x34A18 record.
@@ -34,7 +35,7 @@ typedef struct {
     int stage, by_outruns, count, seconds, type, reward[3];
     uint32_t title, place; int pay;      /* a showcase's magazine; the trigger to reach; a showcase's bank */
 } Challenge;
-typedef struct { char name[36]; uint32_t hash, from, after; int kind, count, stage; } CareerMessage;
+typedef struct { char name[36]; uint32_t hash, from, after; int kind, count, stage, sms_class; int64_t reward; } CareerMessage;
 typedef struct { char name[24]; uint32_t hash; int stage, mode[3], per_win, bonus; } CareerSponsor;
 typedef struct {
     int n, nsms, nsponsor;
@@ -94,7 +95,9 @@ static int challenge_read(const unsigned char *d, long len, ChallengeData *out) 
                 const unsigned char *b = sms + r; CareerMessage *m = &out->sms[out->nsms];
                 challenge_name(pool, npool, b[0] | b[1] << 8, m->name, sizeof m->name);
                 m->hash = shop_hash(m->name); m->kind = b[2]; m->from = shop_rd_u32(b + 16); m->after = shop_rd_u32(b + 8);
-                m->count = b[8] | b[9] << 8; m->stage = b[10] | b[11] << 8;
+                m->count = b[8] | b[9] << 8; m->stage = b[10] | b[11] << 8; m->sms_class = b[5];
+                uint32_t reward = shop_rd_u32(b + 12);
+                m->reward = (reward & 0x80000000u) ? (int64_t)reward - 0x100000000LL : reward;
                 if (m->name[0]) out->nsms++;
             }
             for (long r = 0; r + 80 <= nstage; r += 80)
@@ -138,7 +141,7 @@ static int message_due(const CareerMessage *m, const ShopProgress *g, int (*done
     case SMS_URL: return m->stage >= 1 && m->stage < 8 && g->wins[m->stage][SHOP_RACE_URL] >= m->count;
     case SMS_SPONSOR: return m->stage >= 1 && m->stage < 8 && g->wins[m->stage][SHOP_RACE_SPONSOR] >= m->count;
     case SMS_CHALLENGE: return done && done(m->hash, ctx);
-    default: return 0;   /* DVD covers (by stars), car unlocks and loading tips are not in OpenUG2 */
+    default: return 0;   /* other conditions, including tips received by driving through their signs */
     }
 }
 

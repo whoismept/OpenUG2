@@ -237,6 +237,7 @@ static ShopMail g_mail[CAREER_MESSAGES]; static uint32_t g_mail_hash[CAREER_MESS
 static char g_mail_from[CAREER_MESSAGES][64], g_mail_subject[CAREER_MESSAGES][96], g_mail_body[CAREER_MESSAGES][1280];
 static int career_flag(const Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_owns(c, k); }
 static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_grant(c, k); }
+#include "world_tips.h"
 static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
     int stage, n, lost = 0; memset(out, 0, 8 * sizeof *out);
     for (int i = 0; c && i < c->nowned; i++) {
@@ -1617,6 +1618,8 @@ static unsigned char *load_car_texture_data(const char *path,const char *root,
     }
     return data;
 }
+
+#include "world_tip_draw.h"
 
 /* Detached player-car load used by the in-process selector. It owns every
  * allocation until commit, so malformed or incomplete cars leave the active
@@ -8135,6 +8138,7 @@ int main(int argc, char **argv) {
     Career career; char career_file[512] = "";
     int career_on = career_opt && (!shot || shop_open_opt != -3 || menu_screen_opt >= 0), career_writable = 0, career_recorded = 0, career_pay = 0;
     career_new(&career);
+    static WorldTips tips; int tips_loaded = 0;
     ShopSite shop_sites[SHOP_MAX_SITES]; int shop_nsites = 0, shop_near = -1, race_near = -1;
     static ShopFxDef shop_fx_def[SHOP_KINDS][SHOP_FX_PARTS];   /* the region's marker particle definitions */
     char shop_track[64] = "";
@@ -10168,6 +10172,22 @@ int main(int argc, char **argv) {
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
             race_near = -1;   /* a career race's marker within reach (SHOP-11): its 8 m square and half a car */
             if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world, trackname); }
+            if (career_on && g_chal_read && g_chal.n && !tips_loaded) {
+                char path[1024]; long len = 0;
+                snprintf(path, sizeof path, "%s/TRACKS/ROUTESL4RA/PathsFreeRoam.bin", dataroot);
+                unsigned char *data = n2_read_file(path, &len);
+                world_tips_parse(&tips, &g_chal, data, len); free(data); tips_loaded = 1;
+            }
+            if (career_on && roam && !pause_frame && !quick_ev && g_run < 0 && g_chal_read) {
+                int old_owned = career.nowned; int64_t old_money = career.money;
+                if (world_tip_collect(&tips, &g_chal, &career, carpos[0], carpos[1]) >= 0) {
+                    if (career_writable) cam_mkdir_parents(career_file);
+                    if (!career_writable || !career_save(&career, career_file)) {
+                        career.nowned = old_owned; career.money = old_money;
+                        if (career_writable) fprintf(stderr, "Career: could not write %s\n", career_file);
+                    } else g_unread = career_unread(&career);
+                }
+            }
             for (int i = 0; roam && career_on && shop_near < 0 && i < g_offer_n; i++) {
                 float dx = g_offer_pos[i][0] - ground_pos[0], dy = g_offer_pos[i][1] - ground_pos[1];
                 if (fabsf(dx) < CAREER_ENGAGE_M && fabsf(dy) < CAREER_ENGAGE_M && fabsf(g_offer_pos[i][2] - ground_pos[2]) < 8.0f) { race_near = i; break; }
@@ -14352,6 +14372,19 @@ int main(int argc, char **argv) {
             if (nring && shop_fx_tex[0].id) g_dbg.drawn += render_sprites(&rp, shop_fx_tex[0], ring, nring, MVP, 1);
             for (int k = 0; k < SHOP_KINDS; k++)
                 if (nicon[k] && shop_icon_tex[k].id) g_dbg.drawn += render_sprites(&rp, shop_icon_tex[k], icon + first[k], nicon[k], MVP, 1);
+        }
+        if (career_on && !g_customizing && !main_menu_is_open(main_menu) &&
+            g_dbg.show_track && !pause_frame && !ai_race && !world.city.race.active && !quick_ev && g_run < 0 &&
+            race_state == 1 && (passmode==0 || passmode==2)) {
+            static TipDraw tip_draw;
+            int tip_near = world_tip_nearest(&tips, &g_chal, &career, carpos);
+            float pos[3] = {0, 0, 0};
+            if (tip_near >= 0) {
+                pos[0] = tips.zone[tip_near].cx; pos[1] = tips.zone[tip_near].cy;
+                pos[2] = world_ground_z(&scene, pos[0], pos[1], carpos[2]);
+            }
+            g_dbg.drawn += tip_draw_frame(&tip_draw, tip_near, pos, &rp, dataroot,
+                (float)fmin(frame_seconds, .1), view_cam, V, P, MVP, W);
         }
         /* Career race markers (SHOP-11): the XEE_Event_<mode> look, a MODE_ICON over a ring wave on the
            start line, as the global effect definitions name them; placed by OpenUG2 (no placements ship). */
