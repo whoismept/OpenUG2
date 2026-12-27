@@ -47,7 +47,7 @@ ea-adpcm-test: build/ea_adpcm_test
 movie-player-test: build/movie_player_test
 	@if test -f "$(VP6_MOVIES)/ealogo_en.vp6"; then ./build/movie_player_test frames "$(VP6_MOVIES)/ealogo_en.vp6"; else echo 'movie-player-test: SKIP (set VP6_MOVIES)'; fi
 
-audio-sink-test: tools/audio_sink_test.c src/audio.c src/audio.h
+audio-sink-test: tools/audio_sink_test.c src/audio.c src/audio.h src/music.c src/music_player.c src/music_trax.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/audio_sink_test.c src/music.c src/music_player.c src/music_trax.c src/gui_nav.c $(SFX_SRC) -o build/audio_sink_test $(SDL_LIBS) -lm
 	SDL_AUDIODRIVER=dummy ./build/audio_sink_test
