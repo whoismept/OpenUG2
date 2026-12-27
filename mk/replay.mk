@@ -19,3 +19,7 @@ replay-screen-check: tools/replay_screen_check.c tools/synth_fng.h $(REPLAY_TEST
 	@./build/replay_screen_check; status=$$?; if [ $$status -ne 77 ]; then exit $$status; fi
 
 .PHONY: replay-test replay-host-test replay-screen-check
+
+HDRS += src/host_event_filter.h
+
+HDRS += src/host_actor_presence.h src/replay_actor_presence.h

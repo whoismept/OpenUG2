@@ -23,6 +23,7 @@
 #include <assert.h>
 #include <time.h>
 #include <limits.h>
+#include "host_event_filter.h"
 #include <SDL.h>
 
 #include "nfsu2.h"
@@ -34,6 +35,7 @@
 #include "drive_trace.h"
 #include "player_motion.h"
 #include "drive_presentation.h"
+#include "host_actor_presence.h"
 #include "tire_marks.h"
 #include "tire_marks_drive.h"
 #include "ai.h"
@@ -739,6 +741,7 @@ static void shop_choose(ShopMenu *m, int index, Career *career, int career_on, i
 #include "camera.h"      /* gameplay camera (docs/CAMERA.md) */
 #include "pause_menu.h"
 #include "replay_host.h"
+#include "replay_actor_presence.h"
 #include "options_menu.h"
 #include "settings.h"
 #include "controls_sdl.h"
@@ -3058,6 +3061,14 @@ static int event_region(const char *troot, char (*tracks)[64], int ntrack, int i
 
 /* The region table's circuit flag of an event (0x3414C, as world.c reads it); every Paths file of a region holds
    the whole table, so one is kept while the region stays the same. */
+static int replay_filter(void *user, const SDL_Event *event, SDL_Window *window, uint32_t pad_edge) {
+    ReplayHost *replay = user;
+    (void)pad_edge;
+    if (!rh_is_open(replay)) return 0;
+    rh_event(replay, event, window);
+    return 1;
+}
+
 static int event_circuit(const char *troot, const char *region, int id) {
     static char have[64]; static unsigned char *d; static long len;
     if (strcmp(have, region)) {
@@ -6348,6 +6359,7 @@ int main(int argc, char **argv) {
     AiCar ai_templates[N_OPENWORLD_AI];memcpy(ai_templates,ais,sizeof ai_templates);
     AiRace race_drivers[N_RACE_AI]={0};
     PhysManual drag_gear={0};AiDrive drag_line={0};
+    HostActorPresence actor_presence={0};
     float drag_lane=0,drag_lanes[WORLD_MAXGRID];int drag_lanen=0,drag_shift=0,drag_change=0;
     int race_prepare_pending=world.city.race.active;
     /* load_circuit also REWRITES spawn/heading0 to the circuit start; a static
@@ -7577,6 +7589,10 @@ int main(int argc, char **argv) {
     const int deterministic_sim=shot || raudit || daudit || resident_route_audit || resident_drive_audit;
     float throttle=0,player_wheel_angle=0;int handbrake=0,nitro_active=0;
     /* One-tick display delay: interpolate only copies, never gameplay state. */
+    ReplayHost *replay = rh_create(dataroot);
+    actor_presence.recordedfn = replay_actor_present; actor_presence.recorded_user = replay;
+    GameCam replay_camera={0}; float replay_view[4][3]={{0}}; int replay_return = 0;
+    float camtgt[3]={0}; int camtgt_init=0;
     AiCar pose_before={0},pose_now={0};
     DrivePresentation dynamic_before={0},dynamic_now={0};
     AiCar ai_pose_before[N_WORLD_AI]={0},ai_pose_now[N_WORLD_AI]={0};
@@ -7584,9 +7600,6 @@ int main(int argc, char **argv) {
     unsigned ai_pose_generation[N_WORLD_AI]={0};
     float shake_before=0,shake_now=0;
     float camera_want_before[3]={0},camera_target_before[3]={0};
-    ReplayHost *replay = rh_create(dataroot);
-    GameCam replay_camera={0}; float replay_view[4][3]={{0}}; int replay_return = 0;
-    float camtgt[3]={0}; int camtgt_init=0;
     GameCam gc; gamecam_init(&gc);   /* docs/CAMERA.md */
     if (arg_cam_opt >= 0) { gc.settings.opt[0] = arg_cam_opt; gamecam_apply_option(&gc); }
     int saved_mouse_look=gc.settings.mouse_look, saved_camera=gc.settings.opt[0], vsync_at=-1, level_at=0;   /* values in use */
@@ -7608,7 +7621,8 @@ int main(int argc, char **argv) {
         sim_counter=resident_frame_counter;
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
-        int pause_frame = pause_menu_is_open(pause_menu) || rh_is_open(replay) || replay_return;
+        HostEventFilter event_filter[3] = {{0}};
+        int pause_frame = pause_menu_is_open(pause_menu);
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -7620,6 +7634,8 @@ int main(int argc, char **argv) {
             if (done) printf("resident retired frames=%u total=%u ms peak-step=%u ms\n",
                              retire_frames, retire_total_ms, retire_peak_ms);
         }
+        pause_frame |= rh_is_open(replay) || replay_return;
+        event_filter[1] = (HostEventFilter){replay_filter, replay};
         /* M89 race audit: one synthetic RETURN at 1 s, delivered through SDL so
            the production race_state==3 Enter branch runs exactly as written. */
         static long ra_f = 0; static int ra_sent = 0, ra_start = -1;
@@ -7649,7 +7665,7 @@ int main(int argc, char **argv) {
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
-            if (rh_is_open(replay)) { rh_event(replay, &e, win); continue; }
+            if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -7767,12 +7783,12 @@ int main(int argc, char **argv) {
                 pause_frame = 1;
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
+                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
                     PauseContext pctx; pe_context_default(&pctx);
                     pctx.race = world.city.race.active && ai_race ? 1 : PE_RACE_NONE;
                     pctx.race_actions_disabled = 1;
                     pctx.replay_available = pctx.race && race_state==1 && !g_dbg.freecam && rh_available(replay);
                     pause_menu_set_context(pause_menu,&pctx);
-                    pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
                     pause_menu_open(pause_menu);
                     pause_cursor = SDL_ShowCursor(SDL_QUERY);
                     SDL_ShowCursor(SDL_ENABLE);
@@ -8580,11 +8596,15 @@ int main(int argc, char **argv) {
            capture/audit runs retain synchronous preparation: their simulated
            time can outrun wall-clock I/O by orders of magnitude. The paced
            physics-driven audit exercises the ordinary asynchronous path. */
+        const float *load_at=carpos;
         /* Race-grid placement may be kilometres from the menu resident.
          * Prepare it during countdown, then keep following the player. */
         int resident_enabled = world2 && (race_state == 0 || race_state == 1) &&
             (!shot || want_event_id || daudit || resident_drive_audit) && !sstatic &&
             (!capture_policy.freeze_motion || resident_route_audit || resident_drive_audit);
+        AiCar replay_focus={0}; ReplayPose focus_pose={.player=&replay_focus};
+        int replay_focus_on=rh_pose(replay,0,&focus_pose);
+        if(replay_focus_on)load_at=replay_focus.pos;
         int wanted_scenery=world.city.mode==MODE_RACE_EVENT && world.city.active_ev>=0
             ?world.city.ev[world.city.active_ev].id:runtime_scenery_event;
         if(world.city.mode==MODE_FREEROAM && !scenery_preview_set)wanted_scenery=-1;
@@ -8595,11 +8615,8 @@ int main(int argc, char **argv) {
             resident_args.scenery_event=wanted_scenery;
         }
         float target[2] = {0, 0};
-        AiCar replay_focus={0}; ReplayPose focus_pose={.player=&replay_focus};
-        int replay_focus_on=rh_pose(replay,0,&focus_pose);
         int resident_wanted = resident_enabled &&
-                world_resident_target(&resident_policy, replay_focus_on?replay_focus.pos[0]:carpos[0],
-                                      replay_focus_on?replay_focus.pos[1]:carpos[1],
+                world_resident_target(&resident_policy, load_at[0], load_at[1],
                                       active_resident->center[0],
                                       active_resident->center[1], target);
         if(replay_return && !resident_wanted)replay_return=0;
@@ -9061,6 +9078,7 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
@@ -10824,7 +10842,10 @@ int main(int argc, char **argv) {
                 gamecam_tick(&gc,ahead.pos,ahead.vel,ahead.head,ahead.ride_ready?&ahead.ride:NULL,car_body_ride,gc_drift,NULL,cut);
             }
             rh_pose(replay,0,&replay_pose); render_alpha=rh_alpha(replay); headlights_on=replay_pose.lights;
+            frame_policy.hud_blocked = 1;
         }
+        actor_presence.freeze_live_visibility = rh_is_open(replay);
+        frame_policy.legacy_smoke &= !rh_is_open(replay);
         float render_up[3]={car_up[0],car_up[1],car_up[2]};
         if(!deterministic_sim && render_player.ride_ready && !sstatic && !capture_policy.freeze_motion)
             phys_ride_up(&render_player.ride,render_player.head,render_up);
@@ -11056,7 +11077,7 @@ int main(int argc, char **argv) {
                 for(int pass=0;pass<4;pass++) {
                     int moved=0;
                     for(int k=0;k<draw_nai;k++) {
-                        if(!rh_present(replay,k,ai_actor_present(k,ai_race,nai,traffic_routes)))continue;
+                        if(!host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes))continue;
                         float ex=render_ais[k].pos[0]-view_cam[0],ey=render_ais[k].pos[1]-view_cam[1],
                               ez=render_ais[k].pos[2]-view_cam[2];
                         if(ex*ex+ey*ey+ez*ez>GAMECAM_CAR_RANGE*GAMECAM_CAR_RANGE)continue;
@@ -11123,8 +11144,8 @@ int main(int argc, char **argv) {
             else for(int a=0;a<3;a++){vbb[a]=opponent_profile.body[a*2];vbb[a+3]=opponent_profile.body[a*2+1];}
             float vc[3],vr=car_view_sphere(vbb,render_ais[k].pos,render_ais[k].head,vc);
             render_ais[k].render_visible=g_dbg.traffic_cull_off || sphere_in_view(MVP,vc,vr);
-            if(!rh_is_open(replay))ais[k].render_visible=render_ais[k].render_visible;
-            if((rh_present(replay,k,ai_actor_present(k,ai_race,nai,traffic_routes))) && sphere_in_view(MVP,vc,vr))g_dbg.traffic_visible++;
+            if(!actor_presence.freeze_live_visibility)ais[k].render_visible=render_ais[k].render_visible;
+            if((host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes)) && sphere_in_view(MVP,vc,vr))g_dbg.traffic_visible++;
         }
         rp.p->uUnlit = 0.0f; rp.p->uSpec = 0.0f;   /* world is matte */
         rp.p->uAmbient = g_dbg.ambient; rp.p->uDiffuse = g_dbg.diffuse;
@@ -11634,7 +11655,7 @@ int main(int argc, char **argv) {
             ug2_vec3(rp.p->uColor, 0.0f, 0.0f, 0.0f); rp.p->uAlpha = 0.5f;
             for (int c=0; g_dbg.car_shadow_quality<=0 && c<=draw_nai; c++) {
                 if((c==0 && player_hidden) ||
-                   (c>0 && !rh_present(replay,c-1,ai_actor_present(c-1,ai_race,nai,traffic_routes))) ||
+                   (c>0 && !host_draw_actor_present(&actor_presence,c-1,ai_race,nai,traffic_routes)) ||
                    (c>0 && !render_ais[c-1].render_visible))continue;
                 float *cp = c==0 ? render_player.pos : render_ais[c-1].pos;
                 WGroundHit ground;
@@ -12145,7 +12166,7 @@ int main(int argc, char **argv) {
                Their geometry is the initial car snapshot, so its stance and
                wheel tier must stay paired with it after an in-process switch. */
             for (int k = 0; k < draw_nai; k++) {
-                if(!rh_present(replay,k,ai_actor_present(k,ai_race,nai,traffic_routes)))continue;
+                if(!host_draw_actor_present(&actor_presence,k,ai_race,nai,traffic_routes))continue;
                 int visual=ai_actor_visual(k,ai_race,nai,world.city.race.active);
                 const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
                 const N2Scene *draw_scene=tv?&tv->scene:&opponent_car;
@@ -12620,7 +12641,7 @@ int main(int argc, char **argv) {
             rhi_cmd_bind_pipeline(cpipe.halo);   /* over its own lens, but still occluded */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 1.0f;
             for (int c=0; c<draw_nai; c++) {
-                if((!rh_present(replay,c,ai_actor_present(c,ai_race,nai,traffic_routes))) || !render_ais[c].render_visible)continue;
+                if((!host_draw_actor_present(&actor_presence,c,ai_race,nai,traffic_routes)) || !render_ais[c].render_visible)continue;
                 int visual=ai_actor_visual(c,ai_race,nai,world.city.race.active);
                 const CarSwitchCandidate *tv=(!ai_race || world.city.race.active) && traffic[visual].gpu?&traffic[visual]:NULL;
                 const float (*lamps)[4]=tv?tv->bloom:opponent_bloom;
@@ -12732,7 +12753,7 @@ int main(int argc, char **argv) {
         }
 
         /* drift smoke: camera-facing billboards, light + fading, additive-ish */
-        if (!rh_is_open(replay) && smoken > 0) {
+        if (frame_policy.legacy_smoke && smoken > 0) {
             float lz = sqrtf(look[0]*look[0]+look[1]*look[1]+look[2]*look[2]); if(lz<1e-4f)lz=1;
             float ld[3]={look[0]/lz,look[1]/lz,look[2]/lz};
             float rt[3];                                   /* look x up(0,0,1) */
@@ -12962,7 +12983,7 @@ int main(int argc, char **argv) {
         int draw_race_hud = g_devui;
 #endif
         /* the stage-8 HUD REPLACES the diagnostic overlay; never both at once */
-        if (hud_active || rh_is_open(replay)) draw_race_hud = 0;
+        if (hud_active || frame_policy.hud_blocked) draw_race_hud = 0;
         if (ai_race && nai > 0 && race_state != 3 && draw_race_hud) {
             rhi_cmd_bind_pipeline(ovp->screen);   /* screen space, no depth test */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f;
@@ -13071,7 +13092,7 @@ int main(int argc, char **argv) {
 #else
         int draw_menu_hud = g_devui;
 #endif
-        if (hud_active || rh_is_open(replay)) draw_menu_hud=0;
+        if (hud_active || frame_policy.hud_blocked) draw_menu_hud=0;
         if (race_state == 3 && draw_menu_hud) {
             /* car selector (Left/Right): a tight row of pips, chosen lit white */
             float cw = 0.02f, cx0 = -((ncars-1)*cw)/2.0f;
@@ -14379,7 +14400,6 @@ int main(int argc, char **argv) {
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
-    rh_destroy(replay);
     pause_menu_destroy(pause_menu);
     if (opt_store_open) st_reg_close(&opt_store);
 #ifdef DEBUG_UI
@@ -14440,6 +14460,7 @@ int main(int argc, char **argv) {
     }
     world_city_free(&world.city);
     world_props_reset();
+    rh_destroy(replay);
     free(aipath.xy);
     free(ai_drive_path.xy);
     rhi_shader_destroy(dbgshader);
