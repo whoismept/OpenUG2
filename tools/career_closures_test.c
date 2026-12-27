@@ -36,14 +36,14 @@ static void synthetic(void) {
         memcpy(polygons[i].corners,corners,sizeof corners);
     }
     WGTable table;assert(wg_open(ov,sizeof ov,groups,sizeof groups,&table));
-    const int events[]={-2,-3,-4,-5,-6,-1,42,99,0};
+    const int events[]={-2,-3,-4,-5,-6,-1,42,42|WG_RUN_BACKWARD,99,0};
     for(unsigned k=0;k<sizeof events/sizeof *events;k++) {
         int event=events[k];WGSelection sel;N2Scene s={0};
         assert(wg_selection_open(&table,event,&sel));
         assert(wce_bun(&s,&data,1,event));
         int visible=0;
         for(unsigned row=0;row<8;row++) {
-            int expected=event==0 || row==6 || (event<=-2 && (int)row==-2-event) || (event==42 && row==5);
+            int expected=event==0 || row==6 || (event<=-2 && (int)row==-2-event) || (wg_scenery_event(event)==42 && row==5);
             assert(wg_selection_visible(&sel,7,row)==expected);
             float pos[]={10*row+.1f,0,0},vel[]={-1,0};
             const float bb[]={-.5f,-.5f,0,.5f,.5f,1.5f};

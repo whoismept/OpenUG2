@@ -5,9 +5,10 @@
 #include "world_scenery.h"
 
 static int wce_bun(N2Scene *scene,const UG2TrackCollision *data,uint32_t bundle,int event) {
-    if(!scene || !data || event < -6 || event > 65535 || !data->activation.count || data->activation.count>256 ||
+    if(!scene || !data || event < -6 || event > 0x1ffff || (event > 0 && !wg_scenery_event(event)) || !data->activation.count || data->activation.count>256 ||
        scene->count<0 || data->count>(size_t)(INT_MAX-scene->count) ||
        (data->count && !data->polygons))return 0;
+    event=wg_scenery_event(event);
     N2Mesh *walls=data->count?calloc(data->count,sizeof *walls):NULL;
     if(data->count && !walls)return 0;
     int count=0;

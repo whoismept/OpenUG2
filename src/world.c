@@ -503,10 +503,10 @@ static int world_neighborhood_load_facade(World *w, const char *troot,
         if (options->scenery_event) {
             /* Missing-own-group requests still select common scenery only. */
             int eff = w->neighborhood.inst_stats.scenery_effective;
-            printf("SCENERY SELECTION mode=%s event=%d hidden-placements=%ld "
-                   "[load-time only; shared/unknown groups and direction flags unchanged]\n",
+            printf("SCENERY SELECTION mode=%s event=%d%s hidden-placements=%ld "
+                   "[load-time only; shared/unknown groups unchanged]\n",
                    eff == -1 ? "free" : eff ? "event" : "unfiltered",
-                   options->scenery_event, w->neighborhood.inst_stats.scenery_hidden);
+                   eff, options->scenery_event > 0xffff ? " backward" : "", w->neighborhood.inst_stats.scenery_hidden);
         }
         for (int r = 0; r < nreg; r++) {
             w->neighborhood.rgn[r].mesh0 = 0;
@@ -570,7 +570,7 @@ static int world_neighborhood_load_facade(World *w, const char *troot,
         uint32_t bundle=0xffffffffu;
         for(const unsigned char *p=(const unsigned char*)trackname;*p;p++)bundle=bundle*33u+*p;
         int before=w->neighborhood.scene.count;
-        int event=instance_world?w->neighborhood.inst_stats.scenery_effective:options?options->scenery_event:0;
+        int event=instance_world?w->neighborhood.inst_stats.scenery_effective:options?options->scenery_event>0?options->scenery_event&0xffff:options->scenery_event:0;
         if(!wce_bun(&w->neighborhood.scene,&w->neighborhood.track_collision,bundle,event))return 0;
         printf("BUN collision: %zu groups, %zu source polygons, %zu local polygons, %d wall meshes; %zu activation groups, event=%d effective=%d\n",
             w->neighborhood.track_collision.groups,w->neighborhood.track_collision.total,
@@ -1590,6 +1590,10 @@ int world_set_mode(World *w, int mode, int evidx) {
    backward grid sits across the median. Unnamed grids keep every slot. */
 #define GRID_FORWARD_POSITION 0x8e55c895u  /* "ForwardStartingPosition" */
 #define GRID_BACKWARD_POSITION 0x8f90f7bfu /* "BackwardStartingPosition" */
+#define LINE_FORWARD_START 0x6a56b90au     /* "ForwardStartLine" */
+#define LINE_BACKWARD_START 0xeec70374u    /* "BackwardStartLine" */
+#define LINE_FORWARD_FINISH 0xc96cd7fdu    /* "ForwardFinishLine", open courses only */
+#define LINE_BACKWARD_FINISH 0xdbe66fa7u   /* "BackwardFinishLine" */
 static int race_load_grid_named(const World *w, const char *troot, int evid,
                                 float (*out)[3], int cap, unsigned only,float *heading);
 static int race_load_grid(const World *w, const char *troot, int evid,
@@ -1622,7 +1626,7 @@ static int race_load_grid_named(const World *w, const char *troot, int evid,
                 if ((int)tid != evid) continue;
                 /* Forward/BackwardStartLine are never parking slots, including
                    the legacy fallback when numbered positions are absent. */
-                if(name==0x6a56b90au || name==0xeec70374u)continue;
+                if(!only && (name==LINE_FORWARD_START || name==LINE_BACKWARD_START))continue;
                 if (only && name != only) continue;
                 float pos[3];memcpy(pos,d+off+16,sizeof pos);
                 if(!isfinite(pos[0]) || !isfinite(pos[1]) || !isfinite(pos[2]))continue;
@@ -1645,6 +1649,7 @@ static int race_load_grid_named(const World *w, const char *troot, int evid,
     return n;
 }
 
+#define GRID_DROP 10.0f   /* how far under its marker a grid's road is still taken for the marker's own */
 static int wg_unique_road(const N2Scene *scene,float x,float y,float *z);
 /* Match terrain-labelled pavement only at the shipped height on a drivable slope.
    Some authored markers have obsolete heights. Preserve a matching road layer;
@@ -1655,7 +1660,24 @@ int world_race_grid_ground(const N2Scene *scene,const WEvent *event,const float 
     float normal[3];int surface=world_ground_pose(scene,grid[0],grid[1],grid[2],z,normal);
     if((surface==WSURF_ROAD || (surface==WSURF_TERRAIN && normal[2]>=.7f)) &&
        fabsf(*z-grid[2])<=(surface==WSURF_TERRAIN?.2f:1))return 1;
-    return wg_unique_road(scene,grid[0],grid[1],z);
+    if(wg_unique_road(scene,grid[0],grid[1],z))return 1;
+    /* Stacked roads: the first one under the marker, if it hangs close above it. The backward grid of 4201-4203
+       is written at 0 over its road at -6.6, with another road at -19 below that. */
+    if(surface!=WSURF_ROAD || *z>grid[2] || grid[2]-*z>GRID_DROP || normal[2]<.7f)return 0;
+    float above;
+    return world_ground_at(scene,grid[0],grid[1],N2_GROUND_HIGHEST,&above)==WSURF_NONE || above<=*z+.25f;
+}
+
+/* The start and finish lines of the event's direction: a circuit laps at its start line and has no other,
+   an open course ends at its finish line. */
+static void race_load_lines(const World *w, const char *troot, int evid, WRace *race) {
+    int backward=w->city.ev[race->ev].backward;float line[WORLD_MAXGRID][3],heading=0;
+    race->has_start_line=race_load_grid_named(w,troot,evid,line,WORLD_MAXGRID,
+        backward?LINE_BACKWARD_START:LINE_FORWARD_START,&heading)>0;
+    if(race->has_start_line)memcpy(race->start_line,line[0],sizeof race->start_line);
+    race->has_finish_line=!w->city.ev[race->ev].circuit && race_load_grid_named(w,troot,evid,line,WORLD_MAXGRID,
+        backward?LINE_BACKWARD_FINISH:LINE_FORWARD_FINISH,&heading)>0;
+    if(race->has_finish_line)memcpy(race->finish_line,line[0],sizeof race->finish_line);
 }
 
 /* Direction of travel: the outline an event is ordered by, turned round for a backward race. Its lanes and
@@ -1707,12 +1729,32 @@ int world_race_start_way(World *w, const char *troot, int evidx, int maxlaps, in
         R->ngate++;
     }
     R->ngrid = race_load_grid(w, troot, e->id, R);
+    race_load_lines(w, troot, e->id, R);
     R->active = R->ngate > 0;
     R->next = 0; R->lap = 0; R->cleared = 0; R->havep = 0;
     printf("race armed: event %d (%s%s), %d gates from the 0x3414c outline, "
            "%d start-grid slots (0x34146), %d lap(s)\n",
            e->id, n2_race_name(e->info.kind), e->backward?", backward":"", R->ngate, R->ngrid, R->maxlaps);
     return R->ngate;
+}
+
+/* The point of a course nearest to (x,y), as a gate across it, and how far along it lies; `heading` leaves
+   out the stretches driven the other way. Returns the distance to it. */
+static float course_project(const N2Path *path,float px,float py,float half,const float *heading,WGate *gate,float *along) {
+    float best=INFINITY,at=0;
+    for(int j=0;j<path->n-1;j++) {
+        float x=path->xy[2*j],y=path->xy[2*j+1];
+        float dx=path->xy[2*j+2]-x,dy=path->xy[2*j+3]-y,d=hypotf(dx,dy);
+        if(d<.01f)continue;
+        float t=fmaxf(0,fminf(1,((px-x)*dx+(py-y)*dy)/(d*d)));
+        float error=hypotf(x+t*dx-px,y+t*dy-py);
+        if(error<best && (!heading || dx*cosf(*heading)+dy*sinf(*heading)>0)) {
+            best=error;*along=at+t*d;
+            *gate=(WGate){.x=x+t*dx,.y=y+t*dy,.dx=dx/d,.dy=dy/d,.half=half,.node=-1};
+        }
+        at+=d;
+    }
+    return best;
 }
 
 /* The outline is a coarse map line, not a decoded retail checkpoint table.
@@ -1728,42 +1770,48 @@ int world_race_bind_course(WRace *race,const N2Path *path,float half) {
         if(j)length+=hypotf(path->xy[2*j]-path->xy[2*j-2],path->xy[2*j+1]-path->xy[2*j-1]);
     }
     if(length<1)return 0;
-    struct { WGate gate;float along; } projected[WORLD_MAXGATE];
+    struct { WGate gate;float along; } projected[WORLD_MAXGATE+1];int n=0;
     for(int k=0;k<race->ngate;k++) {
         if(!isfinite(race->gate[k].x) || !isfinite(race->gate[k].y) || !isfinite(race->gate[k].half))return 0;
-        float best=INFINITY,along=0;projected[k].gate=race->gate[k];projected[k].along=0;
-        for(int j=0;j<path->n-1;j++) {
-            float x=path->xy[2*j],y=path->xy[2*j+1];
-            float dx=path->xy[2*j+2]-x,dy=path->xy[2*j+3]-y,d=hypotf(dx,dy);
-            if(d<.01f)continue;
-            float t=fmaxf(0,fminf(1,((race->gate[k].x-x)*dx+(race->gate[k].y-y)*dy)/(d*d)));
-            float error=hypotf(x+t*dx-race->gate[k].x,y+t*dy-race->gate[k].y);
-            if(error<best) {
-                best=error;projected[k].along=along+t*d;
-                projected[k].gate=(WGate){.x=x+t*dx,.y=y+t*dy,.dx=dx/d,.dy=dy/d,
-                    .half=fmaxf(race->gate[k].half,half),.node=-1};
-            }
-            along+=d;
-        }
+        projected[n].gate=race->gate[k];projected[n].along=0;
+        course_project(path,race->gate[k].x,race->gate[k].y,fmaxf(race->gate[k].half,half),NULL,&projected[n].gate,&projected[n].along);
+        n++;
     }
     int loop=hypotf(path->xy[0]-path->xy[2*path->n-2],path->xy[1]-path->xy[2*path->n-1])<.01f;
+    /* The outline's ends are only where the map line begins and stops, up to hundreds of metres from the
+       lines the race is driven between. The authored ones take their place wherever the course passes them. */
+    WGate line;float along;const float *facing=race->grid_named && isfinite(race->grid_heading)?&race->grid_heading:NULL;
+    if(race->has_start_line && course_project(path,race->start_line[0],race->start_line[1],half,facing,&line,&along)<=half) {
+        /* an open course counts nothing before its start; the map line's own first point is not a gate there */
+        if(loop && n<WORLD_MAXGATE)memmove(projected+1,projected,(size_t)n++*sizeof *projected);
+        else if(!loop) {
+            int kept=1;for(int k=1;k<n;k++)if(projected[k].along>along)projected[kept++]=projected[k];
+            n=kept;
+        }
+        projected[0].gate=line;projected[0].along=along;
+    }
+    if(!loop && race->has_finish_line && course_project(path,race->finish_line[0],race->finish_line[1],half,NULL,&line,&along)<=half &&
+       along>projected[0].along+.5f) {
+        int kept=1;for(int k=1;k<n;k++)if(projected[k].along<along-.5f)projected[kept++]=projected[k];
+        n=kept;projected[n].gate=line;projected[n++].along=along;
+    }
     float origin=projected[0].along;
-    if(loop)for(int k=0;k<race->ngate;k++) {
+    if(loop)for(int k=0;k<n;k++) {
         projected[k].along-=origin;if(projected[k].along<0)projected[k].along+=length;
     }
     /* Stable insertion sort; gate zero remains the authored start/finish. */
-    for(int k=1;k<race->ngate;k++) {
-        WGate gate=projected[k].gate;float along=projected[k].along;int j=k;
-        while(j>0 && projected[j-1].along>along) {projected[j]=projected[j-1];j--;}
-        projected[j].gate=gate;projected[j].along=along;
+    for(int k=1;k<n;k++) {
+        WGate gate=projected[k].gate;float at=projected[k].along;int j=k;
+        while(j>0 && projected[j-1].along>at) {projected[j]=projected[j-1];j--;}
+        projected[j].gate=gate;projected[j].along=at;
     }
-    int n=0;WGate ordered[WORLD_MAXGATE];
-    for(int k=0;k<race->ngate;k++) {
+    int total=n;WGate ordered[WORLD_MAXGATE+1];n=0;
+    for(int k=0;k<total;k++) {
         if(k && projected[k].along-projected[k-1].along<.5f)continue;
         if(loop && k && length-projected[k].along<.5f)continue;
         ordered[n++]=projected[k].gate;
     }
-    if(n<2)return 0;
+    if(n<2 || n>WORLD_MAXGATE)return 0;
     memcpy(race->gate,ordered,(size_t)n*sizeof *ordered);race->ngate=n;return 1;
 }
 
