@@ -16,7 +16,7 @@ static int g_fit_pending; static GarageFit g_fit_restore;
 enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
 static int g_custom_on = 1, g_customizing, g_fit_setup;
 static char g_custom_file[512];
-static int g_garage_on = 1, g_shop_car_chosen;
+static int g_garage_on = 1, g_shop_car_chosen, g_shop_car_committed;
 static char g_garage_file[512];
 static int shop_ui_is_open(ShopUi *ui) { return ui && ui->open; }
 static void shop_ui_notice(ShopUi *ui, const char *message) { (void)message; ui->notices++; }
