@@ -8296,9 +8296,9 @@ int main(int argc, char **argv) {
                         n2_mod_catalog(dataroot, cdata, clen, &car, modification);
                         /* Vinyl UVs belong to the previous car; a successful
                            swap starts the new car without that decal. */
+                        g_fit_pending = 0;
                         clear_car_vinyl();
                         carname = next_car; selcar = requested; kit_cursor = 0;
-                        g_fit_pending = 0;
                         if(g_stage1_requested) {
                             stage1_drive_init(&g_stage1,&next_stage1,&next_resistance,0);
                             stage3_drive_brakes(&g_stage1,&next_brakes,0,0);
@@ -9066,6 +9066,7 @@ int main(int argc, char **argv) {
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
+        struct { int garage_ready, hud_blocked, front_car, legacy_smoke; } frame_policy={1,0,0,1};
         int player_placed=!g_ride_ready && speed==0 && vel[0]==0 && vel[1]==0;
         float sim_wheel_scale=g_dbg.wheel_scale>0.05f?g_dbg.wheel_scale:1.0f;
         float car_ride=carprof.ride*sim_wheel_scale;
@@ -9091,10 +9092,11 @@ int main(int argc, char **argv) {
                 printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
         }
+        frame_policy.garage_ready &= !g_shop_txn;
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
         int front_car = quick_previewing || quick_ev || g_customizing;
-        if (!g_shop_txn && (g_garage_on || front_car) && g_dbg.car_name[0]) {
+        if (frame_policy.garage_ready && (g_garage_on || front_car || frame_policy.front_car) && g_dbg.car_name[0]) {
             static int start_done; static char loaded_car[32];
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
@@ -9412,10 +9414,10 @@ int main(int argc, char **argv) {
             }
             else if (act == MM_RESUME_CAREER) printf("main menu: Resume Career ($%lld, %d events won)\n", (long long)career.money, career_wins(&career));
             else if (act == MM_NEW_CAREER) {
-                shop_cancel();
-                g_fit_pending = 0;
                 career_new(&career);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
+                shop_cancel();
+                g_fit_pending = 0;
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
                 if (career_on && career_writable) { cam_mkdir_parents(career_file); career_save(&career, career_file); career_saved = 1; }
@@ -14345,8 +14347,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
-    shop_cancel();
     race_log_stop(&race_log);g_dbg.race_log=NULL;
     if(drive_trace_file && fclose(drive_trace_file))
         fprintf(stderr,"Driving trace close failed: %s\n",drive_trace_path);
@@ -14359,6 +14359,8 @@ int main(int argc, char **argv) {
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);
     rhi_buffer_destroy(g_tm_mesh.cbo);rhi_buffer_destroy(g_tm_mesh.ibo);
+    shop_settle(&shop_menu, shop_ui, &career, career_writable, career_file);
+    shop_cancel();
     for(int t=TM_TEX_ROAD;t<TM_TEX_COUNT;t++)if(g_tm_tex[t].id)rhi_texture_destroy(g_tm_tex[t]);
     free(race_ai_source);g_dbg.race_ai_source=NULL;
     if(opponent_wheelmesh.vbo.id) {
