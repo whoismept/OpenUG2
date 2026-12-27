@@ -17,6 +17,8 @@ extern "C" {
 
 typedef struct CxInput {
     CbBindings b;                      /* what the game queries and the Controls screen edits */
+    uint32_t virt_held;                /* touch overlay: bit a holds action a */
+    uint32_t virt_edge;                /* touch press edges, consumed by the next event query */
     SDL_Joystick *joy[CB_MAX_PADS];
     SDL_GameController *gc[CB_MAX_PADS];   /* only to ask SDL for axis names */
     StProfile *profile;                /* carries the joystick device records (heap) */
@@ -24,7 +26,6 @@ typedef struct CxInput {
     int have_root;
     int profile_writable;              /* the profile file is absent (to be created) or was loaded: only then may it be written */
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
-    uint32_t virt_held;                /* touch overlay: bit a holds action a */
     int ready;
 } CxInput;
 

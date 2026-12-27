@@ -7616,12 +7616,6 @@ int main(int argc, char **argv) {
         float frame_scale=deterministic_sim?1:(float)fmin(frame_seconds*PHYS_TICKRATE,8);
         int sim_reset=0,presentation_snap=0;
         int pause_frame = pause_menu_is_open(pause_menu);
-        /* Context can change without input, for example when approaching a shop. */
-        unsigned touch_ctx = 0;
-        if (world.city.race.active && world.city.race.kind == N2_RACE_DRAG) touch_ctx |= TC_CTX_DRAG;
-        if (outrun_offer >= 0 || race_near >= 0) touch_ctx |= TC_CTX_OUTRUN;
-        if (shop_near >= 0) touch_ctx |= TC_CTX_SHOP;
-        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch_ctx, touch.aspect);
         if (retired_resident) {
             uint32_t begin = SDL_GetTicks();
             /* ponytail: work quota, not a hard millisecond deadline. Keep GL
@@ -7642,6 +7636,12 @@ int main(int argc, char **argv) {
         static float ra_maxresid = 0, ra_maxpre = 0;
         static int ra_prev_mask = -1;
         static WGroundHit ra_prev_ground; static int ra_have_ground = 0, ra_ground_spikes = 0;
+        /* Context can change without input, for example when approaching a shop. */
+        unsigned touch_ctx = 0;
+        if (world.city.race.active && world.city.race.kind == N2_RACE_DRAG) touch_ctx |= TC_CTX_DRAG;
+        if (outrun_offer >= 0 || race_near >= 0) touch_ctx |= TC_CTX_OUTRUN;
+        if (shop_near >= 0) touch_ctx |= TC_CTX_SHOP;
+        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch_ctx, touch.aspect);
         if (raudit) {
             if (ra_f == 0)
                 printf("RA menu showcase pos(%.3f %.3f %.3f) hdg %+.4f  race_state %d\n",
@@ -7669,11 +7669,16 @@ int main(int argc, char **argv) {
             /* SDL also synthesises mouse events for fingers. Handle each touch once. */
             if (touch.enabled && ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
                 ((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && e.button.which == SDL_TOUCH_MOUSEID))) continue;
-            uint32_t touch_edge = tc_event(&touch, &e);
-            uint32_t pad_edge = cx_joy_edges(&g_cx, &e) | touch_edge;
+            uint32_t touch_edge = 0;
+#ifdef OPENUG2_LOCAL_PLAYER_H
+            if (lp_touch_event(&g_cx, &e))
+#endif
+                touch_edge = tc_event(&touch, &e);
+            g_cx.virt_edge = touch_edge;
             /* Feed upstream's pointer handlers, including the pause/options press and release path. */
             if (touch.enabled && touch_menu) tc_pointer_event(&touch, &e, tw, th,
                 !pause_menu_is_open(pause_menu) && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui)));
+            uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
                 if (pause_menu_is_open(pause_menu) && !main_menu_dialog_open(main_menu)) {   /* its option screens */
                     int used = 0;
@@ -13430,15 +13435,15 @@ int main(int argc, char **argv) {
             hud_last_state = hs;
             if (!shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) hud_draw(hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
-        { int tw, th; SDL_GetWindowSize(win, &tw, &th);
-          tc_set_window_size(&touch, tw, th);
-          tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch.ctx, th > 0 ? (float)tw / th : 1.0f);
-          if (touch_draw) tc_draw(&touch, touch_draw, W, H); }
         if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
             if (pause_menu_is_open(pause_menu)) pause_menu_draw(pause_menu, W, H);
             main_menu_draw(main_menu, W, H);
         }
+        { int tw, th; SDL_GetWindowSize(win, &tw, &th);
+          tc_set_window_size(&touch, tw, th);
+          tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch.ctx, th > 0 ? (float)tw / th : 1.0f);
+          if (touch_draw) tc_draw(&touch, touch_draw, W, H); }
         /* State the in-game shops read, in every build (the developer block below
            republishes it with the rest of its readouts). */
         g_dbg.kmh=PHYS_KMH(speed);
