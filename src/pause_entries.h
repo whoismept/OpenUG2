@@ -30,6 +30,7 @@ typedef struct PauseContext {
     int substate4;                /* racing sub-state 4 (selects the "lost progress" texts, 2.4) */
     int replay_available;         /* replay data exists: the Replay entry is focusable */
     int online_flag;              /* the extra online flag of the quit confirmation texts (2.4) */
+    int race_actions_disabled;    /* host has no restart, leave-race or world-map action */
 } PauseContext;
 
 /* Retail career free-roam pause: mode 1, no race, Options available, no replay data. */
