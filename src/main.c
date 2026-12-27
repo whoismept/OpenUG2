@@ -37,6 +37,8 @@
 #include "render.h"
 #include "speed_blur.h"
 #include "rhi.h"
+#include "platform_ios.h"
+static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 1; }
 #include "touch_controls.h"
 #include "physics.h"
 #include "drag_shift_rules.h"
@@ -96,6 +98,7 @@ static NetRace g_net;
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
 static int g_shop_car_chosen;      /* the player bought or selected the car shown, this visit */
+#include "frame_hooks.h"
 static const Career *g_shop_career;   /* read by shop_owned while the shop screens are open */
 /* What the shops installed, per car (garage.h), and a stored setup waiting for its car to load. */
 static Garage g_garage; static int g_garage_on; static char g_garage_file[512];
@@ -113,6 +116,7 @@ static void shop_restore_performance(const GarageFit *f) {
 }
 /* The front end's own setups (Customize), beside the career's: what is fitted there costs nothing and never
    reaches the career's cars. */
+#include "movie_screen.h"
 static Garage g_custom; static int g_custom_on; static char g_custom_file[512];
 static int g_customizing;        /* a shop is open from Customize */
 enum { SETUP_CAREER, SETUP_CUSTOM, SETUP_STOCK };
@@ -1253,12 +1257,14 @@ static void shop_settle(ShopMenu *m, ShopUi *ui, Career *career, int writable, c
 #include "host_countdown_intro.h"
 #include "world_scenery.h"
 #include "ground_motion.h"
+#include "nis_render.h"
 #include "debug.h"
 #include "camera.h"      /* gameplay camera (docs/CAMERA.md) */
 #include "pause_menu.h"
 #include "replay_host.h"
 #include "replay_actor_presence.h"
 #include "options_menu.h"
+#include "career_airport.h"
 #include "settings.h"
 #include "controls_sdl.h"
 #include "ugui/ugui_gl.h"
@@ -3976,9 +3982,31 @@ static int event_reversible(const char *troot, const char *region, int id) {
 #include "local_player.h"
 #include "split_result_policy.h"
 static CxInput g_cx;                                     /* key/button bindings (Controls screen) and joysticks */
+#include "career_movie.h"
+typedef struct CareerMovieFrame {
+    Career *career;
+    const char *root, *file;
+    char *pending;
+    SDL_AudioDeviceID device;
+    Uint64 *sim_counter;
+    int *running, *writable;
+} CareerMovieFrame;
+static int career_movie_frame(void *user) {
+    CareerMovieFrame *f = user;
+    if (f->pending[0]) {
+        *f->running = career_movie_play(f->career, f->root, f->pending, f->device, *f->writable ? f->file : NULL);
+        f->pending[0] = 0;
+        *f->sim_counter = SDL_GetPerformanceCounter();
+    }
+    return *f->running;
+}
+static void movie_input_event(void *user, const SDL_Event *event) {
+    if (event) (void)cx_joy_edges((CxInput *)user, event);
+}
 static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxCaps *caps, StRegStore *store, int *store_open) {
     PauseMenu *pm = pause_menu_create(dataroot);
     if (!pm) return NULL;
+    pause_menu_set_map_legend(pm, 1);
     st_gfx_defaults(gfx);
     const RhiCaps *rc = rhi_caps();
     st_gfx_caps_full(caps, 1 + (rc->max_samples >= 4) + (rc->max_samples >= 8));   /* off, 4x, 8x */
@@ -4034,6 +4062,7 @@ static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int qui
 }
 
 int main(int argc, char **argv) {
+    N2_IOS_STARTUP_OR_FAIL(&argc, &argv)
     collide_walls_selftest();
     phys_selftest();
     world_ground_selftest();
@@ -4150,7 +4179,11 @@ int main(int argc, char **argv) {
        that have no live system with clearly-labelled sample values. */
     int hud_opt = 1, hud_preview_opt = 0, hud_dest_set = 0;   /* --no-hud turns it off */
     int career_opt = 1;   /* --no-career: no bank balance, no career.sav */
-    int touch_opt = 0;       /* --touch: on-screen driving controls */
+#ifdef N2_IOS
+    int touch_opt = 1;
+#else
+    int touch_opt = 0;
+#endif
     TouchControls touch;
     TcDraw *touch_draw = NULL;
     int menu_opt = 1;        /* --no-menu: straight into free roam, no front end */
@@ -5835,13 +5868,14 @@ int main(int argc, char **argv) {
     SDL_Window *win = SDL_CreateWindow("OpenUG2",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, render_width, render_height,
         window_flags |
-        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE));
+        (capture_window ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE) | N2_IOS_WINDOW_FLAGS);
     if (!win) { fprintf(stderr,"window: %s\n",SDL_GetError()); return 1; }
     /* The device also sets tightly packed readback rows (odd-width captures)
        and the swap interval: audits pace explicitly, so no vsync for them. */
     { RhiDeviceDesc dev = { RHI_BACKEND_DEFAULT,
                             shot || ai_drive_audit || !vsync_saved() ? 0u : (uint32_t)RHI_DEVICE_VSYNC, win };
       if (rhi_device_create(&dev) != RHI_OK) return 1; }
+    N2_IOS_AFTER_GL(win);
     const RhiCaps *caps = rhi_caps();
     printf("anti-aliasing: %d sample(s) per pixel (most %d)\n", samples > caps->max_samples ? caps->max_samples : samples > 1 ? samples : 1, caps->max_samples);
     { int32_t dw,dh; const int32_t *limit = caps->max_viewport;
@@ -5867,6 +5901,7 @@ int main(int argc, char **argv) {
     g_tex_s3tc = caps->tex_bc1;
     printf("texture path: %s\n", g_tex_s3tc ? "S3TC direct (glCompressedTexImage2D)"
                                             : "CPU DXT decode (no s3tc extension)");
+    ms_set_event_handler(movie_input_event, &g_cx);
     /* Texture detail, set before any texture is uploaded so the first upload
        already gets the requested filter. */
     { g_tex_aniso_max = caps->max_anisotropy > 1.0f ? (int)caps->max_anisotropy : 1;
@@ -8412,6 +8447,7 @@ int main(int argc, char **argv) {
     PostRaceInfo results_info={0}; PostRace *postrace=NULL;
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
+    NisRender *intro_people = NULL;
     const char *outrun_notice=NULL;Uint32 outrun_notice_until=0;
 #ifdef OPENUG2_MENU
     Fe frontend;
@@ -8454,6 +8490,10 @@ int main(int argc, char **argv) {
     if (menu_wanted && menu_screen_opt < 0 && !menu_keys_opt)
         running = boot_sequence_play(dataroot, adev);
     int pending_car = -1, pending_track = -1;
+    CareerAirport airport = {0};
+    float airport_fallback[4] = {0}; char airport_fallback_track[64] = "";
+    int airport_skip_pending = 0, airport_restore = 0, airport_load_failed = 0;
+    int airport_expected_car = -1, airport_expected_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
     static ExhaustFlame exhaust_flame;
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
@@ -8587,7 +8627,14 @@ int main(int argc, char **argv) {
     career_start.report=save_notice_report;
     PhysClock sim_clock={0};
     Uint64 sim_counter=SDL_GetPerformanceCounter();
+    host_frame_hook_set(0, ios_frame_hook, NULL);
     const double sim_frequency=(double)SDL_GetPerformanceFrequency();
+    char career_movie_pending[24] = "";
+    int career_movies_enabled = !shot && !sshot && !raudit && !daudit && !resident_route_audit &&
+        !resident_drive_audit && !pause_shot && !drive_trace_path && !menu_keys_opt && menu_screen_opt < 0;
+    CareerMovieFrame movie_frame = {&career, dataroot, career_file,
+                                    career_movie_pending, adev, &sim_counter, &running, &career_writable};
+    host_frame_hook_set(1, career_movie_frame, &movie_frame);
     const int deterministic_sim=shot || raudit || daudit || resident_route_audit || resident_drive_audit;
     float throttle=0,player_wheel_angle=0;int handbrake=0,nitro_active=0;
     /* One-tick display delay: interpolate only copies, never gameplay state. */
@@ -8643,6 +8690,7 @@ int main(int argc, char **argv) {
      * from Display. Start with saved values before the menu is first built. */
     StGraphics opt_gfx = saved_gfx;StGfxCaps opt_caps;StRegStore opt_store;int opt_store_open=0;
     while (running) {
+        if (!host_frame_hooks_run()) break;
         pf_mark(PF_FRAME_TOP);
         uint32_t resident_frame_begin = SDL_GetTicks();
         Uint64 resident_frame_counter = SDL_GetPerformanceCounter();
@@ -8705,6 +8753,9 @@ int main(int argc, char **argv) {
         if(g_dbg.traffic_target>N_TRAFFIC_MAX)g_dbg.traffic_target=N_TRAFFIC_MAX;
         /* Quick Race's Traffic Level: none, the usual number, twice that, all there are */
         traffic_world.traffic_target=quick_ev?(const int[4]){0,N_AI,2*N_AI,N_TRAFFIC_MAX}[quick_race.traffic]:g_dbg.traffic_target;
+        if (airport.active && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) ||
+            race_state != 1 || pending_car >= 0 || pending_track >= 0 ||
+            strcmp(trackname, "STREAML4RA") || strcmp(carname, CAREER_LOAN_CAR))) career_airport_skip(&airport);
         race_intro_retain(&race_intro,race_state==0 && ai_race && world.city.race.active && !race_prepare_pending &&
             !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui));
         int intro_skipped = 0;
@@ -8775,6 +8826,14 @@ int main(int argc, char **argv) {
                     }
                 }
                 if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT) main_menu_key(main_menu, MM_BACK);
+                continue;
+            }
+            if (!pause_frame && (airport.active || airport.waiting || intro_skipped) && !main_menu_is_open(main_menu) &&
+                ((e.type == SDL_KEYDOWN && !e.key.repeat) || e.type == SDL_CONTROLLERBUTTONDOWN ||
+                 e.type == SDL_JOYBUTTONDOWN || pad_edge)) {
+                if (airport.waiting) airport_skip_pending = 1;
+                else career_airport_skip(&airport);
+                intro_skipped = 1;
                 continue;
             }
             if (shop_ui_is_open(shop_ui)) {   /* the shop screens take every key and pad press */
@@ -9346,6 +9405,21 @@ int main(int argc, char **argv) {
         }
 #endif
 
+        if (airport.waiting || airport_restore) {
+            int lost = main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) ||
+                menu_reopen >= 0 || race_state != 1 || ai_race || world.city.race.active ||
+                (pending_car >= 0 && pending_car != airport_expected_car) ||
+                (pending_track >= 0 && pending_track != airport_expected_track);
+            if (lost) {
+                if (pending_car >= 0 && pending_car == airport_expected_car) pending_car = -1;
+                if (pending_track >= 0 && pending_track == airport_expected_track) {
+                    pending_track = -1;
+                    if (airport_restore) g_career_return_pending = 0;
+                }
+                career_airport_skip(&airport); airport_restore = 0;
+                airport_expected_car = airport_expected_track = -1;
+            }
+        }
         /* Track changes are transactional: build the new resident and its
            navigation/event catalog first, then atomically swap the active
            pointers. A failed load leaves the current drive untouched. */
@@ -9359,6 +9433,7 @@ int main(int argc, char **argv) {
             if (requested >= 0 && requested < ncars && (requested != selcar || reload)) {
                 const char *next_car = carlist[requested];
                 if (fabsf(PHYS_KMH(speed)) > 1.0f) {
+                    if (airport.waiting && requested == airport_expected_car) airport_load_failed = 1;
                     printf("car switch deferred: stop the car before selecting %s\n", next_car);
                 } else {
                     CarSwitchCandidate candidate;
@@ -9370,6 +9445,7 @@ int main(int argc, char **argv) {
                          !stage4_car_read(candidate.globaldata,candidate.globallen,next_car,&next_lateral) ||
                          !stage5_car_read(candidate.globaldata,candidate.globallen,next_car,&next_contacts) ||
                          !stage5_body_car_read(candidate.globaldata,candidate.globallen,next_car,&next_body)))) {
+                        if (airport.waiting && requested == airport_expected_car) airport_load_failed = 1;
                         car_switch_release(&candidate);
                         fprintf(stderr, "car switch failed for %s; keeping %s\n",
                                 next_car, carname);
@@ -9458,6 +9534,7 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (requested == airport_expected_car) airport_expected_car = -1;
         }
         if (pending_track >= 0 && !g_shop_txn) {
             sim_reset=1;
@@ -9488,6 +9565,7 @@ int main(int argc, char **argv) {
                 if (ok) ok = world_city_load(&next_city, &next_resident->world,
                                              troot, next_track) > 0;
                 if (!ok) {
+                    if (airport.waiting && requested == airport_expected_track) airport_load_failed = 1;
                     world_resident_free(next_resident);
                     world_city_free(&next_city);
                     fprintf(stderr, "track switch failed for %s; keeping %s\n",
@@ -9614,6 +9692,7 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (requested == airport_expected_track) airport_expected_track = -1;
         }
 
         /* Both K and the panel use one stopped-car transaction, before drawing. */
@@ -9768,6 +9847,15 @@ int main(int argc, char **argv) {
             resident_args.scenery_event=wanted_scenery;
         }
         float target[2] = {0, 0};
+        int airport_preparing = airport.waiting && pending_track < 0 && pending_car < 0 &&
+            !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui) && race_state == 1 &&
+            !strcmp(trackname, "STREAML4RA") && !strcmp(carname, CAREER_LOAN_CAR);
+        int restoring_before = airport_restore;
+        int restoring_airport = airport_restore && pending_track < 0 &&
+            !strcmp(trackname, airport_fallback_track);
+        /* The car moves only once the new area is ready: load and check the area where it will stand. */
+        if(airport_preparing)load_at=airport.pose;
+        else if(restoring_airport)load_at=airport_fallback;
         int resident_wanted = resident_enabled &&
                 world_resident_target(&resident_policy, load_at[0], load_at[1],
                                       active_resident->center[0],
@@ -9777,7 +9865,7 @@ int main(int argc, char **argv) {
             if(!resident_wanted)memcpy(target,active_resident->center,sizeof target);
             resident_wanted=1;
         }
-        int background = resident_scenery_applied==resident_args.scenery_event && race_state != 0 && (!raudit || (ai_drive_audit && resident_realtime)) && !resident_sync && !resident_route_audit &&
+        int background = resident_scenery_applied==resident_args.scenery_event && race_state != 0 && !airport_preparing && !restoring_airport && (!raudit || (ai_drive_audit && resident_realtime)) && !resident_sync && !resident_route_audit &&
                          (!shot || (resident_drive_audit && resident_realtime));
         if (candidate_resident && (!resident_wanted || !background ||
             candidate_resident->center[0] != target[0] ||
@@ -9817,7 +9905,7 @@ int main(int argc, char **argv) {
                     build_status = candidate_resident &&
                         world_resident_build(candidate_resident, &resident_args,
                                           target[0], target[1],
-                                          carpos[0], carpos[1], carpos[2],
+                                          load_at[0], load_at[1], load_at[2],
                                           &build_timing) ? 1 : -1;
                 } else if (candidate_resident || prepared_status) {
                     if (!candidate_resident) {
@@ -9828,7 +9916,7 @@ int main(int argc, char **argv) {
                     }
                     build_status = prepared_status < 0 ? -1 :
                         world_resident_finish_step(candidate_resident,
-                            carpos[0], carpos[1], carpos[2], 128, &candidate_timing);
+                            load_at[0], load_at[1], load_at[2], 128, &candidate_timing);
                     build_timing = candidate_timing;
                     unsigned elapsed = SDL_GetTicks() - build_begin;
                     finish_frames++; finish_total_ms += elapsed;
@@ -10024,6 +10112,48 @@ int main(int argc, char **argv) {
         }
         /* Includes a ready result whose cell has since been marked failed. */
         world_resident_free(prepared);
+        if (airport.waiting && pending_track < 0 && pending_car < 0) {
+            int failed = airport_load_failed || !airport_preparing || !resident_enabled ||
+                (resident_wanted && target[0] == failed_resident_cell[0] && target[1] == failed_resident_cell[1]);
+            if (!failed && !resident_wanted) {
+                WGroundHit hit;
+                int ground_kind = world_ground_hit(&scene, airport.pose[0], airport.pose[1], airport.pose[2], &hit);
+                if (ground_kind == WSURF_NONE ||
+                    hit.z > airport.pose[2] + .5f) failed = 1;
+                else {
+                    memcpy(carpos, airport.pose, sizeof carpos); carpos[2] = hit.z;
+                    memcpy(spawn, carpos, sizeof spawn);
+                    world2_spawn_xy[0] = carpos[0]; world2_spawn_xy[1] = carpos[1];
+                    world2_spawn_z = world2_support_ref = carpos[2]; world2_support_cat = ground_kind;
+                    heading0 = heading = airport.pose[3];
+                    vel[0] = vel[1] = speed = 0; g_ride_ready = 0;
+                    stage1_drive_reset(&g_stage1, vel, heading); sim_reset = presentation_snap = 1;
+                    career_airport_start(&airport);
+                    if (airport_skip_pending) career_airport_skip(&airport);
+                }
+            }
+            if (failed) {
+                career_airport_skip(&airport);
+                airport_restore = 1;
+                if (strcmp(trackname, airport_fallback_track)) {
+                    for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], airport_fallback_track)) pending_track = k;
+                    airport_expected_track = pending_track;
+                    memcpy(g_career_return_pos, airport_fallback, sizeof g_career_return_pos);
+                    g_career_return_heading = airport_fallback[3]; g_career_return_pending = 1;
+                }
+            }
+        }
+        if (restoring_before && airport_restore && pending_track < 0 &&
+            (!restoring_airport || !resident_enabled || !resident_wanted ||
+             (target[0] == failed_resident_cell[0] && target[1] == failed_resident_cell[1]))) {
+            if (restoring_airport && !resident_wanted) {
+                memcpy(carpos, airport_fallback, sizeof carpos); heading = airport_fallback[3];
+                vel[0] = vel[1] = speed = 0; g_ride_ready = 0;
+                stage1_drive_reset(&g_stage1, vel, heading); sim_reset = presentation_snap = 1;
+            }
+            if (!restoring_airport) g_career_return_pending = 0;
+            airport_restore = 0;
+        }
         if (resident_route_pending) {
             int source_fail = 0;
             for (int i = 0; i < nobst; i++)
@@ -10197,6 +10327,7 @@ int main(int argc, char **argv) {
                         }
                         race_intro_start(&race_intro);
                     }
+                    nis_render_load(&intro_people,dataroot,&race_intro,n2_read_file);
                     race_traffic_count=0;traffic_world.ambient_only=1;
                     race_log_stop(&race_log);
                     if(g_dbg.race_log_auto)g_dbg.race_log_start=1;
@@ -10278,6 +10409,7 @@ int main(int argc, char **argv) {
         int starting_car_ready = 1, starting_car_missing = !career.nowned;
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
+        motion_suspended |= airport.waiting || airport_restore;
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
         /* Drop paused wall time rather than simulating it when the menu closes. */
         if (motion_suspended) sim_clock = (PhysClock){0};
@@ -10306,6 +10438,7 @@ int main(int argc, char **argv) {
         frame_policy.garage_ready &= !g_profile_changed || !strcmp(g_dbg.car_name, carname);
         /* Shops: one site per authored marker effect in the track's STREAM bundle,
            read again only when the track changes. */
+        starting_car_missing = !career_has_car(&career);
         if (strcmp(shop_track, trackname)) {
             snprintf(shop_track, sizeof shop_track, "%s", trackname);
             char path[1024]; long length = 0;
@@ -10390,6 +10523,8 @@ int main(int argc, char **argv) {
             float ground_pos[3] = { carpos[0], carpos[1], carpos[2] };
             shop_near = roam ? shop_site_near(shop_sites, shop_nsites, ground_pos, SHOP_ENTER_M) : -1;
             race_near = -1;   /* a career race's marker within reach (SHOP-11): its 8 m square and half a car */
+            roam &= !airport.waiting && !airport.active && !airport_restore;
+            if (!roam) shop_near = -1;
             if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world, trackname); }
             if (career_on && g_chal_read && g_chal.n && !tips_loaded) {
                 char path[1024]; long len = 0;
@@ -10820,7 +10955,10 @@ int main(int argc, char **argv) {
                 shop_cancel();
                 g_fit_pending = 0;
                 career_new(&career);
+                if (career_on && career_movies_enabled)
+                    snprintf(career_movie_pending, sizeof career_movie_pending, "%s", CAREER_OPENING_MOVIE);
                 loan_car = -1; loan_guided = 0;   /* the opening: Rachel's 350Z, until a car is chosen at a car lot (CAR-05) */
+                career_airport_skip(&airport); airport_skip_pending = airport_restore = airport_load_failed = 0;
                 for (int k = 0; k < ncars; k++) if (!strcmp(carlist[k], CAREER_LOAN_CAR)) loan_car = k;
                 if (loan_car >= 0) career_grant(&career, CAREER_LOAN_KEY);
                 host_career_start(&career_start,&career,career_file,career_on,career_writable,&career_saved);
@@ -10838,6 +10976,17 @@ int main(int argc, char **argv) {
                 } else {
                     memcpy(carpos, boot_pos, sizeof carpos); heading = boot_heading; g_ride_ready = 0;
                     vel[0] = vel[1] = 0; speed = 0; stage1_drive_reset(&g_stage1, vel, heading); sim_reset = 1;
+                }
+                int airport_track = -1;
+                for (int k = 0; k < ntrack; k++) if (!strcmp(tracklist[k], "STREAML4RA")) airport_track = k;
+                if (world2 && !deterministic_sim && !sshot && !pause_shot && !drive_trace_path && loan_car >= 0 && airport_track >= 0 &&
+                    career_airport_load(&airport, dataroot, n2_read_file)) {
+                    memcpy(airport_fallback, boot_pos, sizeof boot_pos); airport_fallback[3] = boot_heading;
+                    snprintf(airport_fallback_track, sizeof airport_fallback_track, "%s", boot_track);
+                    g_career_return_pending = 0;
+                    pending_track = strcmp(trackname, "STREAML4RA") ? airport_track : -1;
+                    airport_expected_track = pending_track; airport_expected_car = loan_car;
+                    sim_steps = 0; sim_clock = (PhysClock){0};
                 }
                 printf("main menu: Start New Career\n");
             }
@@ -11056,6 +11205,7 @@ int main(int argc, char **argv) {
         if (adev) SDL_PauseAudioDevice(adev, pause_frame);
 #endif
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
+        driving_keys &= !airport.waiting && !airport.active && !airport_restore;
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
@@ -11105,6 +11255,7 @@ int main(int argc, char **argv) {
             stage1_active && race_state==1 && driving_keys && !pause_frame && !deterministic_sim && !g_dbg.freecam);
         shift_tap=0;
         for(int sim_tick=0;sim_tick<sim_steps;sim_tick++) {
+        career_airport_step(&airport, 1);
         int pose_nai=draw_nai;
         if(!world.city.race.active)knockout=(LapKnockout){0};
         pose_before=pose_now;dynamic_before=dynamic_now;shake_before=landing_offset;
@@ -11451,6 +11602,7 @@ int main(int argc, char **argv) {
         float car_z1 = carpos[2] + car_body_ride + carbb[5];
         if (car_z1 - car_z0 < 0.5f) car_z1 = car_z0 + 1.5f;   /* no car body loaded */
         m94_prex = carpos[0]; m94_prey = carpos[1]; m94_prez = carpos[2];
+        AudioContact sound_contacts[10]; int sound_count=0; float sound_scrape=0;
         PhysWallContact wc[8]; int nwc = 0;
         float vpre[2] = { vel[0], vel[1] };
         WRailHit rh={.mesh=-1};int rpushed=0;
@@ -11505,7 +11657,22 @@ int main(int argc, char **argv) {
           }
         }
         float wall_impulse=phys_ride_wall_response(&g_ride,vpre,vel);
-        audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/60);
+        if (nwc>0) {
+            int strongest=0;
+            for (int q=1;q<nwc && q<8;q++)
+                if (vpre[0]*wc[q].nx+vpre[1]*wc[q].ny <
+                    vpre[0]*wc[strongest].nx+vpre[1]*wc[strongest].ny) strongest=q;
+            float nx=wc[strongest].nx,ny=wc[strongest].ny;
+            float tangent=fabsf(vpre[0]*ny-vpre[1]*nx)*PHYS_TICKRATE;
+            sound_scrape=tangent;
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            float fallback=wall_impulse>2.5f?fminf(.45f,(wall_impulse-2.5f)*.025f):0;
+            sound_contacts[sound_count++]=(AudioContact){(uint64_t)(unsigned)(wc[strongest].mesh+1),
+                fabsf(fwd[0]*nx+fwd[1]*ny)>.707f?4:5,wall_impulse*mass,fallback};
+        } else {
+            audio_wall_contact(wall_impulse,hypotf(vel[0],vel[1])*PHYS_TICKRATE,1.0f/PHYS_TICKRATE);
+            if (g_scrape>0) sound_scrape=hypotf(vel[0],vel[1])*PHYS_TICKRATE;
+        }
         if(wall_impulse>0)speed=vel[0]*cosf(heading)+vel[1]*sinf(heading);
         if(heat_active && !follow_roam_ai)
             traffic_heat_contact(heat_world_before,carpos,HEAT_WORLD);
@@ -12102,14 +12269,27 @@ int main(int argc, char **argv) {
               if(lap_knockout_actor_present(&knockout,k,ai_race,nai,traffic_routes))contacts[count++]=&ais[k];
           for(int k=0;k<race_traffic_count;k++)if(traffic_routes[k].present)
               contacts[count++]=ais+N_RACE_AI+k;
-          float thud=ai_car_contacts(contacts,count,&traffic_world,
-                                    follow_roam_ai?NULL:&player);
+          AiSoundContact sc;
+          float thud=ai_car_contacts_sound(contacts,count,&traffic_world,
+                                    follow_roam_ai?NULL:&player,&sc);
           race_contact=thud;
-          if(thud>g_hit)g_hit=thud;
+          if (sc.other) {
+              float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+              int cls=fabsf(sc.radial_a)>.6f || fabsf(sc.radial_b)>.6f ? 1 : 0;
+              sound_contacts[sound_count++]=(AudioContact){(uint64_t)(uintptr_t)sc.other | (1ULL<<63),
+                  cls,sc.normal_delta*mass,thud};
+              sound_scrape=fmaxf(sound_scrape,sc.tangent);
+          } else if (thud>g_hit) g_hit=thud;
           memcpy(carpos,player.pos,sizeof player.pos);memcpy(vel,player.vel,sizeof player.vel);
           speed=player.spd;g_ride=player.ride;g_sup=player.support;
           if(g_p2.active)stage5_body_host_correction(&g_p2.drive,ais[0].pos,ais[0].vel);
         }
+        if (race_state==1 && !sstatic && !capture_policy.freeze_motion &&
+            !(stage1_active && g_stage1.dynamic_initialized) && g_ride_ready && g_ride.impact>0) {
+            float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
+            sound_contacts[sound_count++]=(AudioContact){UINT64_MAX,3,g_ride.impact*mass,0};
+        }
+        audio_contacts(adev,sound_contacts,sound_count,sound_scrape,1.0f/PHYS_TICKRATE);
         if(drive_trace_file) {
             DriveTraceSample sample={.tick=drive_trace_tick++,.active=stage1_active,
                 .race_state=race_state,.pedal=throttle,.steer=steer_filtered,.handbrake=handbrake,
@@ -12294,6 +12474,9 @@ int main(int argc, char **argv) {
                             snprintf(g_mail_notice, sizeof g_mail_notice, "Free sponsor car at the car lot"); g_mail_notice_until = SDL_GetTicks() + 20000;
                         }
                         g_sponsor_ask = 1;
+                        if (career_movies_enabled)
+                            snprintf(career_movie_pending, sizeof career_movie_pending, "%s",
+                                     career_movie_stage(&g_career_data.ev[ev], g.stage, after.stage));
                         if (pay < 0) pay = 0;
                         { int prize = g_career_data.ev[ev].prize + career_sponsor_pay(&career, &g_career_data.ev[ev]); career.money += prize - pay; pay = prize; }   /* the event's own (CAR-02) */
                         g_offer_dirty = 1;
@@ -12476,6 +12659,10 @@ int main(int argc, char **argv) {
                 race_intro_present(&race_intro,race_intro.slot[k+1],intro_time,render_ais[k].pos,&render_ais[k].head);
             render_dynamic_body=0; render_up[0]=render_up[1]=0; render_up[2]=1;
             nis_scene_camera_sample(&race_intro.camera,intro_time,&race_intro.anchor,&intro_pose);
+        }
+        if (airport.active && !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui)) {
+            intro_view = 1;
+            nis_scene_camera_sample(&airport.camera, fmaxf(0, airport.tick - 1 + render_alpha), NULL, &intro_pose);
         }
 
         /* Inside a shop the car stands in the shop's own interior: the platform scene
@@ -13392,6 +13579,7 @@ int main(int argc, char **argv) {
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
+        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
         if (ncar) {
             rhi_cmd_bind_pipeline(cpipe.glass);   /* alpha blend, depth tested, no write */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 0.0f;
@@ -16307,6 +16495,7 @@ int main(int argc, char **argv) {
     free(aipath.xy);
     save_notice_destroy();
     free(ai_drive_path.xy);
+    ms_set_event_handler(NULL, NULL);
     rhi_shader_destroy(dbgshader);
     audio_menu_stop();
     audio_race_stop();
@@ -16326,6 +16515,7 @@ int main(int argc, char **argv) {
     rhi_buffer_destroy(rain_vbo);
     rhi_buffer_destroy(wall_debug_vbo);
     free_headlight_shadows(&headlight_shadows);
+    nis_render_free(intro_people);
     shop_ui_destroy(shop_ui);
     shop_platform_free(&shop_room);
     clear_car_vinyl();
@@ -16333,5 +16523,8 @@ int main(int argc, char **argv) {
     tex_override_shutdown();   /* frees the index only; no-op when off */
     speed_blur_destroy(&speed_blur);
     rhi_device_destroy(); SDL_DestroyWindow(win); SDL_Quit();
+#ifdef N2_IOS
+    exit(final_status);   /* SDL's UIKit host keeps the app open after main returns */
+#endif
     return final_status;
 }

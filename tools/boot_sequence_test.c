@@ -1,5 +1,6 @@
 /* Exercise the movie host against a recording renderer and SDL dummy audio. */
 #include "boot_sequence.h"
+#include "career_movie.h"
 #include "movie_screen.h"
 #include "audio.h"
 #include "rhi.h"
@@ -11,6 +12,12 @@ static unsigned uploads, draws, created, released, nonzero;
 static int texture_ready;
 static int fail_gpu, quit_on_draw;
 static SDL_AudioDeviceID test_device;
+typedef struct MovieEvents { int released, skipped; } MovieEvents;
+static void input_events(void *user, const SDL_Event *event) {
+    MovieEvents *events = user;
+    if (event->type == SDL_JOYHATMOTION) events->released++;
+    else if (event->type == SDL_KEYDOWN) events->skipped++;
+}
 static void record_audio(void *unused, Uint8 *stream, int len) {
     (void)unused;
     int16_t *out = (int16_t *)stream;
@@ -110,9 +117,30 @@ int main(int argc, char **argv) {
     fail_gpu = 1; ms_draw(m); assert(ms_finished(m)); ms_close(m); fail_gpu = 0;
     assert(created == released);
     quit_on_draw = 1; assert(boot_sequence_play(root, test_device) == 0); assert(created == released);
+    quit_on_draw = 0;
+    static Career career;
+    career_new(&career);
+    unsigned career_before = draws;
+    assert(career_movie_play(&career, root, "THX_logo", test_device, NULL));
+    assert(draws > career_before && created == released);
+    career_before = draws;
+    assert(career_movie_play(&career, root, "THX_LOGO", test_device, NULL));
+    assert(draws == career_before);
+    assert(career_movie_play(&career, root, "Absent", 0, NULL));
+    assert(career_owns(&career, "MOVIE/ABSENT"));
+    MovieEvents events = {0};
+    ms_set_event_handler(input_events, &events);
+    SDL_Event event = {0}; event.type = SDL_JOYHATMOTION;
+    assert(SDL_PushEvent(&event) == 1);
+    event.type = SDL_KEYDOWN; event.key.keysym.sym = SDLK_ESCAPE;
+    assert(SDL_PushEvent(&event) == 1);
+    assert(ms_play(ms_open(root, "THX_logo"), 0));
+    assert(events.released == 1 && events.skipped == 1);
+    ms_set_event_handler(NULL, NULL);
+    SDL_LockAudioDevice(test_device); assert(!active_sink.fill); SDL_UnlockAudioDevice(test_device);
     SDL_CloseAudioDevice(test_device); SDL_Quit();
     assert(!unlink(path)); snprintf(path, sizeof path, "%s/THX_logo.VP6", movies); assert(!unlink(path));
     assert(!rmdir(movies) && !rmdir(root));
-    puts("boot movies: sound, silent fallback, missing/corrupt files, skip inputs, GPU failure and quit passed");
+    puts("boot movies: sound, silent fallback, missing/corrupt files, skip inputs, GPU failure quit and career one-shot playback passed");
     return 0;
 }

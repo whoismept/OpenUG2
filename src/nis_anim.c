@@ -1,4 +1,5 @@
 #include "nis_anim.h"
+#include "nis_bank.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -11,13 +12,12 @@ static float rf(const unsigned char *p) { uint32_t u = r32(p); float f; memcpy(&
 
 /* One relocated bank: a .data copy plus the bank symbol's offset. .rel.data entries are R_MIPS_32 (type 2):
  * *P = S + A, S = the symbol's value when it is defined in .data (else 0); results are .data offsets. */
-typedef struct { unsigned char *data; size_t size; uint32_t bank; } Bank;
+typedef NisBank Bank;
 
 static int in(const Bank *b, uint32_t off, size_t len) { return off <= b->size && len <= b->size - off; }
 
-static int open_bank(const unsigned char *p, size_t n, Bank *b) {
-    const char *prefix = "__AnimationBank:::";
-    if (!p || !b) return 0;
+int nis_bank_open(const unsigned char *p, size_t n, const char *prefix, NisBank *b, char *name, size_t name_cap) {
+    if (!p || !b || !prefix) return 0;
     memset(b, 0, sizeof *b);
     size_t e = 0;
     if (n >= 4 && !memcmp(p, "\x7f" "ELF", 4)) e = 0;
@@ -72,6 +72,7 @@ static int open_bank(const unsigned char *p, size_t n, Bank *b) {
         if (!memchr(s, 0, tsz - nm)) continue;
         if (r16(h+so+i+14) == (uint16_t)data && !strncmp(s, prefix, strlen(prefix))) {
             if (val > dsz || dsz-val < 0x18) break;
+            if (name && name_cap) snprintf(name, name_cap, "%s", s + strlen(prefix));
             b->data = copy; b->size = dsz; b->bank = val;
             return 1;
         }
@@ -151,7 +152,7 @@ int nis_car_path_load(NisCarPath *path, const unsigned char *bun, size_t size, i
         uint32_t tag = r32(bun + at), sz = r32(bun + at + 4); at += 8;
         if (sz > size - at) return 0;
         Bank b;
-        if (tag == 0x00e34010 && open_bank(bun + at, sz, &b)) {
+        if (tag == 0x00e34010 && nis_bank_open(bun + at, sz, "__AnimationBank:::", &b, NULL, 0)) {
             uint32_t a;
             if (!got_t && (a = find_anim(&b, tn)) != UINT32_MAX) got_t = decode(&b, a, 0x0a, 3, &path->t[0][0], 3, &nt);
             if (!got_q && (a = find_anim(&b, qn)) != UINT32_MAX) got_q = decode(&b, a, 0x0b, 4, &path->q[0][0], 4, &nq);
