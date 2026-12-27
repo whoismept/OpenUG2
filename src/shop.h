@@ -19,6 +19,12 @@
 
 enum { SHOP_BODY, SHOP_SPECIALTIES, SHOP_GRAPHICS, SHOP_PERFORMANCE, SHOP_CARLOT, SHOP_GARAGE, SHOP_KINDS };
 
+/* Career discovery type for a host shop kind. */
+static int shop_retail_type(int kind) {
+    static const int type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
+    return kind>=0 && kind<SHOP_KINDS ? type[kind] : -1;
+}
+
 /* The car to load when the lot or the safe house closes: the last one bought or selected, else the one the
  * player came in. -1 when it is already there. Looking at a car does not choose it. */
 static inline int shop_car_on_close(int entry, int chosen, int committed, int current, int pending) {
@@ -601,6 +607,11 @@ typedef struct {
     uint32_t place;             /* +40: name of its trigger in the city's PathsFreeRoam.bin */
     int prize;                  /* +48: what the first win pays */
 } ShopCareerEvent;
+static const char *career_mode_icon(const ShopCareerEvent *x) {
+    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
+    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
+    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
+}
 typedef struct { uint32_t hash; int type, stage; uint32_t place; } ShopWorldShop;   /* place: its trigger in the city, TRIGGER_<name> */
 /* Optional 0x34A1F: car hash followed by two event-reference columns. */
 typedef struct { uint32_t car, event[2]; } ShopCarUnlock;

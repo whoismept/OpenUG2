@@ -158,6 +158,7 @@ static int car_factory_colour(const char *car, ShopColour *out) {
     return at >= 0 && at + 0x854 <= g_glen && shop_catalog_find_colour(g_gdata, g_glen, n2_u32(g_gdata + at + 0x84C), out);
 }
 /* The stored Cost of a car (its 0x34600 record, +0x87C), or -1. */
+#include "fe_worldmap_city.h"
 static int shop_car_cost(const char *car) {
     long at = g_gdata ? n2_global_car_record(g_gdata, g_glen, car) : -1;
     if (at < 0 || at + 0x880 > g_glen) return -1;
@@ -192,8 +193,6 @@ static ShopProgress shop_progress_of(const Career *career) {
     shop_progress(&g_career_data, shop_event_won, (void *)career, &g);
     return g;
 }
-/* the retail shop type of each of our shop kinds */
-static const int shop_retail_type[SHOP_KINDS] = { 2, 5, 1, 3, 4, 0 };
 static unsigned char *g_place_data; static long g_place_len;   /* the city's PathsFreeRoam.bin: its triggers */
 /* Entering a shop finds that one (SHOP-03): SHOP/<name hash>. Without the city's triggers, as in careers saved before
    27 Dec 2026, FOUND/<type>/<stage> counts for every shop of the type up to that stage. */
@@ -205,7 +204,7 @@ static int career_find_shop(Career *career, const ShopSite *site) {
             return career_grant(career, key);
         }
     ShopProgress g = shop_progress_of(career);
-    snprintf(key, sizeof key, "FOUND/%d/%d", shop_retail_type[site->kind], g.stage);
+    snprintf(key, sizeof key, "FOUND/%d/%d", shop_retail_type(site->kind), g.stage);
     return career_grant(career, key);
 }
 /* Career races offered in free roam (SHOP-11): open, not won, by the stage's caps. */
@@ -491,11 +490,6 @@ static void career_mail_open(ShopUi **ui, const char *dataroot, const Career *ca
     career_mail_build(*ui, career);
     int first = -1; for (int i = 0; i < g_mail_n && first < 0; i++) if (g_mail[i].unread) first = i;
     shop_ui_open_mail(*ui, g_mail, g_mail_n, first);
-}
-static const char *career_mode_icon(const ShopCareerEvent *x) {
-    if (x->mode == 0) return x->kind == SHOP_RACE_URL ? "MODE_ICON_U_RACING_LEAGUE" : x->suv ? "MODE_ICON_SUV" : "MODE_ICON_CIRCUIT";
-    static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
-    return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
 /* Lock an item whose retail group level the career has not opened. */
 static void shop_lock(ShopItem *it, int group, int level) {
@@ -8711,6 +8705,16 @@ int main(int argc, char **argv) {
                 pause_frame = 1;
                 if (!pause_menu) pause_menu = pause_menu_build(dataroot, &opt_gfx, &opt_caps, &opt_store, &opt_store_open);
                 if (pause_menu) {
+                    FeMapIcon icons[FWM_MAX_ICONS];
+                    ShopProgress progress=shop_progress_of(&career);
+                    int map_ok=career_on && g_career_data_ok && !ai_race && !world.city.race.active &&
+                        race_state==1 && world2 && !g_career_away && pending_track<0 && pending_car<0;
+                    if(map_ok)career_offers_update(dataroot,&career,&world,trackname);
+                    int count=map_ok?fwm_city_snapshot(dataroot,career_region,8,icons,FWM_MAX_ICONS,shop_sites,shop_nsites,&progress,
+                        &g_career_data,g_offer_ev,g_offer_pos,g_offer_n):0;
+                    pause_menu_set_worldmap(pause_menu,map_ok,icons,count,carpos[0],carpos[1],heading,world.city.nav && world.city.nnav>1);
+                }
+                if (pause_menu) {
                     pause_menu_set_mouse_look(pause_menu,&gc.settings.mouse_look); pause_menu_set_camera(pause_menu, &gc.settings.opt[0]); window_sizes(win); pause_menu_set_resolution(pause_menu, &g_size.row);
                     pause_menu_say_where(pause_menu, world.city.race.active && ai_race, race_state == 2, quick_ev != 0);
                     pause_menu_open(pause_menu);
@@ -9014,6 +9018,10 @@ int main(int argc, char **argv) {
         if(gc.settings.mouse_look!=saved_mouse_look){
             gamecam_save(&gc);saved_mouse_look=gc.settings.mouse_look;
         }
+        FeMapDestination map_destination;
+        if(pause_menu_take_destination(pause_menu,&map_destination) && pending_track<0 && pending_car<0) {
+            g_dbg.gps_want_x=map_destination.x;g_dbg.gps_want_y=map_destination.y;g_dbg.gps_request=1;
+        }
         if (pause_menu) {
             /* Apply / re-init hook (SPEC_GUI 5.4). Changes in opt_gfx are requested immediately and
              * serviced here, at the start of the frame after the change. Lighting, car reflection and
@@ -9145,6 +9153,7 @@ int main(int argc, char **argv) {
             int requested = pending_car;
             pending_car = -1;
             int reload = car_reload_force; car_reload_force = 0;
+            pause_menu_clear_worldmap(pause_menu);
             if (requested >= 0 && requested < ncars && (requested != selcar || reload)) {
                 const char *next_car = carlist[requested];
                 if (fabsf(PHYS_KMH(speed)) > 1.0f) {
@@ -9250,6 +9259,7 @@ int main(int argc, char **argv) {
             sim_reset=1;
             int requested = pending_track;
             pending_track = -1;
+            pause_menu_clear_worldmap(pause_menu);
             if (requested >= 0 && requested < ntrack && requested != seltrack) {
                 const char *next_track = tracklist[requested];
                 WorldResident *next_resident = NULL;
@@ -9287,6 +9297,8 @@ int main(int argc, char **argv) {
                     old_resident = next_resident;
                     world.neighborhood = active_resident->world;
                     world.city = next_city;
+                    /* Route indices belong to the city being replaced. */
+                    g_dbg.gps_n = g_dbg.gps_request = 0;
                     world_city_free(&old_city);
                     world_props_reset();
                     if (retired_resident) world_resident_free(retired_resident);
