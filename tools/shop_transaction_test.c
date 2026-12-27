@@ -26,6 +26,10 @@ static void shop_apply(const ShopItem *it) {
     if (it->action == SHOP_DO_KIT) g_dbg.body_kit_request = it->a;
     else g_dbg.mod_request_slot = it->a;
 }
+static int rewards;
+static void challenge_reward_taken(ShopMenu *m, const ShopItem *it, Career *c, int writable, const char *file) {
+    (void)m; (void)it; (void)c; (void)writable; (void)file; rewards++;
+}
 #include "shop_transaction_impl.inc"
 
 static int failed, checks;
@@ -153,6 +157,7 @@ int main(int argc, char **argv) {
     CHECK(test_settles_before_menu, "completed install settles before New Career or menu action");
     CHECK(test_settles_at_shutdown && test_cancels_at_shutdown, "quit settles completed work and discards unresolved work");
     remove(career_file); remove(g_garage_file); remove(g_custom_file);
+    CHECK(rewards > 0, "a fitted part reaches the unique part rewards");
     printf("shop transactions: %d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
