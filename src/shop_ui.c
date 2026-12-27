@@ -2,7 +2,6 @@
  * loaded package, its icon carousel is bound by the authored object names and the state machine
  * (gui_carousel.c) is written into it; the authored scripts animate. */
 #include "shop_ui.h"
-#include "fe_dyno_chart.h"
 #include "gui_view.h"
 #include "gui_carousel.h"
 #include "gui_dialog.h"
@@ -13,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "fe_dyno_chart.h"
 #include <strings.h>
 
 /* Authored object names (case-insensitive name hashes) of the shop packages. */
