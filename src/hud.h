@@ -14,10 +14,12 @@
  * no texture a square in rgb is drawn instead. */
 typedef struct HudMapIcon { float xy[2]; RhiTexture texture; float rgb[3]; } HudMapIcon;
 
+/* One line of the leaderboard: car 0 is the player, k+1 opponent k. */
+typedef struct HudStanding { char name[33]; int car; } HudStanding;
 typedef struct {
     /* Approved bounded HUD inputs; map axes are translated at this boundary. */
     int skin_index, hide_map, hide_gauge;
-    int hide_position, hide_laps, hide_score;   /* the Player options, race HUD only */
+    int hide_position, hide_laps, hide_leaderboard, hide_score;   /* the Player options, race HUD only */
     int map_static;          /* north stays up and the player's arrow turns (Static map mode) */
     int career_context, suppress_cash;
     int map_heading_explicit;
@@ -60,6 +62,8 @@ typedef struct {
     int   lap, laps;          /* circuit only */
     float sprint_progress;    /* sprint only, 0..1 */
     int   position, cars;     /* 0 = unknown/no opponents */
+    const struct HudStanding *standings;  /* the leaderboard, leader first, borrowed; NULL for none */
+    int   standing_n, standing_self;      /* standing_self: the `car` this HUD belongs to */
     int race_phase;           /* HUD_RACE_*; zero withholds phase/banner */
     unsigned char have_race_time;
     double elapsed_seconds, countdown_seconds;

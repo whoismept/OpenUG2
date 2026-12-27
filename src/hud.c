@@ -6,6 +6,7 @@
 #include "hud_baseline.h"
 #include "hud_race.h"
 #include "style_race.h"
+#include "race_standings.h"
 #include "race.h"
 #include "map_bake.h"
 #include "tex_override.h"
@@ -69,6 +70,7 @@ struct Hud {
  struct { int node,skin,scale; Texture texture; } skin_cache[256]; size_t skin_cache_count;
  HaMapFrame pick_frame; unsigned char *mask_alpha; int mask_width,mask_height;
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
+ int board_place[RACE_BOARD_ROWS],board_name[RACE_BOARD_ROWS],board_index[RACE_BOARD_ROWS],board_plate[RACE_BOARD_ROWS];
  int style_nodes[2], style_fallback, style_row, style_score, style_multiplier;
  double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
@@ -337,9 +339,22 @@ static int node_resource(Hud*h,const char*s){for(size_t i=0;i<h->package.count;i
 static int skin_resource(const char*r);
 static int race_image(Hud*h,int i){
  const char*r=resource_name(h,h->package.nodes+i);if(!r)return 0;
+ if(!strcmp(r,"3rdperson_BoxLaps.tga"))return h->layout_mode!=2;
  return !strcmp(r,"3rdperson_BoxCorner.tga")||(!strcmp(r,"3rdperson_BoxTime.tga")&&h->layout_mode!=3)||
    !strncmp(r,"Drag_Position_Backing_",22);
 }
+/* The leaderboard row an image or text belongs to, or -1. */
+static int board_row(const Hud*h,int i){
+ for(int k=0;k<RACE_BOARD_ROWS;k++)if(i>=0&&(i==h->board_index[k]||i==h->board_plate[k]||i==h->board_place[k]||i==h->board_name[k]))return k;
+ return -1;
+}
+/* The places on show, 0 without a leaderboard. HUD-14 */
+static int board_places(const Hud*h,const HudState*s,int place[RACE_BOARD_ROWS]){
+ if(!s->racing||s->hide_leaderboard||!s->standings||s->standing_n<2||h->board_name[0]<0||h->board_place[0]<0)return 0;
+ int own=0;for(int k=0;k<s->standing_n;k++)if(s->standings[k].car==s->standing_self)own=k+1;
+ return race_board_rows(s->standing_n,own,place);
+}
+static int board_own(const HudState*s,int place){return s->standings[place-1].car==s->standing_self;}
 static int drag_gauge(Hud*h,int i){
  const char*r=resource_name(h,h->package.nodes+i);
  return h->layout_mode==2&&descendant(h,i,h->gauge_root)&&r&&!strncmp(r,"Drag_RPM_",9);
@@ -354,6 +369,7 @@ static double fit_shift(const Hud*h,int i,int w,int ht){
  * elements, readout text). Authoring sample items and event widgets are excluded. */
 static int fit_eligible(Hud*h,int i){
  const HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return 0;
+ if(board_row(h,i)>=0)return 1;
  if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1])return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
@@ -513,6 +529,12 @@ static int load_layout(Hud*h,int mode){
   h->drift_turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  }
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=mode?node_key(h,hud_race_field_key(kind,k),HA_KIND_TEXT):-1;
+ for(int k=0;k<RACE_BOARD_ROWS;k++){   /* one object per row, their names numbered 1 to 4 */
+  h->board_place[k]=mode?node_key(h,0x4183e0a1u+(uint32_t)k,HA_KIND_TEXT):-1;
+  h->board_name[k]=mode?node_key(h,0x2af89fd7u+(uint32_t)k,HA_KIND_TEXT):-1;
+  h->board_index[k]=mode?node_key(h,0xfa3d7b71u+(uint32_t)k,HA_KIND_IMAGE):-1;
+  h->board_plate[k]=mode?node_key(h,0x4fddd64cu+(uint32_t)k,HA_KIND_IMAGE):-1;
+ }
  h->style_nodes[0]=mode?node_key(h,0x27754c7fu,HA_KIND_TEXT):-1;
  h->style_nodes[1]=mode?node_key(h,0x15d0e247u,HA_KIND_TEXT):-1;
  h->style_fallback=mode==4 && (h->style_nodes[0]<0 || h->style_nodes[1]<0);
@@ -675,6 +697,13 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
   }
   if(k==HR_BANNER){memset(h->tint_rgba,255,4);h->tint_on=1;}
   text(h,i,buf,w,height);h->tint_on=0;n->justification=justification;h->text_offset[0]=h->text_offset[1]=0;
+ }
+ /* The leaderboard: the own name in the colour of the row's authored highlight script. */
+ int place[RACE_BOARD_ROWS],rows=board_places(h,s,place);
+ for(int k=0;k<rows;k++){
+  snprintf(buf,sizeof buf,"%d",place[k]);text(h,h->board_place[k],buf,w,height);
+  if(board_own(s,place[k])){static const unsigned char own[4]={202,244,138,255};memcpy(h->tint_rgba,own,4);h->tint_on=1;}
+  text(h,h->board_name[k],s->standings[place[k]-1].name,w,height);h->tint_on=0;
  }
 }
 /* The free-roam notice in the game's own lettering: the bank label's text object, moved to the top centre. */
@@ -852,6 +881,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  gps_hud_draw_dish(h,s,w,height);
  /* Stable insertion sort by transformed depth. Higher z first. */
  size_t count=h->package.count;size_t order[HA_LIMIT];float depthvalues[HA_LIMIT];for(size_t i=0;i<count;i++){float zero[3]={0},p[3];ha_point(&h->package,i,zero,p,0);order[i]=i;depthvalues[i]=p[2];size_t j=i;while(j&&depthvalues[order[j-1]]<depthvalues[i]){order[j]=order[j-1];j--;}order[j]=i;}
+ int board_place[RACE_BOARD_ROWS],board=board_places(h,s,board_place);
  for(size_t k=0;k<count;k++){int i=(int)order[k];HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance||n->kind!=1)continue;const char*r=resource_name(h,n);int gauge=!s->hide_gauge&&(drag_gauge(h,i)||i==h->needle||(descendant(h,i,h->gauge_root)&&r&&(skin_resource(r)||!strcmp(r,"3rdperson_rpmdial.tga")||(redline>0&&!strcmp(r,"3rdperson_redline.tga")))));int map=mapon&&(i==h->mapnode||i==h->north||i==h->player||descendant(h,i,h->border));
  int heat=!s->hide_gauge&&h->layout_mode==2&&s->have_rpm&&isfinite(s->engine_heat)&&r&&!strcmp(r,"Drag_HEAT_Fill.tga");
  int drift_angle=!s->hide_gauge&&(compact_angle?i==h->drift_angle_compact:
@@ -859,8 +889,11 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  int drift_turbo=turbo_visible&&(i==h->drift_turbo_fill||i==h->drift_turbo_lines||
                   i==h->drift_turbo_red[0]||i==h->drift_turbo_red[1]);
  int extra=heat||drift_angle||drift_turbo||(bank>0&&i==h->bank_backing)||(wid.backing&&i==h->widget_backing)||(wid.dpad&&i==h->widget_dpad)||(wid.centre&&i==h->widget_centre)||(wid.mail&&i==h->widget_mail)||(wid.highlight_right&&i==h->widget_highlight)||(nos>=1&&i==h->nos_backing)||(nos==2&&i==h->nos_alpha)||(shift&&i==h->shift_icon)||(glow_on&&i==h->glow_node);
- if(!gauge&&!map&&!extra&&!(s->racing&&race_image(h,i)))continue;
+ int row=board?board_row(h,i):-1,race=s->racing&&race_image(h,i);if(row>=board)row=-1;
+ if(race&&r&&((s->hide_laps&&!strcmp(r,"3rdperson_BoxLaps.tga"))||(s->hide_position&&!strcmp(r,"3rdperson_BoxCorner.tga"))))race=0;
+ if(!gauge&&!map&&!extra&&!race&&row<0)continue;
  h->tint_on=0;h->clip[3]=0;
+ if(row>=0&&i==h->board_plate[row]&&board_own(s,board_place[row])){h->tint_rgba[0]=h->tint_rgba[1]=h->tint_rgba[2]=0;h->tint_rgba[3]=255;h->tint_on=1;}   /* the same script: a solid plate */
  if(i==h->widget_highlight){ha_setting_rgba(cfg->highlight_colour,h->tint_rgba);h->tint_on=1;}
  if(i==h->shift_icon){ha_setting_tint(n->color,cfg->shift_colour,h->tint_rgba);h->tint_rgba[3]=(unsigned char)lround(n->color[3]*shift_env);h->tint_on=1;} /* H3 item 6: alpha = authored x envelope */
  if(i==h->nos_alpha&&h->layout_mode!=2){h->clip[0]=dial[0];h->clip[1]=dial[1];h->clip[2]=(float)(nos_limit*M_PI/180);h->clip[3]=1;}

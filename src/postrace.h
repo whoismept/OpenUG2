@@ -18,6 +18,7 @@ typedef struct {
     int phase, timed, place, failed, count;
     double seconds;
     const char *car;
+    const char *name[PR_MAX_CARS];   /* player, then opponents; NULL or empty for "Player", "Opponent 1" ... */
     int finished[PR_MAX_CARS-1], out[PR_MAX_CARS-1];
     float points[PR_MAX_CARS]; /* player, then opponents */
 } PostRaceSample;

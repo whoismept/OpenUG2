@@ -24,7 +24,10 @@ static PostRaceInfo sample_race(void) {
     s.phase=0; pr_sample(&info, &s); pr_sample(&info, &s);
     assert(info.serial == 2 && !info.complete && !info.count);
     s.phase=2; s.failed=1; s.out[2]=0; s.finished[0]=s.finished[1]=0;
+    s.name[0]="PLAYER X"; s.name[1]="Mike"; s.name[2]="";
     pr_sample(&info, &s);
+    assert(!strcmp(info.standing[0].name,"PLAYER X") && !strcmp(info.standing[1].name,"Mike"));
+    assert(!strcmp(info.standing[2].name,"Opponent 2") && !strcmp(info.standing[3].name,"Opponent 3"));
     assert(info.standing[0].status == PR_STAND_OUT && !info.standing[0].place);
     assert(info.standing[1].status == PR_STAND_RUNNING && !info.standing[1].seconds);
     return previous;

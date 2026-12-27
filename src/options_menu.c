@@ -48,7 +48,7 @@ static const CustRow k_customize[] = {
 #define N_CUSTOMIZE ((int)(sizeof k_customize / sizeof k_customize[0]))
 
 /* The profile's options, SPEC 5.2-5.4 (their label keys, fields and domains). Only those the engine carries out
- * have a row: no music or speech is mixed, there is no jump camera, split time, leaderboard or force
+ * have a row: no music or speech is mixed, there is no jump camera, split time or force
  * feedback yet, and the mixer is mono. */
 typedef struct OmField { OmScreen page; uint32_t key; const char *label; size_t at; const OmText *text; int n; } OmField;
 static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
@@ -72,6 +72,7 @@ static const OmField k_field[] = {
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0xC03F9F19u, "Score", offsetof(StProfile, player[0].score), t_onoff, 2 },
+    { OM_SCREEN_PLAYER, 0xC93FBFB5u, "Leaderboard", offsetof(StProfile, player[0].leaderboard), t_onoff, 2 },
 };
 
 static const char *const k_resolution[6] = {            /* SPEC_GUI 3.1 (functional text) */

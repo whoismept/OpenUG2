@@ -63,6 +63,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "hud.h"          /* stage 8: opt-in in-game player HUD (--hud) */
 #include "host_hud_frame.h"
 #include "hud_race.h"
+#include "race_standings.h"
 #include "gps_guide.h"
 #include "gps_marker.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
@@ -8450,6 +8451,7 @@ int main(int argc, char **argv) {
     int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
     PostRaceInfo results_info={0}; PostRace *postrace=NULL;
+    static char racer_name[N_RACE_AI+1][33];   /* the player's and the rivals' names on the leaderboard and in the results */
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
     NisRender *intro_people = NULL;
@@ -10265,6 +10267,17 @@ int main(int argc, char **argv) {
                 g_dbg.race_ai_active=nai && race_drivers[0].source
                     ?race_ai_source_select(race_ai_source,event->id,named?named->count:wanted,traffic_world.race_source_choice):-1;
                 if(quick_ev && !quick_race.catch_up)for(int k=0;k<N_RACE_AI;k++)race_drivers[k].source_catch_up=0;
+                {   /* the event's own drivers, as its record names them */
+                    const RaceAiSourceEvent *who=named?named:g_dbg.race_ai_active>=0?race_ai_source->event+g_dbg.race_ai_active:NULL;
+                    snprintf(racer_name[0],sizeof racer_name[0],"%s",g_cx.profile && g_cx.profile->name[0]?g_cx.profile->name:"Player");
+                    for(int k=0;k<N_RACE_AI;k++) {
+                        if(who && k<who->count)snprintf(racer_name[k+1],sizeof racer_name[k+1],"%s",who->driver[k].name);
+                        else snprintf(racer_name[k+1],sizeof racer_name[k+1],"Opponent %d",k+1);
+                    }
+                    const LanPlayer *peer=g_net.on?lan_player(g_net.lan,1-lan_slot(g_net.lan)):NULL;
+                    if(peer && peer->name[0])snprintf(racer_name[1],sizeof racer_name[1],"%.32s",peer->name);
+                    if(g_p2.active)snprintf(racer_name[1],sizeof racer_name[1],"Player 2");
+                }
                 for(int k=0;k<N_RACE_AI;k++){
                     g_dbg.race_ai_skill[k]=race_drivers[k].source?race_drivers[k].source_skill:-1;
                     g_dbg.race_ai_scale[k]=race_drivers[k].source_scale;
@@ -12524,6 +12537,7 @@ int main(int argc, char **argv) {
                 sample.finished[k]=race_drivers[k].progress.finished;
                 sample.out[k]=race_drivers[k].progress.failed || race_drivers[k].drive.failed;
             }
+            for (int k=0; k<=nai && k<PR_MAX_CARS && k<=N_RACE_AI; k++) sample.name[k]=racer_name[k];
             pr_sample(&results_info, &sample);
         }
 
@@ -15341,6 +15355,7 @@ int main(int argc, char **argv) {
                 int map = world.city.race.active || ai_race ? gp->race_map_mode : gp->explore_map_mode;
                 hs.hide_map = map == 0; hs.map_static = map == 1;
                 hs.hide_gauge = !pl->gauges; hs.hide_position = !pl->race_position; hs.hide_laps = !pl->lap_info; hs.hide_score = !pl->score;
+                hs.hide_leaderboard = !pl->leaderboard;
             }
             hs.car_x = render_player.pos[0]; hs.car_y = render_player.pos[1];
             hs.car_heading = render_player.head;
@@ -15459,6 +15474,24 @@ int main(int argc, char **argv) {
                     opponent_xy[shown_opponents*2+1]=render_ais[i].pos[1];shown_opponents++;
                 }
                 hs.opponent_xy=opponent_xy;hs.opponent_n=shown_opponents;
+                static HudStanding board[N_RACE_AI+1];
+                if(event_race && opponents>0) {   /* the leaderboard */
+                    RaceStandingCar field[N_RACE_AI+1]={{0}};int order[N_RACE_AI+1],n=opponents+1,drift=wr->kind==N2_RACE_DRIFT;
+                    float ko[LAP_KNOCKOUT_MAX_CARS]={0};
+                    if(knockout.count)lap_knockout_sample(&knockout,wr,carpos,ais,race_drivers,ko);
+                    for(int k=0;k<n;k++) {
+                        const WRace *r=k?&race_drivers[k-1].progress:wr;const float *at=k?ais[k-1].pos:carpos;
+                        field[k].progress=drift?r->drift.bank+(k?r->drift.chain:wr->drift.chain):world_race_progress_value(r,at[0],at[1]);
+                        if(knockout.count && k<knockout.count)field[k].place=lap_knockout_place(&knockout,k,ko);
+                        else if(k<results_info.count) {
+                            if(results_info.standing[k].status==PR_STAND_FINISHED)field[k].place=results_info.standing[k].place;
+                            field[k].out=results_info.standing[k].status==PR_STAND_OUT;
+                        }
+                    }
+                    race_standings_order(field,n,order);
+                    for(int k=0;k<n;k++) {board[k].car=order[k];memcpy(board[k].name,racer_name[order[k]],sizeof board[k].name);}
+                    hs.standings=board;hs.standing_n=n;hs.standing_self=0;
+                }
                 hs.lap_knockout=event_race && knockout.count;
                 hs.knocked_out=hs.lap_knockout && !knockout.alive[0];
                 hs.route_next = -1;

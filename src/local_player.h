@@ -239,7 +239,7 @@ static void lp_hud(Hud *first,const RProg *program,GpuMesh *quad,HudState *state
     if (g_p2.results.tick[1]>=0) second.position=g_p2.results.place[1];
     float opponents[N_RACE_AI*2];opponents[0]=player->pos[0];opponents[1]=player->pos[1];
     for (int k=1;k<count;k++) {opponents[2*k]=cars[k].pos[0];opponents[2*k+1]=cars[k].pos[1];}
-    second.opponent_xy=opponents;second.opponent_n=count;
+    second.opponent_xy=opponents;second.opponent_n=count;second.standing_self=1;
     SvRect rect[2];sv_layout(2,width,height,rect);
     rhi_cmd_set_viewport(0,height-rect[0].h,width,rect[0].h);hud_draw(first,program,quad,state,width,rect[0].h);
     rhi_cmd_set_viewport(0,0,width,rect[1].h);hud_draw(g_p2.hud,program,quad,&second,width,rect[1].h);
