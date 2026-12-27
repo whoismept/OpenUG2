@@ -26,7 +26,6 @@
 #include <SDL.h>
 
 #include "nfsu2.h"
-#include "sky_morph.h"
 #include "car_mod.h"
 #include "render.h"
 #include "rhi.h"
@@ -58,6 +57,7 @@
 #include "garage.h"
 #include "camera.h"
 
+#include "sky_morph.h"
 /* ---- free-roam shops (shop.h) ---------------------------------------------- */
 static int g_shop_want_car = -1;   /* the car lot or safe house asked for this car */
 static int g_shop_car_committed = -1;   /* the car to leave with: the one bought or selected last, or the one the player came in */
@@ -14351,13 +14351,13 @@ int main(int argc, char **argv) {
 #ifdef DEBUG_UI
     dbgui_shutdown();
 #endif
-    for (int p = 0; p < 3; p++) for (int part = 0; part < 2; part++)
-        if (sky_textures[p][part].id) rhi_texture_destroy(sky_textures[p][part]);
     hud_free(&hud);        /* releases its textures; safe when never created */
     free_scene_gpu(wheelgm, nwheelgm);
     rhi_buffer_destroy(g_tm_mesh.vbo);rhi_buffer_destroy(g_tm_mesh.nbo);
     rhi_buffer_destroy(g_tm_mesh.cbo);rhi_buffer_destroy(g_tm_mesh.ibo);
     for(int t=TM_TEX_ROAD;t<TM_TEX_COUNT;t++)if(g_tm_tex[t].id)rhi_texture_destroy(g_tm_tex[t]);
+    for (int p = 0; p < 3; p++) for (int part = 0; part < 2; part++)
+        if (sky_textures[p][part].id) rhi_texture_destroy(sky_textures[p][part]);
     free(race_ai_source);g_dbg.race_ai_source=NULL;
     if(opponent_wheelmesh.vbo.id) {
         rhi_buffer_destroy(opponent_wheelmesh.vbo);
