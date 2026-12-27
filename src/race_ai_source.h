@@ -21,6 +21,7 @@ typedef struct {
     uint32_t key;
     uint16_t track[4];
     int count;
+    int absent; /* with count 0: rivals the record names all the same (a downhill drift is driven alone) */
     RaceAiSourceDriver driver[RACE_AI_SOURCE_DRIVERS];
 } RaceAiSourceEvent;
 typedef struct {
@@ -90,6 +91,13 @@ static int race_ai_source_visit(const unsigned char *d,uint32_t tag,long beg,lon
                 for(int k=0;k<3;k++){v->skill[k]=b[8+k];if(v->skill[k]>=RACE_AI_SOURCE_SKILLS)r->ok=0;}
                 v->catch_up=b[11];if(v->catch_up>1)r->ok=0;
             }
+            for(int j=0;!e->count && j<RACE_AI_SOURCE_DRIVERS;j++){
+                const unsigned char *b=d+at+64+12*j;RaceAiSourceDriver v={0};
+                unsigned name=race_ai_source_u16(b);
+                if(!name || !race_ai_source_string(d,p.pool,p.end,name,v.name,sizeof v.name) ||
+                   b[8]>=RACE_AI_SOURCE_SKILLS || b[9]>=RACE_AI_SOURCE_SKILLS || b[10]>=RACE_AI_SOURCE_SKILLS)break;
+                memcpy(v.skill,b+8,sizeof v.skill);e->driver[e->absent++]=v;
+            }
             if(!r->ok)break;
             out->count++;
         }
@@ -117,6 +125,12 @@ static int race_ai_source_select(const RaceAiSource *s,int track,int drivers,int
     if(requested>=0)return requested<s->count && race_ai_source_matches(s->event+requested,track,drivers)?requested:-1;
     for(int j=0;j<s->count;j++)if(race_ai_source_matches(s->event+j,track,drivers))return j;
     return -1;
+}
+/* The first event on a course that names rivals who are not on the road. */
+static const RaceAiSourceEvent *race_ai_source_absent(const RaceAiSource *s,int track){
+    for(int j=0;s && track>0 && j<s->count;j++)if(s->event[j].absent)
+        for(int k=0;k<4;k++)if(s->event[j].track[k]==track)return s->event+j;
+    return NULL;
 }
 static float race_ai_source_curve(const RaceAiSource *s,float gap){
     if(!s || !isfinite(gap))return 0;

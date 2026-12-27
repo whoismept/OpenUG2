@@ -62,6 +62,12 @@ int main(void){
     assert(race_ai_source_read(b,8+TUNING+CAREER,&out) && out.count==1);
     unsigned char *r=b+8+TUNING+16+POOL+8;
     r[124]=6;rejected(b,SIZE);fixture(b);
+    assert(!race_ai_source_absent(&out,1234));
+    r[124]=0;u16(r+64+36,0);   /* nobody on the road: the names are kept apart, up to the first empty one */
+    assert(race_ai_source_read(b,SIZE,&out) && !out.event[0].count && out.event[0].absent==3);
+    assert(race_ai_source_absent(&out,1234)==out.event && !race_ai_source_absent(&out,77) && !race_ai_source_absent(NULL,1234));
+    assert(!strcmp(out.event[0].driver[1].name,"Driver Beta") && out.event[0].driver[1].skill[1]==4);
+    r[64+12+8]=10;assert(race_ai_source_read(b,SIZE,&out) && out.event[0].absent==1);fixture(b);
     r[64+8]=10;rejected(b,SIZE);fixture(b);
     r[64+11]=2;rejected(b,SIZE);fixture(b);
     u16(r+64,POOL);rejected(b,SIZE);fixture(b);

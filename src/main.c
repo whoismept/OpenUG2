@@ -8455,6 +8455,7 @@ int main(int argc, char **argv) {
     int racetimer = 0, finish_place = 0;
     HudRaceClock hud_race_clock={0};
     PostRaceInfo results_info={0}; PostRace *postrace=NULL;
+    DriftTargets drift_targets={0};   /* rivals' scores in a downhill drift, where nobody else is on the road */
     static char racer_name[N_RACE_AI+1][33];   /* the player's and the rivals' names on the leaderboard and in the results */
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
@@ -8689,7 +8690,7 @@ int main(int argc, char **argv) {
         }
     }
     int heat_ticks=0,heat_running=0;
-    finish_policy.rank=drift_finish_rank;
+    finish_policy.rank=drift_finish_rank;finish_policy.rank_user=&drift_targets;
     char heat_context[160]={0};
     HostHudFrame hud_frame = {0};
     RaceLog race_log={0};g_dbg.race_log=&race_log;
@@ -10281,6 +10282,20 @@ int main(int argc, char **argv) {
                     const LanPlayer *peer=g_net.on?lan_player(g_net.lan,1-lan_slot(g_net.lan)):NULL;
                     if(peer && peer->name[0])snprintf(racer_name[1],sizeof racer_name[1],"%.32s",peer->name);
                     if(g_p2.active)snprintf(racer_name[1],sizeof racer_name[1],"Player 2");
+                    drift_targets=(DriftTargets){0};
+                    if(event->info.downhill && !nai && !g_net.on && aipath.n>1) {
+                        if(!who || !who->absent)who=race_ai_source_absent(race_ai_source,event->id);   /* a quick race: as in the career */
+                        for(int k=0;who && k<who->absent;k++)snprintf(racer_name[k+1],sizeof racer_name[k+1],"%s",who->driver[k].name);
+                        float metres=0;
+                        for(int k=1;k<aipath.n;k++)metres+=hypotf(aipath.xy[2*k]-aipath.xy[2*k-2],aipath.xy[2*k+1]-aipath.xy[2*k-1]);
+                        drift_targets.n=quick_ev?(int)fmaxf(1,fminf(3,quick_race.opponents[0]+1)):who?who->absent:3;
+                        for(int k=0;k<drift_targets.n;k++) {
+                            int level=traffic_world.race_difficulty<0?0:traffic_world.race_difficulty>2?2:traffic_world.race_difficulty;
+                            float skill=who && k<who->absent && who->driver[k].skill[level]<RACE_AI_SOURCE_SKILLS?race_ai_source->skill_scale[who->driver[k].skill[level]]:.88f;
+                            drift_targets.score[k]=drift_target_score(metres,skill,(uint32_t)event->id+(career_ev?career_ev->hash:0),k);
+                            printf("downhill drift: %s has %.0f points\n",racer_name[k+1],drift_targets.score[k]);
+                        }
+                    }
                 }
                 for(int k=0;k<N_RACE_AI;k++){
                     g_dbg.race_ai_skill[k]=race_drivers[k].source?race_drivers[k].source_skill:-1;
@@ -12427,7 +12442,7 @@ int main(int argc, char **argv) {
         int early_drag_failure=race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
         if(drag_active && race_state==1 && early_drag_failure) {
             world.city.race.failed=early_drag_failure;world.city.race.finished=1;
-            race_state=2;finish_place=nai+1;
+            race_state=2;finish_place=(nai?nai:drift_targets.n)+1;
         }
         drag_failure_checked=1;
         {   /* the player's lap records; drifting is scored instead */
@@ -12453,7 +12468,7 @@ int main(int argc, char **argv) {
         int drag_failure=drag_failure_checked ? 0 : race_drag_failure(drag_gear.failed,wall_impulse,race_contact);
         if(drag_active && race_state==1 && drag_failure) {
             world.city.race.failed=drag_failure;world.city.race.finished=1;
-            race_state=2;finish_place=nai+1;
+            race_state=2;finish_place=(nai?nai:drift_targets.n)+1;
         }
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished && host_finish_ready(&finish_policy)) {
             finish_place=host_finish_place(&finish_policy,&world.city.race,race_drivers,nai);
@@ -12537,14 +12552,15 @@ int main(int argc, char **argv) {
 
         if (ai_race && world.city.race.active) {
             PostRaceSample sample = { .phase=race_state, .timed=world.city.race.kind!=N2_RACE_DRIFT,
-                .place=finish_place, .failed=world.city.race.failed, .count=nai,
+                .place=finish_place, .failed=world.city.race.failed, .count=nai?nai:drift_targets.n,
                 .seconds=hud_race_clock.elapsed, .car=carname, .points={world.city.race.drift.bank} };
             for (int k=0; k<nai && k<PR_MAX_CARS-1; k++) {
                 sample.points[k+1]=race_drivers[k].progress.drift.bank + race_drivers[k].progress.drift.chain;
                 sample.finished[k]=race_drivers[k].progress.finished;
                 sample.out[k]=race_drivers[k].progress.failed || race_drivers[k].drive.failed;
             }
-            for (int k=0; k<=nai && k<PR_MAX_CARS && k<=N_RACE_AI; k++) sample.name[k]=racer_name[k];
+            for (int k=0; !nai && k<drift_targets.n; k++) { sample.points[k+1]=drift_targets.score[k]; sample.finished[k]=race_state==2; }
+            for (int k=0; k<=sample.count && k<PR_MAX_CARS && k<=N_RACE_AI; k++) sample.name[k]=racer_name[k];
             pr_sample(&results_info, &sample);
         }
 
@@ -15074,6 +15090,12 @@ int main(int argc, char **argv) {
             g_dbg.race_cars = world.city.race.active && knockout.count && race_state!=2?knockout.remaining:nai+1;
             g_dbg.race_lap=world.city.race.active?(world.city.race.lap>0?world.city.race.lap:1):(p_lap<LAP_TARGET?p_lap+1:LAP_TARGET);
             g_dbg.race_laps=world.city.race.active?world.city.race.maxlaps:LAP_TARGET;
+        } else if (ai_race && drift_targets.n && world.city.race.active && race_state != 3) {   /* alone on the road */
+            const WRace *r=&world.city.race;int place=1;
+            float done=r->finished?1:r->ngate>1?world_race_progress_value(r,carpos[0],carpos[1])/(r->ngate-1):0;
+            for(int k=0;k<drift_targets.n;k++)if(drift_target_now(&drift_targets,k,done)>r->drift.bank+r->drift.chain)place++;
+            g_dbg.race_pos=race_state==2?finish_place:place;g_dbg.race_cars=drift_targets.n+1;
+            g_dbg.race_lap=g_dbg.race_laps=1;
         } else g_dbg.race_cars = 0;   /* not racing: ImGui readout hides itself */
 #ifdef DEBUG_UI
         int draw_race_hud = g_devui && !g_dbg.hud_hide_menu;
@@ -15251,7 +15273,7 @@ int main(int argc, char **argv) {
             ug2_vec3(rp.p->uColor, 0.95f, 0.8f, 0.2f);
             draw_text(&quad, &rp, "FINISH", -text_width("FINISH",0.07f)/2, 0.36f, 0.07f, 0.10f);
             char b[64];
-            host_result_caption(b,sizeof b,world.city.race.failed,finish_place,nai+1);
+            host_result_caption(b,sizeof b,world.city.race.failed,finish_place,(nai?nai:drift_targets.n)+1);
             ug2_vec3(rp.p->uColor, 1, 1, 1);
             draw_text(&quad, &rp, b, -text_width(b,0.05f)/2, 0.14f, 0.05f, 0.075f);
             if (career_pay > 0) {
@@ -15482,11 +15504,14 @@ int main(int argc, char **argv) {
                 }
                 hs.opponent_xy=opponent_xy;hs.opponent_n=shown_opponents;
                 static HudStanding board[N_RACE_AI+1];
-                if(event_race && opponents>0) {   /* the leaderboard */
-                    RaceStandingCar field[N_RACE_AI+1]={{0}};int order[N_RACE_AI+1],n=opponents+1,drift=wr->kind==N2_RACE_DRIFT;
+                int listed=opponents?opponents:event_race && ai_race?drift_targets.n:0;
+                if(event_race && listed>0) {   /* the leaderboard */
+                    RaceStandingCar field[N_RACE_AI+1]={{0}};int order[N_RACE_AI+1],n=listed+1,drift=wr->kind==N2_RACE_DRIFT;
                     float ko[LAP_KNOCKOUT_MAX_CARS]={0};
                     if(knockout.count)lap_knockout_sample(&knockout,wr,carpos,ais,race_drivers,ko);
-                    for(int k=0;k<n;k++) {
+                    if(!opponents)for(int k=0;k<n;k++)   /* a downhill drift: the scores to beat, by the way already done */
+                        field[k].progress=k?drift_target_now(&drift_targets,k-1,hs.sprint_progress):wr->drift.bank+wr->drift.chain;
+                    else for(int k=0;k<n;k++) {
                         const WRace *r=k?&race_drivers[k-1].progress:wr;const float *at=k?ais[k-1].pos:carpos;
                         field[k].progress=drift?r->drift.bank+(k?r->drift.chain:wr->drift.chain):world_race_progress_value(r,at[0],at[1]);
                         if(knockout.count && k<knockout.count)field[k].place=lap_knockout_place(&knockout,k,ko);

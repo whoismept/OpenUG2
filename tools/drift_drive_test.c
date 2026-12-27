@@ -1,5 +1,6 @@
 /* drift_drive_test.c -- src/drift_drive.h on flat ground: hold a slide, leave it, swing it over, brake, take off. */
 #include "drift_drive.h"
+#include "drift_finish_policy.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -57,5 +58,18 @@ int main(void) {
     for (int t = 0; t < 300; t++) slide = drift_rival_angle(slide, 0, 14, .93f);
     assert(slide < .01f && drift_rival_angle(0, -1, 14, 1) < 0);
     assert(drift_drive_wheels(.4f, 0) < -.7f && drift_drive_wheels(-.4f, 0) > .7f);   /* opposite lock */
+    /* downhill: the scores to beat */
+    float low = drift_target_score(2000, .78f, 4174, 0), high = drift_target_score(2000, .93f, 4174, 0);
+    assert(low > 2000 * 20 && low < 2000 * 30 && high > 2000 * 65 && high < 2000 * 95);
+    assert(drift_target_score(4000, .88f, 4174, 1) > 1.9f * drift_target_score(2000, .88f, 4174, 1));
+    assert(drift_target_score(2000, .88f, 4174, 0) != drift_target_score(2000, .88f, 4174, 1));
+    assert(drift_target_score(0, .9f, 1, 0) == 0 && drift_target_score(NAN, .9f, 1, 0) == 0 && drift_target_score(100, NAN, 1, 0) > 0);
+    DriftTargets t = { 2, { 1000, 3000 } };
+    assert(drift_target_now(&t, 1, .5f) == 1500 && drift_target_now(&t, 1, 2) == 3000 && drift_target_now(&t, 2, 1) == 0);
+    WRace race = {0}; AiRace nobody[1]; t = (DriftTargets){ 3, { 1000, 3000, 2000 } };
+    race.kind = N2_RACE_DRIFT; race.drift.bank = 1500; race.drift.chain = 1000;
+    assert(drift_finish_rank(&t, &race, nobody, 0) == 2 && race.drift.bank == 2500 && !race.failed);   /* the running chain counts */
+    race.drift.bank = 3500; assert(drift_finish_rank(&t, &race, nobody, 0) == 1);
+    race.drift.bank = 0; assert(drift_finish_rank(&t, &race, nobody, 0) == 4 && drift_finish_rank(NULL, &race, nobody, 0) == 1);
     puts("drift_drive_test: PASS"); return 0;
 }
