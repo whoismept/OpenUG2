@@ -4,7 +4,7 @@ import sys
 
 source = Path(sys.argv[1]).read_text()
 start = source.index("            int want_cursor =")
-end = source.index("            if (act == MM_QUIT)", start)
+end = source.index("\n", source.index("            shop_cursor_update(", start)) + 1
 blocks = [(start, source[start:end])]
 # Include the separate shop owner while testing the old host as well.
 marker = "            static int cursor_shown, cursor_before;"
