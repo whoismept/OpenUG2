@@ -15703,7 +15703,7 @@ int main(int argc, char **argv) {
             int event_race = wr->active;
             hs.style_enabled = event_race && ai_race && !g_net.on && wr->kind != N2_RACE_DRIFT;
             hs.style_serial = g_style.serial; hs.style_row = g_style.show_row; hs.style_points = g_style.show_score;
-            hs.style_times = g_style.show_multiplier;
+            hs.style_times = g_style.show_multiplier; hs.style_live = g_style.show_live;
             int outrun=-1;
             if(!event_race && !ai_race && outrun_slot>=0 && outrun_slot<nai &&
                traffic_routes[outrun_slot].racer) { /* a fallen rival is no longer present */
@@ -15828,7 +15828,7 @@ int main(int argc, char **argv) {
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
             if(event_race && hs.race_kind==N2_RACE_DRAG && race_state==1 && drag_gear.feedback_seconds>0)
-                hs.notice=rr_drag_grade_text(drag_gear.shift_quality);
+                {hs.shift_grade=drag_gear.shift_quality;hs.shift_age_ms=1000*(RR_SHIFT_FEEDBACK_SECONDS-drag_gear.feedback_seconds);}
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS + CHALLENGES + 1];
             int shop_icon_n = 0;
             for (int i = 0; i < shop_nsites; i++) {
