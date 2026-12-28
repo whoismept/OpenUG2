@@ -1106,10 +1106,10 @@ static void race_testdrive_test(void) {
     scene.meshes=meshes;scene.count=scene.cap=2;float joined[][4]={{-20,-6,40,6},{40,-1.2f,600,1.2f}};
     world_ground_grid_free(&grid);assert(world_ground_grid_build(&grid,&scene,joined));world_ground_grid_activate(&grid);
     assert(ai_drag_lane_target(&world,&body,&line,4,lanes,3,0)==0);
-    /* A gentle vehicle touch fails drag, but never ends other race modes. */
+    /* A gentle vehicle touch goes on; a crash ends a drag race. */
     AiCar other=body;other.pos[0]+=3.5f;AiCar *pair[]={&body,&other};
     float touch=ai_car_contacts(pair,2,&world,&body);assert(touch>0);
-    assert(race_drag_failure(0,0,touch)==2 && !race_drag_failure(0,0,0));
+    assert(!race_drag_failure(0,0,touch) && !race_drag_failure(0,0,0) && race_drag_failure(0,0,12)==2);
     assert(race_drag_failure(1,20,touch)==1 && race_drag_failure(0,9,0)==2);
     /* A faster racer must physically pass traffic, rather than queue behind it. */
     scene.meshes=&mesh;scene.count=scene.cap=1;floor[5]=floor[10]=600;bounds[0][2]=600;
@@ -1957,9 +1957,10 @@ static void crest_course_test(void) {
         float bounds[][4]={{-40,-40,220,220}};if(side<0){bounds[0][1]=-220;bounds[0][3]=40;}
         WGroundGrid grid={0};assert(world_ground_grid_build(&grid,&scene,bounds));world_ground_grid_activate(&grid);phys_wall_index_build(NULL,NULL,0);
         N2Path path={xy,P};AiCar cars[N_RACE_AI]={0};AiRace drivers[N_RACE_AI]={0};
-        cars[0]=(AiCar){.pos={0,delay?-side*10:0,0},.head=0,.spd=(delay?180:120)/3.6f/PHYS_TICKRATE,.half_length=2,.half_width=.85f,.height=1.5f};
+        /* 9 m out: the bend is now entered at full speed, no longer slowed by the end of the course behind it */
+        cars[0]=(AiCar){.pos={0,delay?-side*9:0,0},.head=0,.spd=(delay?180:120)/3.6f/PHYS_TICKRATE,.half_length=2,.half_width=.85f,.height=1.5f};
         assert(ai_drive_join(&drivers[0].drive,&path,cars[0].pos,0,12));
-        drivers[0].offset=delay?-side*10:0;
+        drivers[0].offset=delay?-side*9:0;
         drivers[0].progress=(WRace){.active=1,.kind=N2_RACE_URL,.lap=1,.maxlaps=1,.ngate=2,.next=1,
             .gate={{.dx=1,.half=20},{.x=145+delay,.y=xy[2*(P-1)+1]-side*20,.dy=side,.half=20}}};
         AiTrafficWorld world={.scene=&scene,.race_pace=180};float peak=0,entry=0;int max_air=0,air=0;

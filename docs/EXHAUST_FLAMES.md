@@ -1,7 +1,7 @@
 # Exhaust flames
 
-The player's exhaust emits while the existing nitrous state is active. The current stock drivetrain does not
-supply that state; use `--no-drivetrain` for the live check.
+The player's exhaust emits while nitrous flows: buy a bottle in the Performance shop, or use
+`--no-drivetrain`, whose cars all have it, for the live check.
 
 The emitter, curves and texture are read from the player's files. Missing
 records, textures or exhaust sockets produce no replacement effect. Particle

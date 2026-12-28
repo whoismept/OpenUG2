@@ -1,0 +1,76 @@
+/* rival-engine-test: a rival's acceleration by speed out of its car's own data (src/rival_engine.h), on an invented car. */
+#include <assert.h>
+#include <stdio.h>
+#include "../src/ai.h"
+#include "../src/rival_engine.h"
+
+static ShopPerformanceCar invented(float torque) {
+    ShopPerformanceCar c; memset(&c, 0, sizeof c); DrvCar *d = &c.drive;
+    d->mass = 1.3f; d->gear_count = 5; d->idle_rpm = 900; d->shift_rpm = 6500; d->max_rpm = 7000;
+    static const float ratio[7] = { -3.2f, 0, 3.3f, 1.95f, 1.35f, 1.0f, .8f };
+    for (int k = 0; k < 7; k++) d->ratio[k] = ratio[k];
+    d->final_front = d->final_rear = 4.0f; d->theta_max[0] = d->theta_max[1] = 12; d->rear_share = 1; d->engine_inertia = .00025f;
+    for (int k = 0; k < DRV_TORQUE_SAMPLES; k++) d->torque_primary[k] = d->torque[k] = torque;
+    for (int k = 0; k < 4; k++) d->wheel_radius[k] = .31f;
+    d->clutch_k = .04f; d->clutch_rate = 2; d->launch_fraction = .8f; d->engine_brake[0] = d->engine_brake[1] = d->engine_brake[2] = .12f;
+    d->mu_peak[0] = d->mu_peak[1] = 1.1f; d->mu_slide[0] = d->mu_slide[1] = .95f;
+    c.resistance.drag = .0004f; assert(!drv_car_finalize(d));
+    return c;
+}
+int main(int argc, char **argv) {
+    assert(rival_engine_tier(0) == 0 && rival_engine_tier(2) == 0 && rival_engine_tier(3) == 1 && rival_engine_tier(5) == 3 && rival_engine_tier(9) == 3);
+    AiEngine none; assert(!rival_engine_build(&none, NULL) && none.bins == 0);
+    /* the thrust factor gives the simple chassis exactly the acceleration asked for */
+    AiEngine e = { .bins = 20, .top = 50 };
+    for (int k = 0; k < 20; k++) e.accel[k] = 6 - .25f * k;
+    PhysVehicle v = { 1, 1, 1, 1, 1, 1 };
+    float pos[3] = {0}, vel[2] = {0}, heading = 0, speed = 0; int ticks = 0;
+    for (; speed * PHYS_TICKRATE < 27.78f && ticks < 6000; ticks++) {
+        v.accel = ai_engine_thrust(&e, speed, &PHYS_SURF_ROAD);
+        phys_car_step(pos, vel, &heading, &speed, 1, 0, 0, &PHYS_SURF_ROAD, &v);
+    }
+    float want = 0; for (int k = 0; k < 11; k++) want += AI_ENGINE_STEP / e.accel[k];
+    assert(fabsf(ticks / PHYS_TICKRATE - want) < .35f);
+    for (int k = 0; k < 6000; k++) {
+        v.accel = ai_engine_thrust(&e, speed, &PHYS_SURF_ROAD);
+        phys_car_step(pos, vel, &heading, &speed, 1, 0, 0, &PHYS_SURF_ROAD, &v);
+    }
+    assert(speed * PHYS_TICKRATE > 46 && speed * PHYS_TICKRATE < 51);   /* and holds at its top speed */
+    /* a car that turns by its tyres takes a bend at the root of grip times radius, and can turn on a street corner */
+    PhysVehicle g = { 1, 1, 1, 1, 1, 1, .grip = 12 };
+    for (float r = 10; r < 90; r += 20)
+        assert(fabsf(phys_vehicle_corner_speed(&g, r) * PHYS_TICKRATE - sqrtf(12 * r * PHYS_SURF_ROAD.steer)) < .6f);
+    float at[3] = {0}, go[2] = { 8 / PHYS_TICKRATE, 0 }, h = 0, sp = 8 / PHYS_TICKRATE;
+    for (int k = 0; k < 60 * 3; k++) phys_stage1_chassis_step(at, go, &h, &sp, 1, 0, &PHYS_SURF_ROAD, &g);
+    assert(h > 2.5f);
+    AiCar car = { .engine = e }; assert(fabsf(ai_car_top_speed(&car) * PHYS_TICKRATE - 50) < 1e-3f);
+    AiEngine weak, strong; ShopPerformanceCar w = invented(.18f), s = invented(.3f);
+    if (rival_engine_build(&weak, &w) && rival_engine_build(&strong, &s)) {
+        float tw = 0, ts = 0; for (int k = 0; k < 8; k++) { tw += AI_ENGINE_STEP / weak.accel[k]; ts += AI_ENGINE_STEP / strong.accel[k]; }
+        assert(ts < tw && strong.top >= weak.top);
+        printf("  invented cars: 0-72 km/h in %.1f and %.1f s\n", tw, ts);
+    } else { puts("FAIL: the invented car does not drive"); return 1; }
+    if (argc > 1) {   /* the player's own files */
+        char path[1024]; snprintf(path, sizeof path, "%s/GLOBAL/GLOBALB.BUN", argv[1]);
+        FILE *f = fopen(path, "rb"); if (!f) { puts("SKIP: no game data"); return 0; }
+        fseek(f, 0, SEEK_END); long n = ftell(f); rewind(f); unsigned char *d = malloc((size_t)n);
+        assert(d && fread(d, 1, (size_t)n, f) == (size_t)n); fclose(f);
+        static ShopPriceBook b; shop_price_book(d, n, &b);
+        static const char *const cars[] = { "240SX", "PEUGOT", "SUPRA", "SENTRA", "HUMMER" };
+        for (int i = 0; i < 5; i++) {
+            float last = 99;
+            for (int tier = 0; tier < 4; tier += 3) {
+                static ShopPerformanceSource src; ShopPerformanceCar fit; int level[SHOP_PERF_CATS]; AiEngine r;
+                for (int c = 0; c < SHOP_PERF_CATS; c++) level[c] = tier;
+                assert(shop_performance_source(&src, d, n, cars[i]) && shop_performance_read(&src, &b, level, 1, &fit) && rival_engine_build(&r, &fit));
+                float t = 0; for (int k = 0; k < 11; k++) t += AI_ENGINE_STEP / r.accel[k];
+                printf("  %s level %d: 0-100 km/h in %.1f s, top %.0f km/h, bottle %.1f s\n", cars[i], tier, t, r.top * 3.6f, fit.nitrous_capacity);
+                assert(t > 2 && t < 20 && t < last && r.top > 35); last = t;
+                assert(tier ? fabsf(fit.nitrous_capacity - 6) < .01f && fit.nitrous_stage == 3 : fit.nitrous_capacity == 0);
+            }
+        }
+        free(d);
+    }
+    puts("rival-engine-test: ok");
+    return 0;
+}

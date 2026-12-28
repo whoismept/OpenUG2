@@ -1020,6 +1020,7 @@ void hud_status_text(const HudState *s, char *out, int cap) {
     }
 }
 
+int hud_style_score(const Hud *h) { return h?h->style_race.banked:0; }
 int hud_shows_nos(const HudState *s) { return s && s->have_nos; }
 
 int hud_shows_money(const HudState *s) {

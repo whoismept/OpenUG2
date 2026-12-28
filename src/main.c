@@ -78,6 +78,9 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "career.h"
 #include "shop.h"
 #include "shop_performance.h"
+#include "rival_engine.h"
+#include "nitrous.h"
+#include "drag_steer.h"
 #include "shop_ui.h"
 #include "shop_controller.h"
 #include "main_menu.h"
@@ -1391,7 +1394,7 @@ DbgState g_dbg = {
     .heat_local=1, .heat_height=1, .heat_span=300.0f,
     .wall_range=60, .wall_through=1, .wall_height=1,
     .chase_distance = 4.0f, .chase_height = 2.0f, .chase_stiffness = 0.22f,
-    .race_maxlaps_want = 2, .race_pace=110, .race_log_auto=1,
+    .race_maxlaps_want = 2, .race_pace=-1, .race_log_auto=1,
     .race_ai_enabled=1, .race_ai_difficulty=1, .race_ai_choice=-1, .race_ai_active=-1,
     /* .wheel (VehicleWheelConfig) is filled per car at load by wheel_config_for()
        -- an explicit table entry or a body-box fallback -- so no default here. */
@@ -1803,6 +1806,7 @@ typedef struct {
     char alpha[128], mode[128]; int ntextures;
     CarShadow shadow;
     float body_floor; /* car_body_floor of scene: immutable after load */
+    char name[32]; /* the car's folder */
     RhiTexture vinyl; /* an opponent's design, 0 none */
     N2Scene rims; GpuMesh *rim_gpu; int nrim, rim_mode; RhiTexture rim_tex; /* an opponent's bought wheels, 0 the car's own */
 } CarSwitchCandidate;
@@ -1929,6 +1933,7 @@ static void load_traffic_visuals(const char *dataroot, char names[][64], int cou
     for(int k=0;k<nvisual && count;k++) {
         const char *name=names[k*count/nvisual];
         if(!prepare_car_switch(&visual[k],dataroot,name))continue;
+        snprintf(visual[k].name,sizeof visual[k].name,"%s",name);
         visual[k].body_floor=car_body_floor(&visual[k].scene,visual[k].bb[2]);
         if(visual[k].stock_wheel<0)
             wheels[k]=make_wheel(visual[k].profile.wheel_r,
@@ -1962,6 +1967,27 @@ static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const Vehi
             car->height,wb,wc->front_track,v->gpu?v->profile.wheel_w:own_tyre);
 }
 
+/* The rival drives its own car's engine, with every part at one upgrade level. */
+static void rival_engine_fit(AiCar *car,const CarSwitchCandidate *v,int tier,const char *who) {
+    static ShopPerformanceSource source;ShopPerformanceCar fitted;int level[SHOP_PERF_CATS];
+    car->engine=(AiEngine){0};
+    if(!v->gpu || !v->name[0] || !g_gdata || !shop_performance_source(&source,g_gdata,g_glen,v->name))return;
+    for(int c=0;c<SHOP_PERF_CATS;c++)level[c]=tier;
+    if(!shop_performance_read(&source,&g_prices,level,1,&fitted)) {
+        memset(level,0,sizeof level);
+        if(!shop_performance_read(&source,&g_prices,level,1,&fitted))return;
+    }
+    if(!rival_engine_build(&car->engine,&fitted)){car->engine=(AiEngine){0};return;}
+    car->vehicle.grip=rival_engine_grip(&fitted);car->vehicle.steer=1;
+    float t=0;for(int k=0;k<car->engine.bins && k<11;k++)t+=AI_ENGINE_STEP/car->engine.accel[k];
+    printf("%s: %s, upgrade level %d, 0-100 km/h in %.1f s, top %.0f km/h\n",who,v->name,tier,t,car->engine.top*3.6f);
+}
+/* The player's own upgrades as one level: rivals outside the career come as well prepared. */
+static int player_upgrade_tier(void) {
+    float sum=(float)(g_dbg.perf_power_level+g_dbg.perf_transmission_level);int n=2;
+    for(int i=0;i<SHOP_PERFORMANCE_COUNT;i++,n++)sum+=(float)g_dbg.perf_level[shop_performance_categories[i].cat];
+    return (int)(sum/(float)n+.5f);
+}
 /* The roaming racers wear their models' factory colours; names as load_traffic_visuals spreads them. */
 static void roam_racer_paint(const char *dataroot,char names[][64],int count) {
     ShopColour own;shop_prices_load(dataroot);
@@ -3763,6 +3789,7 @@ static int select_car_vinyl(int choice) {
 }
 
 static Stage1Drive g_stage1;
+static Nitrous g_nitrous; static int g_nitrous_stage; static float g_nitrous_scale;   /* the player's bottle, NOS-01 */
 static int g_stage1_requested;
 static void shop_performance_levels(int level[SHOP_PERF_CATS]) {
     memcpy(level, g_dbg.perf_level, sizeof g_dbg.perf_level);
@@ -3795,6 +3822,8 @@ static void shop_performance_refresh(const float velocity[2], float heading) {
     g_vehicle_source = fitted.legacy;
     for (int l = 0; l <= 3; l++) g_dbg.perf_peak_kw[l] = source_peak_kw(&fitted.legacy, l);
     if (chassis) shop_performance_drive_apply(&g_stage1, &fitted, velocity, heading);
+    if (fitted.nitrous_stage != g_nitrous_stage || fitted.nitrous_capacity != g_nitrous.capacity) nitrous_fill(&g_nitrous, fitted.nitrous_capacity);
+    g_nitrous_stage = fitted.nitrous_stage; g_nitrous_scale = fitted.nitrous_scale;
     memcpy(applied, level, sizeof applied); applied_chassis = chassis; g_performance_dirty = 0;
 }
 /* S5-11 world contact source. The scene selects the support height/normal; the
@@ -7457,6 +7486,7 @@ int main(int argc, char **argv) {
     for(int k=0;k<N_OPENWORLD_AI;k++) {
         const CarSwitchCandidate *v=&traffic[ai_traffic_visual(k)];
         ai_car_from_visual(&ais[k],v,&g_dbg.wheel,carprof.wheel_w);
+        if(ai_traffic_is_racer(k)){shop_prices_load(dataroot);rival_engine_fit(&ais[k],v,0,"roaming racer");}
     }
     AiCar ai_templates[N_OPENWORLD_AI];memcpy(ai_templates,ais,sizeof ai_templates);
     AiRace race_drivers[N_RACE_AI]={0};
@@ -10373,6 +10403,8 @@ int main(int argc, char **argv) {
                 for(int k=0;k<N_RACE_AI;k++) {
                     ais[k]=ai_templates[N_AI+k%(N_ROAM_VISUALS-N_AI)];
                     ai_car_from_visual(&ais[k],&traffic[ai_event_visual(k)],&g_dbg.wheel,carprof.wheel_w);
+                    rival_engine_fit(&ais[k],&traffic[ai_event_visual(k)],
+                        career_ev?rival_engine_tier(career_ev->stage):player_upgrade_tier(),"rival");
                 }
                 nai=ai_race_prepare(troot,&world.city.ev[world.city.race.ev],&world.city.race,
                                     &traffic_world,&aipath,ais,race_drivers,&player);
@@ -10577,14 +10609,14 @@ int main(int argc, char **argv) {
         if (motion_suspended) sim_clock = (PhysClock){0};
         int sim_steps=motion_suspended?0:deterministic_sim?1:phys_clock_steps(&sim_clock,frame_seconds);
         int stage1_active=g_stage1_requested &&
-            !(world.city.race.active && (world.city.race.kind==N2_RACE_DRAG || world.city.race.kind==N2_RACE_DRIFT));
+            !(world.city.race.active && world.city.race.kind==N2_RACE_DRIFT);
         int drift_active=world.city.race.active && world.city.race.kind==N2_RACE_DRIFT;
         sim_steps=ng_steps(&g_net,race_state,racetimer,&sim_clock,sim_steps);
         g_dbg.perf_stock_drivetrain=stage1_active;
         static int stage1_previous=-1;
         if(g_stage1_requested && stage1_active!=stage1_previous) {
             stage1_drive_reset(&g_stage1,vel,heading);
-            printf("drivetrain: %s\n",stage1_active?"Stage 1/2/3/4/5 + dynamic body (supplied c=1, p=1; ordinary session lifecycle)":"legacy race-mode physics (drag/drift outside Stage 1)");
+            printf("drivetrain: %s\n",stage1_active?"Stage 1/2/3/4/5 + dynamic body (supplied c=1, p=1; ordinary session lifecycle)":"legacy race-mode physics (drift outside Stage 1)");
             stage1_previous=stage1_active;presentation_snap=1;
         }
         int pf_spawns=0;
@@ -11416,7 +11448,9 @@ int main(int argc, char **argv) {
             ai_pose_now[k]=ais[k];
         }
         pose_ready=1;
-        stage1_drive_controls(&g_stage1,!deterministic_sim && g_cx.profile?g_cx.profile->player[0].transmission:0,
+        /* a drag race is shifted by hand, whatever the Player option says */
+        int drag_manual=world.city.race.active && world.city.race.kind==N2_RACE_DRAG;
+        stage1_drive_controls(&g_stage1,drag_manual || (!deterministic_sim && g_cx.profile && g_cx.profile->player[0].transmission==1),
             cx_action_down(&g_cx,ks,CB_ACT_SHIFT_UP) || (shift_tap&1),cx_action_down(&g_cx,ks,CB_ACT_SHIFT_DOWN) || (shift_tap&2),
             stage1_active && race_state==1 && driving_keys && !pause_frame && !deterministic_sim && !g_dbg.freecam);
         shift_tap=0;
@@ -11600,8 +11634,17 @@ int main(int argc, char **argv) {
         /* L holds high beam (short beam is the default); J flashes both lamps
            for the open-world racer invitation signal. Nitrous uses the bound
            control for the visual pass below. */
-        nitro_active = !stage1_active && race_nos_allowed && race_state == 1 &&
+        nitro_active = race_nos_allowed && race_state == 1 &&
                            cx_action_down(&g_cx, ks, CB_ACT_NITROUS) && throttle > 0.1f && speed > 0.02f;
+        if (stage1_active) {   /* the real engine burns what the fitted bottle holds */
+            static int bottle_event = -1;
+            int event_now = world.city.race.active ? world.city.race.ev : -1;
+            if (event_now != bottle_event || race_state == 0) nitrous_fill(&g_nitrous, g_nitrous.capacity);   /* a race starts with a full one */
+            bottle_event = event_now;
+            nitro_active = nitrous_step(&g_nitrous, nitro_active, hud_style_score(hud), 1/PHYS_TICKRATE);
+            g_stage1.drivetrain.tune.nitrous_stage = nitro_active ? g_nitrous_stage : 0;
+            g_stage1.drivetrain.tune.nitrous_scale = g_nitrous_scale;
+        }
         float nitro_target = nitro_active ? 1.0f : 0.0f;
         nitro_fx += (nitro_target - nitro_fx) * 0.18f;
         /* Surface-aware handling (M114): query the selected centre contact layer,
@@ -11631,11 +11674,13 @@ int main(int argc, char **argv) {
                 .half_length=(carbb[3]-carbb[0])*.5f,.half_width=(carbb[4]-carbb[1])*.5f,.height=carbb[5]-carbb[2]};
             drag_lane=ai_drag_lane_target(&traffic_world,&body,&drag_line,drag_lane,drag_lanes,drag_lanen,drag_change);
             if(!drag_line.failed && !drag_line.finished) {
-                float h=drag_line.target_heading;
-                float x=drag_line.target[0]-sinf(h)*drag_line.direction*drag_lane;
-                float y=drag_line.target[1]+cosf(h)*drag_line.direction*drag_lane;
-                float error=atan2f(y-carpos[1],x-carpos[0])-heading;
-                steer=fmaxf(-1,fminf(1,atan2f(sinf(error),cosf(error))/.5f));
+                float aim[2];ai_drag_lane_point(&drag_line,carpos,speed,drag_lane,aim);
+                float error=atan2f(aim[1]-carpos[1],aim[0]-carpos[0])-heading;
+                if(stage1_active) {
+                    float dx=aim[0]-carpos[0],dy=aim[1]-carpos[1],c=cosf(heading),s=sinf(heading);
+                    steer=drag_steer(c*dx+s*dy,c*dy-s*dx,fabsf(speed)*PHYS_TICKRATE,g_stage1.yaw_rate,
+                        g_dbg.wheel.front_axle-g_dbg.wheel.rear_axle,g_stage1.lateral_car.gain);
+                } else steer=fmaxf(-1,fminf(1,atan2f(sinf(error),cosf(error))/.5f));
             }
         }
         steer_filtered=stage1_active?steer:phys_steer_response(steer_filtered,steer);
@@ -11695,13 +11740,14 @@ int main(int argc, char **argv) {
                     g_dbg.wheel.front_axle-g_dbg.wheel.rear_axle,
                     g_dbg.wheel.front_track,carprof.wheel_w);
             float drag_gain=1;
-            if(drag_active && race_state==1 && g_vehicle_source_valid) {
+            if(drag_active && !stage1_active && race_state==1 && g_vehicle_source_valid) {
                 drag_gain=phys_manual_step(&drag_gear,&g_vehicle_source,g_dbg.perf_power_level,
                     g_dbg.perf_transmission_level,carprof.wheel_r*g_dbg.wheel_scale,
                     speed,throttle,drag_shift,1/PHYS_TICKRATE);
                 if(drag_gain<=0 && throttle>0)throttle=0;
             }
             PhysVehicle driven=g_vehicle;if(drag_active)driven.accel*=drag_gain;
+            g_stage1.drivetrain.tune.over_rev=drag_active?drag_gear.heat:0;
             /* A short top-speed headroom gives the visual trigger a real
                response while preserving the existing tune after the step. */
             float saved_top = g_phys_tune.top_kmh;
@@ -11711,11 +11757,14 @@ int main(int argc, char **argv) {
                  * tick. Reset/car changes initialize before the adapter resolves
                  * active status; excluded routes retain established scheduling. */
                 int ordinary_session=!world.city.race.active ||
-                    world.city.race.kind==N2_RACE_CIRCUIT || world.city.race.kind==N2_RACE_SPRINT;
+                    world.city.race.kind==N2_RACE_CIRCUIT || world.city.race.kind==N2_RACE_SPRINT || world.city.race.kind==N2_RACE_DRAG;
                 g_stage1.session=drive_session_local(ordinary_session&&race_state==1,
                     ordinary_session&&race_state==0&&!race_prepare_pending);
                 dmag=stage1_drive_step(&g_stage1,carpos,vel,&heading,&speed,
                     throttle,steer_filtered,handbrake,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
+                if(drag_active && race_state==1 && g_vehicle_source_valid)
+                    phys_manual_meter(&drag_gear,&g_vehicle_source,stage1_drive_rpm(&g_stage1),
+                        g_stage1.manual_gear-1,g_stage1.drivetrain.car.gear_count,throttle,1/PHYS_TICKRATE);
             } else if(world.city.race.active && world.city.race.kind==N2_RACE_DRIFT)
                 dmag=drift_drive_step(&drift_drive,carpos,vel,&heading,&speed,
                     throttle,steer_filtered,handbrake,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
@@ -15548,6 +15597,9 @@ int main(int argc, char **argv) {
                 hs.have_nos = (unsigned char)(hud_fitted_nos && race_nos_allowed);
                 hs.have_turbo = (unsigned char)hud_fitted_turbo;
             }
+            if (stage1_active && g_nitrous.capacity > 0) {
+                hs.have_nos = race_nos_allowed; hs.have_nitro_tank = race_nos_allowed; hs.nitro_tank = nitrous_level(&g_nitrous);
+            } else
             hs.have_nitro_tank = 0;   /* no capacity/depletion system exists */
             hs.have_boost = 0;        /* no turbo pressure anywhere in src/ */
             hs.have_money = (unsigned char)career_on;   /* career.h bank balance */
@@ -15597,7 +15649,7 @@ int main(int argc, char **argv) {
                         hs.rpm=drag_gear.rpm;hs.rpm_redline=g_vehicle_source.redline_rpm;hs.gear=drag_gear.gear;
                         hs.rpm_maximum=g_vehicle_source.limiter_rpm;
                         hs.engine_heat=drag_gear.heat;hs.engine_failed=wr->failed==1;
-                        hs.shift_ready=drag_gear.rpm>=g_vehicle_source.redline_rpm;
+                        hs.shift_ready=drag_gear.rpm>=g_vehicle_source.redline_rpm && (!stage1_active || drag_gear.gear<g_stage1.drivetrain.car.gear_count);
                     }
                 }
                 if (event_race) {

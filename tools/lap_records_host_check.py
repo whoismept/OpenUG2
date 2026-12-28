@@ -50,7 +50,7 @@ static void prepare(int drag) {
 int main(void) {
     for(int failure=0;failure<3;failure++) {
         prepare(1);
-        drag_gear.failed=failure==0;wall_impulse=failure==1?9:0;race_contact=failure==2;
+        drag_gear.failed=failure==0;wall_impulse=failure==1?9:0;race_contact=failure==2?9:0;
         step();
         assert(race_state==2 && world.city.race.failed);
         assert(!lap_record(&laps,7123));

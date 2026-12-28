@@ -67,6 +67,7 @@ typedef struct {
     float lat;     /* lateral-retention mult (tyre width, track width)      */
     float pitch_load; /* longitudinal load transfer (height / wheelbase)     */
     float roll_load;  /* lateral load transfer      (height / track)         */
+    float grip;     /* m/s^2 the car can turn with at any speed; 0 keeps the simple speed-shaped yaw */
 } PhysVehicle;
 
 typedef struct {
@@ -77,6 +78,11 @@ typedef struct {
 /* Manual drag drivetrain, using the active car's decoded gearbox and curve.
    Returns a thrust multiplier; zero while shifting/on the limiter/failed.
    Heat timing and thrust calibration are provisional, not retail recovery. */
+/* The same dials beside the real drivetrain, which has its own engine and gearbox: grades each upshift, heats the
+   engine past the red line, except in the top gear, which has nothing to change to, and says when it blows. The two times are choices, not measured from the original. */
+#define PHYS_HEAT_SECONDS 3.0f   /* at the limiter, from cold to blown */
+#define PHYS_COOL_SECONDS 2.0f
+void phys_manual_meter(PhysManual *state,const N2PhysicsAttr *source,float rpm,int gear,int top_gear,float throttle,float dt);
 float phys_manual_step(PhysManual *state,const N2PhysicsAttr *source,int power_level,
                        int transmission_level,float radius,float speed,float throttle,
                        int shift_delta,float dt);
@@ -225,6 +231,7 @@ float phys_car_step(float pos[3], float vel[2], float *heading, float *speed,
    fastest speed whose full-lock turning radius fits `radius` metres (zero when
    even the low-speed minimum radius does not), and braking deceleration. */
 float phys_vehicle_top_speed(const PhysVehicle *vh);
+#define PHYS_TIGHTEST_M 6.0f   /* the smallest circle at walking pace of a car with `grip` */
 float phys_vehicle_corner_speed(const PhysVehicle *vh, float radius);
 float phys_vehicle_brake_decel(const PhysVehicle *vh);
 /* Shared tyre authority: airborne cars carry momentum; grounded wall contact

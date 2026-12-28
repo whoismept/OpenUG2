@@ -10,6 +10,7 @@
 typedef struct { int cat, group, chassis; const char *title, *key, *icon; } ShopPerformanceCategory;
 static const ShopPerformanceCategory shop_performance_categories[] = {
     { SHOP_PERF_WEIGHT, 6, 0, "Weight Reduction", "WEIGHT", "SHOP_ICON_PERFORMANCE" },
+    { SHOP_PERF_NITROUS, 4, 1, "Nitrous", "NITROUS", "PERFORMANCE_NITROUS" },
     { SHOP_PERF_TURBO, 9, 0, "Turbo", "TURBO", "PERFORMANCE_TURBO" },
     { SHOP_PERF_SUSPENSION, 3, 1, "Suspension", "SUSPENSION", "PERFORMANCE_SUSPENSION" },
     { SHOP_PERF_BRAKES, 8, 1, "Brakes", "BRAKES", "PERFORMANCE_BRAKES" },
@@ -21,6 +22,7 @@ typedef struct { unsigned char data[16 + N2_GLOBAL_CAR_STRIDE]; char name[32]; i
 typedef struct {
     N2PhysicsAttr legacy;
     DrvCar drive; ResCar resistance; BrkCar brakes; LatCar lateral; CtCar contacts; BodyCar body;
+    float nitrous_capacity, nitrous_scale; int nitrous_stage;   /* NOS-01; all 0 without a bottle */
 } ShopPerformanceCar;
 
 static int shop_performance_source(ShopPerformanceSource *s, const unsigned char *data, long len, const char *name) {
@@ -114,6 +116,14 @@ static int shop_performance_read(const ShopPerformanceSource *s, const ShopPrice
         }
     }
     ShopPerformanceCar t; memset(&t, 0, sizeof t);
+    int bottle = level[SHOP_PERF_NITROUS];
+    if (bottle) {   /* a bigger bottle replaces the smaller: its own share of the car's full capacity, not the sum */
+        if (!b->nperf[SHOP_PERF_NITROUS][bottle]) return 0;
+        t.nitrous_capacity = shop_rd_f32(r + 0x3b0) + (shop_rd_f32(r + 0x690) - shop_rd_f32(r + 0x3b0)) * b->perf[SHOP_PERF_NITROUS][bottle][0].share[0];
+        t.nitrous_scale = shop_rd_f32(r + 0x69c); t.nitrous_stage = bottle;
+        if (!isfinite(t.nitrous_capacity) || t.nitrous_capacity <= 0 || t.nitrous_capacity > 60 ||
+            !isfinite(t.nitrous_scale) || t.nitrous_scale <= 0 || t.nitrous_scale > 5) t.nitrous_capacity = t.nitrous_scale = (float)(t.nitrous_stage = 0);
+    }
     /* Legacy selects engine/gearbox in physics.c. Its old engine tier arrays
      * overlap ECU fields; use the engine target with package shares so
      * buying ECU does not add the same torque twice. Retain the
@@ -169,6 +179,7 @@ static int shop_performance_effect(const ShopPerformanceCar *a, const ShopPerfor
     case SHOP_PERF_ECU: return memcmp(a->legacy.torque, b->legacy.torque, sizeof a->legacy.torque) != 0 ||
         a->legacy.idle_rpm != b->legacy.idle_rpm || a->legacy.redline_rpm != b->legacy.redline_rpm ||
         a->legacy.limiter_rpm != b->legacy.limiter_rpm || (chassis && a->resistance.limit_mph != b->resistance.limit_mph);
+    case SHOP_PERF_NITROUS: return chassis && a->nitrous_capacity != b->nitrous_capacity;
     case SHOP_PERF_BRAKES: return chassis && memcmp(&a->brakes, &b->brakes, sizeof a->brakes) != 0;
     case SHOP_PERF_SUSPENSION: return chassis && memcmp(&a->contacts, &b->contacts, sizeof a->contacts) != 0;
     case SHOP_PERF_TIRES: return chassis && (memcmp(a->drive.mu_peak, b->drive.mu_peak, sizeof a->drive.mu_peak) != 0 ||

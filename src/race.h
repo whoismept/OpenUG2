@@ -14,8 +14,10 @@ static int race_has_traffic(int kind,int downhill) {
     return kind==N2_RACE_CIRCUIT || kind==N2_RACE_SPRINT || kind==N2_RACE_DRAG ||
            (kind==N2_RACE_DRIFT && downhill);
 }
+/* Speeds taken off the car in one tick, m/s: brushing a rival or a barrier goes on, a crash ends a drag race. */
+#define RACE_DRAG_WRECK 8.0f
 static int race_drag_failure(int blown,float wall,float vehicle) {
-    return blown?1:wall>8 || vehicle>0?2:0;
+    return blown?1:wall>RACE_DRAG_WRECK || vehicle>RACE_DRAG_WRECK?2:0;
 }
 /* Host velocity is metres per tick; the scoring kernel takes metres per second. */
 typedef RrDrift RaceDrift;

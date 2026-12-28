@@ -327,6 +327,22 @@ PhysVehicle phys_vehicle_from_source(const N2PhysicsAttr *a,int power_level,
     return v;
 }
 
+void phys_manual_meter(PhysManual *s,const N2PhysicsAttr *a,float rpm,int gear,int top_gear,float throttle,float dt) {
+    if(!s || !a || !isfinite(rpm) || !isfinite(dt) || dt<=0 || a->limiter_rpm<=a->redline_rpm)return;
+    s->feedback_seconds=fmaxf(0,s->feedback_seconds-dt);
+    if(s->feedback_seconds<=0)s->shift_quality=RR_SHIFT_NONE;
+    if(gear>=1 && gear!=s->gear) {   /* graded by the speed the engine had in the gear being left */
+        s->shift_quality=s->failed?RR_SHIFT_NONE:rr_drag_grade_value(s->rpm,a->redline_rpm,RR_SHIFT_WINDOW_RPM,s->gear,gear);
+        s->feedback_seconds=s->shift_quality?RR_SHIFT_FEEDBACK_SECONDS:0;
+        s->gear=gear;
+    }
+    s->rpm=rpm;
+    /* From the red line on the engine heats, fastest at the limiter; below it cools. */
+    float over=gear>=top_gear?0:pv_clamp((rpm-a->redline_rpm)/(.95f*(a->limiter_rpm-a->redline_rpm)),0,1);
+    s->heat=pv_clamp(s->heat+(over>0 && throttle>0?over*dt/PHYS_HEAT_SECONDS:-dt/PHYS_COOL_SECONDS),0,1);
+    if(s->heat>=1)s->failed=1;
+}
+
 float phys_manual_step(PhysManual *s,const N2PhysicsAttr *a,int power,int transmission,
                        float radius,float speed,float throttle,int shift,float dt) {
     if(!s || !a || !isfinite(radius) || radius<.05f || !isfinite(speed) ||
@@ -366,6 +382,15 @@ float phys_manual_step(PhysManual *s,const N2PhysicsAttr *a,int power,int transm
     return peak>0 ? pv_clamp((lo+(hi-lo)*t)/peak*ratio/box->forward[0],0,1.5f) : 0;
 }
 
+/* Heading per tick at full lock, before the surface's and the car's steering factors. */
+static float vehicle_yaw(const PhysVehicle *vh,float speed) {
+    if(vh && vh->grip>0) {
+        float v=fmaxf(.01f,speed*PHYS_TICKRATE);
+        return fminf(v/PHYS_TIGHTEST_M,vh->grip/v)/PHYS_TICKRATE;
+    }
+    return PHYS_TURN*fminf(1,speed/(PHYS_MAXSPD*TURN_RAMP_FRAC))*(1.0f-TURN_HISPD_DROP*fminf(1,speed/PHYS_MAXSPD));
+}
+
 static float chassis_step(float pos[3], float vel[2], float *heading, float *speed,
                     float throttle, float steer, int handbrake,
                     const PhysSurface *sf, const PhysVehicle *vh,int stage1) {
@@ -395,10 +420,7 @@ static float chassis_step(float pos[3], float vel[2], float *heading, float *spe
     }
     float spd = sqrtf(vel[0]*vel[0]+vel[1]*vel[1]);
     float dir = (vel[0]*hf[0]+vel[1]*hf[1]) < 0 ? -1.f : 1.f;  /* fwd vs reverse */
-    float sfac = spd/(PHYS_MAXSPD*TURN_RAMP_FRAC); if (sfac > 1) sfac = 1;
-    float hifrac = spd/PHYS_MAXSPD; if (hifrac > 1) hifrac = 1;
-    if(stage1!=2)*heading += steer * PHYS_TURN * g_phys_tune.turn * sfac
-                * (1.0f - TURN_HISPD_DROP*hifrac) * dir * sf->steer * vh->steer;
+    if(stage1!=2)*heading += steer * vehicle_yaw(vh,spd) * g_phys_tune.turn * dir * sf->steer * vh->steer;
     /* decompose velocity in the new heading frame, clamp forward, scrub side */
     float nf[2] = { cosf(*heading), sinf(*heading) }, nr[2] = { nf[1], -nf[0] };
     float vf = vel[0]*nf[0]+vel[1]*nf[1], vl = vel[0]*nr[0]+vel[1]*nr[1];
@@ -457,11 +479,11 @@ float phys_vehicle_top_speed(const PhysVehicle *vh) {
    speed/yaw. Below the turn ramp yaw grows with speed, so the radius has a
    floor (~18 m stock) that no speed can beat. */
 float phys_vehicle_corner_speed(const PhysVehicle *vh, float radius) {
-    float lock=PHYS_TURN*g_phys_tune.turn*PHYS_SURF_ROAD.steer*(vh && vh->steer>0?vh->steer:1);
+    float lock=g_phys_tune.turn*PHYS_SURF_ROAD.steer*(vh && vh->steer>0?vh->steer:1);
     float lo=0,hi=phys_vehicle_top_speed(vh);
     for(int k=0;k<24;k++) {
         float v=.5f*(lo+hi);
-        float yaw=lock*fminf(1,v/(PHYS_MAXSPD*TURN_RAMP_FRAC))*(1-TURN_HISPD_DROP*fminf(1,v/PHYS_MAXSPD));
+        float yaw=lock*vehicle_yaw(vh,v);
         if(v<=yaw*radius)lo=v;else hi=v;
     }
     return lo;

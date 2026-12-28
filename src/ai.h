@@ -19,6 +19,11 @@
 static inline int ai_traffic_is_racer(int k) { return k>=N_AI && k<N_ROAM_VISUALS; }
 static inline int ai_traffic_visual(int k) { return k<N_ROAM_VISUALS?k:k%N_AI; }
 static inline int ai_event_visual(int k) { return N_ROAM_VISUALS+k%(N_CAR_VISUALS-N_ROAM_VISUALS); }
+/* A racing car's flat-out acceleration by speed (src/rival_engine.h), m/s^2 in steps of AI_ENGINE_STEP m/s, and the
+   speed it no longer passes. No bins: the simple chassis' own thrust. */
+#define AI_ENGINE_BINS 40
+#define AI_ENGINE_STEP 2.5f
+typedef struct { int bins; float accel[AI_ENGINE_BINS], top; } AiEngine;
 /* an AI racer following the racing line */
 struct AiCar {
     float pos[3], head, spd, wheel_angle, turn_rate, col[3];
@@ -29,6 +34,7 @@ struct AiCar {
     PhysVehicle vehicle;
     N2PhysicsAttr powertrain;
     int has_powertrain;float tyre_radius;
+    AiEngine engine;
     PhysRideState ride;
     PhysRideSupport support;
     int ride_ready;
@@ -216,6 +222,9 @@ float ai_course_heading(const N2Path *path,const float pos[3]);
 float ai_course_lateral(const N2Path *path,const float pos[3]);
 float ai_drag_lane_target(const AiTrafficWorld *world,const AiCar *car,const AiDrive *line,
         float current,const float *lanes,int count,int direction);
+/* Where the drag autopilot aims the player's car: the point of its lane a speed-dependent way ahead, on the course's
+   smoothed line, as the rivals see it. */
+void ai_drag_lane_point(const AiDrive *line,const float pos[3],float speed,float lane,float point[2]);
 /* pass_side: sign of the committed passing offset, zero when no pass is active. */
 typedef struct {
     WRace progress; AiDrive drive; PhysManual gearbox;
@@ -228,9 +237,15 @@ typedef struct {
     int lost_ticks;            /* since the driver gave up: off the road, or no way on */
     const RaceAiSource *source;
     float source_scale;
+    float pace;           /* km/h it is held to this tick */
+    float runout;         /* open course: the progress at which it must stand, metres */
     int source_skill,source_catch_up;
 } AiRace;
 /* Nominal intent from source settings; shared turn/body/braking limits still apply. */
+/* Its flat-out speed, m/tick. */
+float ai_car_top_speed(const AiCar *car);
+/* The thrust factor that gives the simple chassis the engine's acceleration at this speed; `throttle` 0..1. */
+float ai_engine_thrust(const AiEngine *engine,float speed,const PhysSurface *surface);
 float ai_race_pace(const AiCar *car,const AiRace *driver,int index,
                   const AiTrafficWorld *world,const AiCar *player);
 /* Places numbered source grids as one field, with the player in its last slot.

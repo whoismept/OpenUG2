@@ -127,7 +127,10 @@ is never replaced: move `career.sav` and `garage.sav` away first. Use the option
 
 The [README](../README.md#controls) lists the driving basics. In drag races
 you change gear yourself: Left Shift (or `;`) shifts up and Left Ctrl (or `.`) shifts down, and
-Left / Right change lane instead of steering. Too long on the rev limiter blows the engine. In drift events
+Left / Right change lane instead of steering. Shift at the red line for a Perfect Shift; too long past it heats the
+engine and then blows it. Hitting a wall, a pillar or traffic hard ends the race, brushing a rival does not.
+Nitrous comes from the Performance shop in three sizes. Hold it on the throttle; the gauge shows what is left, a race
+starts with a full bottle, and style points and time fill it again. In drift events
 the car slides: hold the throttle and steer to keep the angle, let go to straighten up, steer the other way to
 swing over, or tap the handbrake to start. Touching a wall or a car loses the points of the running slide. The Player options also offer Manual transmission
 for ordinary driving; use the configured Shift Up and Shift Down controls. Hold the

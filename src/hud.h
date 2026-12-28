@@ -198,6 +198,8 @@ float hud_tach_fraction(const HudState *s,float dial_scale);
 void hud_map_project(float wx,float wy,float cx,float cy,float radius_m,float rot,float *mx,float *my);
 void hud_status_text(const HudState *s,char *out,int cap);
 int hud_shows_nos(const HudState *s);
+/* The style points of the running race. */
+int hud_style_score(const Hud *h);
 int hud_shows_money(const HudState *s);
 #define HUD_ART_RUN_MIN 0.50f
 int hud_catalog_has(const unsigned char *data,size_t len,uint32_t key);

@@ -149,11 +149,23 @@ double drv_curve(const float *s, int q, double a, double b, double x) {
     return f * (double)s[i + 1] + (1.0 - f) * (double)s[i];
 }
 
-/* S1-3.3 (nitrous and over-rev adjustment are deferred, S1-9) */
+/* S1-3.3.3: full torque up to a = 0.6, a quarter of it at a = 1. */
+double drv_over_rev_factor(double a) {
+    return a > 0.6 ? 1.0 - 0.75 * ((a < 1.0 ? a : 1.0) - 0.6) / 0.4 : 1.0;
+}
+double drv_nitrous_factor(int stage) { return stage == 2 ? 1.4 : stage >= 3 ? 1.7 : 1.0; }
+/* S1-3.3.2: Nq over idle..shift rpm */
+static double drv_nitrous_torque(const DrvCar *car, const DrvTune *tune, double rpm) {
+    static const float Nq[9] = { .3f, .4f, .45f, .5f, .55f, .6f, .7f, 1.0f, .7f };
+    return tune->nitrous_stage > 0 ? drv_curve(Nq, 9, car->idle_rpm, car->shift_rpm, rpm) * tune->nitrous_scale *
+        drv_nitrous_factor(tune->nitrous_stage) : 0.0;
+}
+/* S1-3.3 */
 double drv_engine_torque_at(const DrvCar *car, const DrvTune *tune, int gear, int limiter, double rpm, double u) {
     const double G = tune->torque_scale, B = tune->torque_bonus ? 1.05 : 1.0;
     if (limiter) u = 0.0;
     double ton = drv_curve(car->torque, DRV_TORQUE_SAMPLES, car->idle_rpm, car->max_rpm, rpm) * G * B * u;
+    ton = (ton + u * drv_nitrous_torque(car, tune, rpm)) * drv_over_rev_factor(tune->over_rev);
     double toff = -(1.0 - u) * drv_curve(car->engine_brake, DRV_BRAKE_SAMPLES, car->idle_rpm, car->max_rpm, rpm);
     if (limiter) toff *= 2.0;
     double te = ton + toff;
@@ -572,7 +584,7 @@ double drv_lock_correction(const Drivetrain *d) {
 
 static double grip_multiplier(const Drivetrain *d,int i) {
     if(d->env.supplied_frame_grip)return d->env.frame_grip[i>1];
-    double gamma=(double)d->tune.grip_q*(1-.025*(double)d->tune.grip_loc_x);
+    double gamma=(double)d->tune.grip_q*(1-.025*(double)d->tune.grip_loc_x)*drv_nitrous_factor(d->tune.nitrous_stage);
     return i>1?gamma*d->env.rear_grip_multiplier:gamma;
 }
 static double rear_speed_multiplier(const Drivetrain *d,int i) {

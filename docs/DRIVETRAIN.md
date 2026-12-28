@@ -5,8 +5,8 @@ automatic gearbox, tyre, service brake, steering, resistance, suspension-contact
 handbrake and dynamic body composition by default. `--no-drivetrain` selects the
 legacy model. Audits and captures keep the legacy model unless `--drivetrain` is
 given. Without `--drivetrain`, a car with no valid tuning falls back to the legacy
-model instead of exiting. Drag/drift race families use legacy
-physics because their alternate producers are outside these specifications.
+model instead of exiting. Drag races use it with a hand-shifted gearbox; drift races
+have their own model (`src/drift_drive.h`).
 
 W accelerates forward; S brakes forward motion and selects reverse near rest.
 W brakes reverse motion before returning to automatic forward gears. Space now
@@ -16,7 +16,8 @@ supplied as zero; release reevaluates them through the Stage3 motion predicate.
 Engine sound, HUD RPM/gear, wheel spin/steering, pause, reset, collision velocity
 and car switching continue to use the composed simulation state. Stock tuning
 is required at loading and switching; malformed fields reject the candidate.
-Upgrades, nitrous and alternate race handling are outside this opt-in.
+Performance upgrades and the fitted nitrous bottle act through the same car data
+(PROVENANCE NOS-01); drift races are outside.
 
 During a forward/reverse handoff, the host withholds accelerator input while
 either the actual gear or its pending target opposes the requested direction.

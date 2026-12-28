@@ -113,6 +113,9 @@ float drv_curve_knot_rpm(float a, float b, int q, int i);
 typedef struct DrvTune {
     float torque_scale;     /* G  (S1-3.3, U-7): initial 1.0 */
     int   torque_bonus;     /* B = 1.05 when set (S1-3.3, U-6): default 0 */
+    int   nitrous_stage;    /* nu (S1-3.3.2): 0 none, 1..3 the fitted bottle while it flows */
+    float nitrous_scale;    /* Nscale (S1-3.3.2) */
+    float over_rev;         /* a (S1-3.3.3): above 0.6 an over-revved engine loses torque; 0 outside drag */
     /* C (S1-12): per-vehicle-instance signed byte of the physics-parameter
      * object, 0..3 or DRV_PERF_CLASS_UNSET (-1). Derived by the parameter-
      * composition step (out of Stage-1 scope, U-11); drv_init copies it into
@@ -263,6 +266,9 @@ int   drv_substep_count(float frame_dt, float *h);
 /* S1-3.1 curve lookup. */
 double drv_curve(const float *samples, int q, double a, double b, double x);
 /* S1-3.3 Te for explicit rpm and pedal-side u = mc*t (u is ignored (0) when the limiter is on). */
+double drv_over_rev_factor(double a);
+/* kappa_nu, which multiplies both the added torque and the tyres' grip (S1-3.3.2, S1-7.8); 1 without nitrous. */
+double drv_nitrous_factor(int stage);
 double drv_engine_torque_at(const DrvCar *car, const DrvTune *tune, int gear, int limiter, double rpm, double u);
 /* S1-7.3 clutch slip torque k'*c*Delta; updates *delta_prev. */
 double drv_clutch_torque(const DrvCar *car, double omega_e, double omega_w, double engage, float *delta_prev);
