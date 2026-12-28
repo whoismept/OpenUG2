@@ -13,3 +13,10 @@ style-data-check: tools/style_data_check.c src/style_race.h src/style_points.h s
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/style_data_check.c src/hud_asset.c src/hud_race.c src/ugui/ugui_codec.c -o build/scratch/style_data_check -lm
 	./build/scratch/style_data_check "$(OPENUG2_DATA)"
 .PHONY: style-data-check
+
+HDRS += src/style_host.h
+style-host-test: tools/style_host_test.c src/style_host.h src/style_points.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) -Isrc tools/style_host_test.c -o build/scratch/style_host_test -lm
+	./build/scratch/style_host_test
+.PHONY: style-host-test

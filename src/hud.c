@@ -71,7 +71,7 @@ struct Hud {
  HaMapFrame pick_frame; unsigned char *mask_alpha; int mask_width,mask_height;
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
  int board_place[RACE_BOARD_ROWS],board_name[RACE_BOARD_ROWS],board_index[RACE_BOARD_ROWS],board_plate[RACE_BOARD_ROWS];
- int style_nodes[2], style_fallback, style_row, style_score, style_multiplier;
+ int style_nodes[2], style_fallback, style_row, style_score, style_multiplier, style_serial;
  double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
@@ -805,13 +805,19 @@ static void style_race_text(Hud *h,const HudState *s,int w,int height) {
   h->style_row=award.row;h->style_score=award.event.score;h->style_multiplier=award.event.multiplier;
   h->style_until=s->clock_ms+1000;
  }
+ if(s->style_serial!=h->style_serial && !award.event.phase) {
+  if(s->style_row>0 && s->style_row<STYLE_ROW_COUNT) {
+   h->style_row=s->style_row;h->style_score=s->style_points;h->style_multiplier=s->style_times;h->style_until=s->clock_ms+1000;
+  } else h->style_until=0;
+ }
+ h->style_serial=s->style_serial;
  if(!s->style_enabled || s->clock_ms>=h->style_until || !isfinite(s->clock_ms))return;
  const char *caption=style_language_text(h->packs[1].data,h->packs[1].len,
                                         h->style_config.row[h->style_row].language);
  if(!caption)return;
  char score[48];int multiplier=h->style_multiplier>0?h->style_multiplier:1;
  if(multiplier>1)snprintf(score,sizeof score,"+%dx%d",h->style_score/multiplier,multiplier);
- else snprintf(score,sizeof score,"+%d",h->style_score);
+ else snprintf(score,sizeof score,"%+d",h->style_score);
  for(int k=0;k<2;k++) {
   int i=h->style_nodes[k];if(i<0)continue;
   HaNode *n=h->package.nodes+i;HaNode saved=*n;n->appearance=1;

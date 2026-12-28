@@ -82,6 +82,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "nitrous.h"
 #include "drag_steer.h"
 #include "finish_roll.h"
+#include "style_host.h"
 #include "shop_ui.h"
 #include "shop_controller.h"
 #include "main_menu.h"
@@ -156,6 +157,7 @@ static unsigned char *load_global_car_data(const char *root, long *len);
 static ShopPriceBook g_prices; static unsigned char *g_gdata; static long g_glen; static int g_prices_tried;
 /* The game's light materials (PROVENANCE REN-MAT) and which of them each opponent model is painted with. */
 static int g_no_materials; static LightMaterials g_materials; static uint32_t g_visual_paint[N_CAR_VISUALS];
+static StyleConfig g_style_config; static StyleHost g_style;   /* the running race's awards, STYLE-02 */
 static ShopCareer g_career_data; static int g_career_data_ok; static int g_unlock_all;
 static void shop_prices_load(const char *dataroot) {
     if (g_prices_tried) return;
@@ -163,6 +165,7 @@ static void shop_prices_load(const char *dataroot) {
     g_gdata = load_global_car_data(dataroot, &g_glen);
     int n = g_gdata ? shop_price_book(g_gdata, g_glen, &g_prices) : 0;
     printf("car paint: %d light materials\n", light_materials_read(&g_materials, g_gdata, g_glen));
+    style_config_read(&g_style_config, g_gdata, g_gdata ? (size_t)g_glen : 0);
     g_career_data_ok = g_gdata && shop_career_read(g_gdata, g_glen, &g_career_data);
     printf("shop: career data %s (%d events, %d shops)\n", g_career_data_ok ? "read" : "unavailable", g_career_data.nev, g_career_data.nshop);
     for (int s = 1; g_career_data_ok && s <= 5; s++) {
@@ -11664,7 +11667,7 @@ int main(int argc, char **argv) {
             int event_now = world.city.race.active ? world.city.race.ev : -1;
             if (event_now != bottle_event || race_state == 0) nitrous_fill(&g_nitrous, g_nitrous.capacity);   /* a race starts with a full one */
             bottle_event = event_now;
-            nitro_active = race_state == 1 && nitrous_step(&g_nitrous, nitro_active, hud_style_score(hud), 1/PHYS_TICKRATE);
+            nitro_active = race_state == 1 && nitrous_step(&g_nitrous, nitro_active, hud_style_score(hud) + g_style.banked, 1/PHYS_TICKRATE);
             g_stage1.drivetrain.tune.nitrous_stage = nitro_active ? g_nitrous_stage : 0;
             g_stage1.drivetrain.tune.nitrous_scale = g_nitrous_scale;
         }
@@ -12542,7 +12545,7 @@ int main(int argc, char **argv) {
         pf_mark(PF_AI_STEP);
         /* Solve player and traffic together: a later pair can re-open an earlier
            contact. Stopped cars in view remain solid. */
-        float race_contact=0;
+        float race_contact=0;int traffic_contact=0;
         if(on_the_move) {
           AiCar player={.pos={carpos[0],carpos[1],carpos[2]},.vel={vel[0],vel[1]},
               .spd=speed,.head=heading,.half_length=(carbb[3]-carbb[0])*.5f,
@@ -12558,7 +12561,7 @@ int main(int argc, char **argv) {
           AiSoundContact sc;
           float thud=ai_car_contacts_sound(contacts,count,&traffic_world,
                                     follow_roam_ai?NULL:&player,&sc);
-          race_contact=thud;
+          race_contact=thud;traffic_contact=sc.other>=ais+N_RACE_AI && sc.other<ais+N_WORLD_AI;
           if (sc.other) {
               float mass=g_vehicle_source_valid?g_vehicle_source.mass_tonnes:1.4f;
               int cls=fabsf(sc.radial_a)>.6f || fabsf(sc.radial_b)>.6f ? 1 : 0;
@@ -12602,6 +12605,28 @@ int main(int argc, char **argv) {
             world_race_update(&world,carpos[0],carpos[1]);
         }
 
+        {   /* the awards of this tick */
+            const WRace *R=&world.city.race;
+            StyleTick st={.mode=style_mode(R->kind==N2_RACE_DRAG,0,R->kind==N2_RACE_STREETX,R->kind==N2_RACE_SPRINT),
+                .running=race_state==1 && ai_race && R->active && R->kind!=N2_RACE_DRIFT && !g_net.on && !g_p2.active,
+                .event=R->active?R->ev+1:0,.elapsed=hud_race_clock.elapsed,.dt=1/PHYS_TICKRATE,
+                .speed=hypotf(vel[0],vel[1])*PHYS_TICKRATE,.forward=(vel[0]*cosf(heading)+vel[1]*sinf(heading))*PHYS_TICKRATE,
+                .side=(vel[1]*cosf(heading)-vel[0]*sinf(heading))*PHYS_TICKRATE,.yaw_rate=stage1_active?g_stage1.yaw_rate:0,.heading=heading,
+                .wheels=g_ride_ready?__builtin_popcount(g_ride.contact_mask&15u):4,.wall=nwc || rpushed,.vehicle=race_contact>0,.traffic=traffic_contact,
+                .lap=R->lap,.laps=R->maxlaps,.gate=R->next,.gates=R->ngate,.position=g_dbg.race_pos,
+                .half_length=(carbb[3]-carbb[0])*.5f,.half_width=(carbb[4]-carbb[1])*.5f};
+            StyleNear near[N_WORLD_AI];int nnear=0;
+            for(int k=0;st.running && k<N_RACE_AI+race_traffic_count;k++) {
+                if(k<N_RACE_AI?k>=nai:!traffic_routes[k-N_RACE_AI].present)continue;
+                const AiCar *o=ais+k;float dx=o->pos[0]-carpos[0],dy=o->pos[1]-carpos[1],c=cosf(heading),s=sinf(heading);
+                if(dx*dx+dy*dy>70*70 || fabsf(o->pos[2]-carpos[2])>3)continue;
+                const float delta[3]={dx,dy,o->pos[2]-carpos[2]},go[3]={vel[0]*PHYS_TICKRATE,vel[1]*PHYS_TICKRATE,0};
+                near[nnear++]=(StyleNear){.id=k,.rival=k<N_RACE_AI,.ahead=c*dx+s*dy,.left=c*dy-s*dx,
+                    .closing=st.forward-(o->vel[0]*c+o->vel[1]*s)*PHYS_TICKRATE,.half_length=o->half_length,.half_width=o->half_width,
+                    .draft=k<N_RACE_AI?style_drafting_pair(delta,go):0};
+            }
+            style_host_step(&g_style,&g_style_config,&st,near,nnear);
+        }
         lp_progress(&world,ais,race_drivers,nai,race_state,racetimer+1);
         pf_mark(PF_AI_CONTACT);
         if(on_the_move && !sstatic && !capture_policy.freeze_motion)
@@ -15655,6 +15680,8 @@ int main(int argc, char **argv) {
             const WRace *wr = &world.city.race;
             int event_race = wr->active;
             hs.style_enabled = event_race && ai_race && !g_net.on && wr->kind != N2_RACE_DRIFT;
+            hs.style_serial = g_style.serial; hs.style_row = g_style.show_row; hs.style_points = g_style.show_score;
+            hs.style_times = g_style.show_multiplier;
             int outrun=-1;
             if(!event_race && !ai_race && outrun_slot>=0 && outrun_slot<nai &&
                traffic_routes[outrun_slot].racer) { /* a fallen rival is no longer present */

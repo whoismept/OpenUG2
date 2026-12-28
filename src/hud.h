@@ -52,6 +52,7 @@ typedef struct {
 
     /* --- mode --- */
     int   style_enabled;      /* local event scoring */
+    int   style_serial, style_row, style_points, style_times;   /* the host's latest award (style_host.h): shown when the serial moves; row 0 clears */
     int   race_kind;
     int   race_event_id;      /* positive for an authored event, 0 otherwise */
     float drift_score,drift_chain,engine_heat;
