@@ -1971,7 +1971,7 @@ void render_wheel_mesh(const RProg *r, GpuMesh *mesh, RhiTexture texture, int mo
     r->p->uTextureAlpha = translucent?1.0f:0.0f;
     r->p->uAlpha = 1.0f;r->p->uDecal = 0.0f;
     uint32_t material=mesh->car_material;
-    if (!texture.id || (material!=N2_MAT_MAGSILVER && material!=N2_MAT_MAGCHROME))
+    if (!texture.id || (material!=N2_MAT_MAGSILVER && material!=N2_MAT_MAGCHROME && material!=N2_MAT_MAGGUNMETAL))
         r->p->uRimTint = 0.0f;
     if (material==N2_MAT_RUBBER || material==N2_MAT_INTERIOR || material==N2_MAT_DULLPLASTIC) {
         r->p->uSpec = 0.0f;r->p->uEnv = 0.0f;

@@ -1,4 +1,4 @@
-HDRS += src/nitrous.h src/drag_steer.h src/rival_engine.h
+HDRS += src/nitrous.h src/drag_steer.h src/rival_engine.h src/finish_roll.h
 nitrous-test: tools/nitrous_test.c src/nitrous.h src/drivetrain.c src/drivetrain.h
 	@mkdir -p build/scratch
 	$(CC) $(CFLAGS) -Isrc tools/nitrous_test.c src/drivetrain.c src/braking.c -o build/scratch/nitrous_test -lm
@@ -14,4 +14,8 @@ rival-engine-test: tools/rival_engine_test.c src/rival_engine.h $(RIVAL_ENGINE_S
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/rival_engine_test.c $(RIVAL_ENGINE_SRC) -o build/scratch/rival_engine_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
 	./build/scratch/rival_engine_test
 	./build/scratch/rival_engine_test "$(DATA)"
-.PHONY: nitrous-test drag-steer-test rival-engine-test
+finish-roll-test: tools/finish_roll_test.c src/finish_roll.h $(RIVAL_ENGINE_SRC) $(HDRS) src/generated_shaders.h
+	@mkdir -p build/scratch
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/finish_roll_test.c $(RIVAL_ENGINE_SRC) -o build/scratch/finish_roll_test $(SDL_LIBS) $(GL_LIBS) -lz -lm
+	./build/scratch/finish_roll_test
+.PHONY: nitrous-test drag-steer-test rival-engine-test finish-roll-test

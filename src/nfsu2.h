@@ -2205,6 +2205,7 @@ static int n2_mesh_matslots(const unsigned char *d, long beg, long end,
 #define N2_MAT_RUBBER      0x78743ca1u
 #define N2_MAT_MAGSILVER   0x22719fa9u
 #define N2_MAT_MAGCHROME   0xfd102a92u
+#define N2_MAT_MAGGUNMETAL 0x12049251u   /* the face of a fifth of the wheel designs: every Rota, Momo 1, Konig 2, BBS 3 */
 #define N2_MAT_DULLPLASTIC 0x0fedee40u
 #define N2_MAT_CHROME      0x54949afdu
 #define N2_MAT_MOLDINGS    0x12c9453cu
@@ -2279,7 +2280,7 @@ static int n2_car_dark_trim(uint32_t mat) {
 /* Bare metal also occurs on bumpers, badges and lamp housings. */
 static int n2_car_metal_trim(uint32_t mat) {
     return mat==N2_MAT_CHROME || mat==N2_MAT_ALUMINUM ||
-           mat==N2_MAT_MAGCHROME || mat==N2_MAT_MAGSILVER;
+           mat==N2_MAT_MAGCHROME || mat==N2_MAT_MAGSILVER || mat==N2_MAT_MAGGUNMETAL;
 }
 
 /* The transparent outer cover of a lamp unit, front or rear. It must not be
