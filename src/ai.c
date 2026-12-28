@@ -3138,6 +3138,15 @@ static float race_corner_limit(const AiDrive *d,const AiCar *car,float offset,fl
         float cross=fabsf(cosf(heading)*dy-sinf(heading)*dx);
         if(cross<.001f || distance2<.001f)continue;
         float radius=distance2/(2*cross);
+        /* A slight turn within the look-ahead is most often a corner or a sidestep of the drawn line, not a bend: a car that turns
+           by its tyres' grip would brake for it on every motorway. Take it over the distance the bend really has. */
+        if(vh && vh->grip>0 && 2*cross<.42f*sqrtf(distance2)) {
+            float wide=fmaxf(look,fminf(80,30+speed*PHYS_TICKRATE)),c[2];
+            race_line_point(d,t,ahead+wide*.5f,offset,b,NULL);race_line_point(d,t,ahead+wide,offset,c,NULL);
+            float ux=b[0]-a[0],uy=b[1]-a[1],wx=c[0]-b[0],wy=c[1]-b[1];
+            float turn=fabsf(atan2f(ux*wy-uy*wx,ux*wx+uy*wy));   /* between the two halves' chords */
+            radius=fmaxf(radius,turn>1e-4f?.5f*(hypotf(ux,uy)+hypotf(wx,wy))/turn:1e6f);
+        }
         /* Leave braking/control margin, without shrinking the road radius.
            .95 measured across 15 Hard/Normal/Easy events: 3.6% faster, all
            finishing; raising RACE_BRAKE_SHARE instead overshot corners. */
@@ -3442,6 +3451,12 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
         float old_offset=driver->offset,best_offset=old_offset,best_pace=0;
         float error,t=ai_projection(p,at,car->pos,&error);
         float look=fminf(24,4+fabsf(car->spd)*PHYS_TICKRATE*.5f);
+        /* From 70 to 125 km/h on, a car that turns by its tyres comes to look as far ahead as the drag autopilot does, or
+           it would take every sidestep of the drawn line as a bend and slow for it. */
+        if(car->vehicle.grip>0) {
+            float v=fabsf(car->spd)*PHYS_TICKRATE,far=fminf(50,9+.8f*v);
+            look+=fmaxf(0,far-look)*fmaxf(0,fminf(1,(v-20)/15));
+        }
         /* The generic driver already anticipates sharp source corners. Keep
            that turn-in reach when a slow car still needs its full radius. */
         float base[2];ai_route_point(p,at,t,driver->drive.direction,0,base,NULL);
@@ -3701,12 +3716,13 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                 if(driver->progress.finished)   /* and then come to rest at the end of the course */
                     target=fminf(target,sqrtf(6*fmaxf(0,driver->drive.length-driver->drive.progress-1)));
             }
-            target=fminf(target,race_corner_limit(&driver->drive,car,driver->offset,look));
+            /* a drag strip is laid out to be taken flat out: its drivers only lift for what is really a bend */
+            target=fminf(target,(drag?1.2f:1)*race_corner_limit(&driver->drive,car,driver->offset,look));
             if(driver->turn_speed>0)target=fminf(target,driver->turn_speed);
             if(cosf(car->head)*(destination[0]-car->pos[0])+
                sinf(car->head)*(destination[1]-car->pos[1])<0)
                 target=fminf(target,14/3.6f);
-        } else target=0;
+        } else target=drag && fabsf(car->spd)*PHYS_TICKRATE>8?.9f*pace/3.6f:0;   /* hemmed in on a drag strip: hold the lane, not the brake */
     }
     if(driver->progress.finished)target=fminf(target,25/3.6f);
     /* Yield to bodies ahead; shared contacts resolve simultaneous impacts. */

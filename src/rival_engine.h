@@ -30,9 +30,10 @@ static int rival_engine_build(AiEngine *out, const ShopPerformanceCar *car) {
     out->bins = bin;
     return bin > 3;
 }
-/* How hard it can turn, m/s^2: a share of its tyres' peak, for a driver who leaves himself some room. */
+/* How hard it can turn, m/s^2: its tyres' peak. (The player's stock 240SX, 1.7 by its record, was measured holding 14
+ * at 207 km/h without sliding.) Drivers plan their bends at .95 of the speed this gives. */
 static inline float rival_engine_grip(const ShopPerformanceCar *car) {
-    return .8f * 9.81f * .5f * (car->drive.mu_peak[0] + car->drive.mu_peak[1]);
+    return 9.81f * .5f * (car->drive.mu_peak[0] + car->drive.mu_peak[1]);
 }
 /* The upgrade level of a career rival: stock cars in the first two stages, then one level more in each. */
 static inline int rival_engine_tier(int stage) { return stage < 3 ? 0 : stage > 5 ? 3 : stage - 2; }
