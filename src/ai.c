@@ -3381,25 +3381,33 @@ static int race_back_away(AiCar *cars,AiRace *driver,int k,int count,const AiCar
    course where it left it, at rest: after three seconds if the player is far off, after six wherever. A wrecked
    drag car stays out. */
 #define RACE_LOST_NEAR 60.0f
+/* In the air with no ground left under it, below the road it came from: it will not land. */
+static int race_fallen(const AiTrafficWorld *world,const AiCar *car,float road_z) {
+    return world && world->scene && car->ride_ready && !car->ride.contact_mask && car->pos[2]<road_z-8 &&
+        !world_ground_below(world->scene,car->pos[0],car->pos[1],car->pos[2]);
+}
 static int race_return_to_course(AiCar *cars,AiRace *driver,int k,int count,const AiCar *player,
         const AiTrafficWorld *world) {
     AiDrive *drive=&driver->drive;AiCar *car=cars+k;
     if(!drive->failed || !drive->path || driver->progress.finished || driver->progress.kind==N2_RACE_DRAG ||
        !world || !world->scene){driver->lost_ticks=0;return 0;}
     int ticks=++driver->lost_ticks,second=(int)PHYS_TICKRATE;
+    float from=race_fallen(world,car,driver->road_z)?driver->road_z:car->pos[2];   /* the height to look for the course at */
     if(ticks<3*second || ticks%(second/2))return 0;
     if(ticks<6*second && player && hypotf(player->pos[0]-car->pos[0],player->pos[1]-car->pos[1])<RACE_LOST_NEAR)return 0;
     float error,t=ai_projection(drive->path,drive->segment,car->pos,&error);
     static const float across[]={0,1.5f,-1.5f,3,-3,4.5f,-4.5f};
     /* a little before the place at first, then, as time goes on, past what stopped it */
     float past=ticks>12*second?fminf(30,(float)(ticks-12*second)/second*2):0;
+    int again=driver->returns && fabsf(drive->progress-driver->returned_at)<60;   /* stuck there before: further on every time */
+    if(again)past=fmaxf(past,fminf(90,12.0f*driver->returns));
     for(int q=0;q<(int)(sizeof across/sizeof *across);q++) {
         AiCar candidate=*car;float point[2],heading;
         ai_route_point(drive->path,drive->segment,t,drive->direction,past,point,&heading);
         candidate.pos[0]=point[0]-sinf(heading)*across[q];candidate.pos[1]=point[1]+cosf(heading)*across[q];
         candidate.head=heading;
-        if(race_ground_at(world->scene,candidate.pos[0],candidate.pos[1],car->pos[2],&candidate.pos[2])==WSURF_NONE ||
-           fabsf(candidate.pos[2]-car->pos[2])>6 ||
+        if(race_ground_at(world->scene,candidate.pos[0],candidate.pos[1],from,&candidate.pos[2])==WSURF_NONE ||
+           fabsf(candidate.pos[2]-from)>6 ||
            !race_pose_clear(world,&candidate,candidate.pos[0],candidate.pos[1],candidate.pos[2],heading))continue;
         candidate.spd=candidate.vel[0]=candidate.vel[1]=0;candidate.ride_ready=0;
         int near=0;
@@ -3421,6 +3429,7 @@ static int race_return_to_course(AiCar *cars,AiRace *driver,int k,int count,cons
             if(after<before)drive->segment=at;
         }
         drive->failed=drive->stalled=0;drive->checkpoint=drive->progress;drive->error=fabsf(across[q]);
+        driver->returns=again?driver->returns+1:1;driver->returned_at=again?driver->returned_at:drive->progress;
         driver->offset=across[q]*drive->direction;driver->pass_side=0;driver->blocked=0;driver->turn_speed=0;
         driver->drop_phase=driver->back_ticks=driver->back_tries=driver->lost_ticks=0;
         return 1;
@@ -3428,11 +3437,26 @@ static int race_return_to_course(AiCar *cars,AiRace *driver,int k,int count,cons
     return 0;
 }
 
+/* Whether a drag strip's lane parts from the strip within 160 m: a slip road, up or down, or no road at all. */
+static int race_lane_leaves(const AiTrafficWorld *world,const AiDrive *d,const AiCar *car,float t,float offset) {
+    float own=car->pos[2],strip=car->pos[2];
+    for(float ahead=5;ahead<=160 && d->progress+ahead<d->length;ahead+=5) {
+        float a[2],b[2];
+        race_line_point(d,t,ahead,offset,a,NULL);race_line_point(d,t,ahead,0,b,NULL);
+        if(race_ground_at(world->scene,b[0],b[1],strip,&strip)==WSURF_NONE)return 0;
+        if(race_ground_at(world->scene,a[0],a[1],own,&own)==WSURF_NONE || fabsf(own-strip)>2)return 1;
+    }
+    return 0;
+}
 void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int count,
         int circuit,const AiTrafficWorld *world,const AiCar *player) {
     AiCar *car=&cars[k];AiRace *driver=&drivers[k];
     if(driver->eliminated)return;
     if(driver->progress.lap<1)world_race_begin(&driver->progress,car->pos[0],car->pos[1]);
+    if(car->ride_ready && car->ride.contact_mask==15 && !driver->drive.failed && driver->drive.error<4)driver->road_z=car->pos[2];
+    if(!driver->progress.finished && race_fallen(world,car,driver->road_z)) {   /* no wait for that: back at once */
+        driver->drive.failed=1;driver->lost_ticks=(int)fmaxf(driver->lost_ticks,6*PHYS_TICKRATE-1);
+    }
     if(driver->drive.failed)race_return_to_course(cars,driver,k,count,player,world);
     /* A passing lane need not converge on the centreline after the finish. */
     if(driver->progress.finished && !driver->drive.loop &&
@@ -3486,8 +3510,10 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                Every approach and preview still checks support and solids.
                ponytail: local corridors only; dynamic obstacle routing is separate. */
             float spacing=car->half_width+1.2f;
+            /* A drag strip's divider leaves openings of three metres; lanes twice as close find their middle. */
+            int near_lanes=drag?20:10;if(drag)spacing*=.5f;
             float current_offset=((car->pos[1]-p->xy[2*at+1])*dx-(car->pos[0]-p->xy[2*at])*dy)/len;
-            int sides=(int)fmaxf(5,floorf(driver->drive.error_limit/spacing));
+            int sides=(int)fmaxf(near_lanes/2,floorf(driver->drive.error_limit/spacing));
             /* A rival occupies a line only when we would actually reach it:
                course-relative gap against closing speed, or already touching.
                A faster rival pulling away is not a reason to change sides.
@@ -3563,25 +3589,27 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
             int initial_support=traffic_supported_corners(world,car,car->pos[0],car->pos[1],car->pos[2],car->head,1);
             float turn_reach=0;
             int tight=driver->progress.kind==N2_RACE_STREETX && race_turn_needs_preview(&driver->drive,t,car,&turn_reach);
+            float furthest=0,furthest_offset=old_offset;   /* drag: the lane that stays open longest, when none does all the way */
             float turn_pace[2*sides+4];memset(turn_pace,0,sizeof turn_pace);
             for(int approach=0;approach<3 && !isfinite(best);approach++) {
                 /* Retain a safe selected lane after a pass instead of
                    cancelling turn-in as soon as the rival falls behind. */
                 for(int option=-1;option<=2*sides+2;option++) {
-                    if(option==12 && isfinite(best))break;
-                    int sample=option>11?option-1:option;
+                    if(option==near_lanes+2 && isfinite(best))break;
+                    int sample=option>near_lanes+1?option-1:option;
                     float offset=sample?((sample+1)/2)*spacing*(sample&1?1:-1):0;
                     if(option<0)offset=old_offset;
                     /* Fixed lane spacing can miss a clear, slightly wider pass. */
-                    if(option==11) {
+                    if(option==near_lanes+1) {
                         if(!driver->pass_side || (best<50 && passing_offset!=old_offset))continue;
                         offset=passing_offset;
                     }
                     if(option==2*sides+2)
                         offset=current_offset;
-                    if(option<12 && fabsf(offset)+car->half_width>=12)continue;
-                    if(option>=12 && fabsf(offset)>=driver->drive.error_limit)continue;
+                    if(option<near_lanes+2 && fabsf(offset)+car->half_width>=12)continue;
+                    if(option>=near_lanes+2 && fabsf(offset)>=driver->drive.error_limit)continue;
                     float cost=.1f*fabsf(offset-old_offset);
+                    if(drag)cost+=.05f*fabsf(offset);   /* out of a lane that ends: back to the strip, not out into the exit beside it */
                     /* Hold the committed passing side; only an occupied or
                        physically rejected side outweighs this and replans. */
                     if(driver->pass_side && offset*driver->pass_side<spacing*.5f)cost+=50;
@@ -3611,6 +3639,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                         if(fabsf(to)<width+margin)cost+=100;
                     }
                     if(!merge_clear || cost>=best || corridor_state[option+1]<0)continue;
+                    if(drag && option>=0 && !corridor_state[option+1] && race_lane_leaves(world,&driver->drive,car,t,offset)){corridor_state[option+1]=-1;continue;}
                     if(tight) {
                         /* Slowing also shortens pursuit; test the live pace before the minimum. */
                         if(!turn_pace[option+1]) {
@@ -3662,20 +3691,27 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                         /* Over two metres a ramp can rise past the wheels' reach, which leaves the plan on the
                            old floor running on underneath it. That floor is right under a jump, whose far end
                            no wheel can follow; where it leads into the ramp's side, climb between samples. */
+                        /* On a drag strip the way over counts as well: about a fifth of a second for every metre. */
+                        float over=drag?.2f*speed*fabsf(offset-current_offset):0;
+                        float open=0;int solid=0;   /* ends at something standing there, not at the edge of a drop */
                         for(int climb=0;climb<2;climb++) {
                             z=car->pos[2];clear=1;
                             for(float ahead=0;clear && ahead<=preview;ahead+=2) {
+                                open=fmaxf(open,ahead);
                                 float point[2];
                                 if(climb && ahead>0) {
                                     race_line_point(&driver->drive,t,ahead-1,offset,point,NULL);
                                     race_ground_at(world->scene,point[0],point[1],z,&z);
                                 }
-                                race_line_point(&driver->drive,t,ahead,offset,point,&heading);
+                                float side=ahead<over?current_offset+(offset-current_offset)*ahead/over:offset;
+                                race_line_point(&driver->drive,t,ahead,side,point,&heading);
                                 clear=race_ground_at(world->scene,point[0],point[1],z,&z)!=WSURF_NONE &&
                                       race_pose_clear(world,car,point[0],point[1],z,heading);
+                                if(!clear)solid=!traffic_body_clear(world,car,point[0],point[1],z,heading);
                             }
                             if(clear)break;
                         }
+                        if(drag && !clear && solid && open>furthest+(option<0?0:5)){furthest=open;furthest_offset=offset;}
                         corridor_state[option+1]=clear?1:-1;
                     }
                     if(clear){best=cost;best_offset=offset;best_pace=tight?turn_pace[option+1]:0;}
@@ -3694,6 +3730,8 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                     best=0;best_offset=offset;driver->drop_phase=1;driver->drop_ticks=4*PHYS_TICKRATE;
                 }
             }
+            int dead_end=drag && !isfinite(best) && furthest>4 && fabsf(car->spd)*PHYS_TICKRATE>3;   /* one that stands is helped otherwise */
+            if(dead_end){best=0;best_offset=furthest_offset;}
             driver->blocked=!isfinite(best);
             /* Lane cost ignores pace, so refine only the selected candidate. */
             if(!driver->blocked && best_pace>0 && best_pace<pace) {
@@ -3704,13 +3742,16 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                 }
             }
             driver->turn_speed=best_pace>0?best_pace/3.6f:0;
+            /* Between two cars with a wall ahead: no faster than stops short of it, so that they pull away and leave a gap. */
+            if(dead_end)driver->turn_speed=fmaxf(2,sqrtf(2*RACE_BRAKE_SHARE*phys_vehicle_brake_decel(car->vehicle.accel>0?&car->vehicle:NULL)*
+                PHYS_TICKRATE*PHYS_TICKRATE*fmaxf(0,furthest-car->half_length-6)));
             if(!driver->blocked && driver->progress.kind==N2_RACE_URL) {
                 float crest=race_crest_limit(world,&driver->drive,car,best_offset,pace);
                 if(isfinite(crest))driver->turn_speed=driver->turn_speed>0?fminf(driver->turn_speed,crest):crest;
             }
             if(!driver->blocked) {
                 driver->offset=best_offset;
-                driver->pass_side=engaged && fabsf(best_offset)>=spacing*.5f?(best_offset>0?1:-1):0;
+                driver->pass_side=engaged && fabsf(best_offset)>=(drag?spacing:spacing*.5f)?(best_offset>0?1:-1):0;
             }
         }
         /* A blocked plan brakes in the held lane. Falling back to the

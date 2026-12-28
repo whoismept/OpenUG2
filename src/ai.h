@@ -237,6 +237,8 @@ typedef struct {
     int back_ticks,back_tries; /* backing away from what the nose is against, and how often at this place */
     float back_from[2],back_progress;
     int lost_ticks;            /* since the driver gave up: off the road, or no way on */
+    int returns;float returned_at;   /* times put back at about the same place, and that place (progress, metres) */
+    float road_z;              /* height of the road it last stood on; where a car that fell off the world is put back */
     const RaceAiSource *source;
     float source_scale;
     float pace;           /* km/h it is held to this tick */

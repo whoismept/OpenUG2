@@ -300,6 +300,8 @@ enum { WSURF_NONE = 0, WSURF_ROAD, WSURF_TERRAIN };
  * returns WSURF_*. world_ground_z is a thin wrapper on this, so there is one
  * layer-selection rule, not two. */
 int world_ground_at(const N2Scene *s, float x, float y, float fallback, float *outz);
+/* Whether there is any ground under a body at this height: 0 for one that has fallen out of the world. */
+int world_ground_below(const N2Scene *s, float x, float y, float z);
 
 /* Same layer-selection rule, with the selected triangle's unit normal. Height
  * and chassis orientation therefore cannot come from different stacked decks. */

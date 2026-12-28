@@ -324,6 +324,7 @@ static int career_flag(const Career *c, const char *what, uint32_t hash) { char 
 static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_grant(c, k); }
 #include "world_tips.h"
 #include "neighbourhoods.h"
+#include "fall_guard.h"
 static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
     int stage, n, lost = 0; memset(out, 0, 8 * sizeof *out);
     for (int i = 0; c && i < c->nowned; i++) {
@@ -10662,6 +10663,15 @@ int main(int argc, char **argv) {
         /* Inputs and rendering remain per frame; vehicle motion, contacts,
            race timers and effects advance together at PHYS_TICKRATE. */
         motion_suspended |= airport.waiting || airport_restore;
+        static FallGuard fall_guard;FallPose fell_from;
+        if(sim_reset || !g_ride_ready)memset(&fall_guard,0,sizeof fall_guard);   /* put somewhere else */
+        else if(!pause_frame && !motion_suspended && !g_net.on && !sstatic &&
+                fall_guard_step(&fall_guard,carpos,heading,g_ride.contact_mask==15,!g_ride.contact_mask && carpos[2]<fall_guard.kept[0].pos[2] &&
+                    !world_ground_below(&scene,carpos[0],carpos[1],carpos[2]),(float)frame_seconds,&fell_from)) {
+            printf("player: fell out of the world at %.0f, %.0f; back on the road\n",carpos[0],carpos[1]);
+            memcpy(carpos,fell_from.pos,sizeof carpos);heading=fell_from.heading;speed=vel[0]=vel[1]=0;g_ride_ready=0;
+            stage1_drive_reset(&g_stage1,vel,heading);sim_reset=1;
+        }
         if(sim_reset){sim_clock=(PhysClock){0};frame_seconds=0;sim_counter=SDL_GetPerformanceCounter();}
         /* Drop paused wall time rather than simulating it when the menu closes. */
         if (motion_suspended) sim_clock = (PhysClock){0};

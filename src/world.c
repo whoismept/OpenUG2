@@ -2555,6 +2555,12 @@ int world_ground_at(const N2Scene *s, float x, float y, float fallback, float *o
     return wg_at(s, x, y, fallback, outz, NULL, NULL);
 }
 
+int world_ground_below(const N2Scene *s, float x, float y, float z) {
+    /* the scan takes the surface nearest the height asked for, so ask from well under the car */
+    float ground;
+    return (wg_at(s, x, y, z, &ground, NULL, NULL) != WSURF_NONE && ground <= z + 1) ||
+           (wg_at(s, x, y, z - 20, &ground, NULL, NULL) != WSURF_NONE && ground <= z + 1);
+}
 int world_ground_pose(const N2Scene *s, float x, float y, float fallback,
                       float *outz, float outn[3]) {
     return wg_at(s, x, y, fallback, outz, outn, NULL);

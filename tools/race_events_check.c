@@ -118,7 +118,7 @@ static int drive(const char *root,const WEvent *e,int *spawned,int *finished,
 int main(int argc,char **argv) {
     const char *root=argc>1?argv[1]:"../TRACKS";
     int simulate=argc>2 && !strcmp(argv[2],"--drive"),only=0,use_source=0,difficulty=1,opt=3,laps=1;
-    float pace=0;
+    float pace=-1;   /* as in the game: each car at its own; 0 is the slow diagnostic pace, at which other faults show */
     if(argc>3 && strncmp(argv[3],"--",2)){
         char *end=NULL;long id=strtol(argv[3],&end,10);
         if(!end || *end || id<=0 || id>65535)return 2;
