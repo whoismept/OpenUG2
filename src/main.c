@@ -323,6 +323,7 @@ static char g_mail_from[CAREER_MESSAGES][64], g_mail_subject[CAREER_MESSAGES][96
 static int career_flag(const Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_owns(c, k); }
 static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[24]; snprintf(k, sizeof k, "%s/%08x", what, hash); return career_grant(c, k); }
 #include "world_tips.h"
+#include "neighbourhoods.h"
 static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
     int stage, n, lost = 0; memset(out, 0, 8 * sizeof *out);
     for (int i = 0; c && i < c->nowned; i++) {
@@ -2890,6 +2891,7 @@ static float source_peak_kw(const N2PhysicsAttr *a,int level) {
     return peak;
 }
 
+static const char *g_place; static int g_place_serial;   /* the neighbourhood last driven into */
 static float g_shake_vmax=GAMECAM_SHAKE_VMAX;
 static void publish_performance_source(const N2PhysicsAttr *a,const unsigned char *data,long len,const char *name) {
     {   /* the camera shakes by how near the car is to its own top speed; an upgrade that lifts the limiter leaves that alone */
@@ -10777,6 +10779,18 @@ int main(int argc, char **argv) {
             roam &= !airport.waiting && !airport.active && !airport_restore;
             if (!roam) shop_near = -1;
             if (career_on) { shop_prices_load(dataroot); career_offers_update(dataroot, &career, &world, trackname); }
+            static Neighbourhoods places; static int places_read;
+            if (roam && !places_read && strstr(trackname, "L4RA")) {
+                char path[1024]; long len = 0; places_read = 1;
+                snprintf(path, sizeof path, "%s/TRACKS/ROUTESL4RA/PathsFreeRoam.bin", dataroot);
+                unsigned char *data = n2_read_file(path, &len);
+                printf("neighbourhoods: %d\n", neighbourhoods_parse(&places, data, len)); free(data);
+            }
+            if (!roam || !strstr(trackname, "L4RA")) neighbourhoods_leave(&places);
+            else for (int i = 0; !pause_frame && i < sim_steps; i++) {
+                int in = neighbourhoods_step(&places, carpos[0], carpos[1]);
+                if (in >= 0) { g_place = neighbourhood_name[in]; g_place_serial++; }
+            }
             if (career_on && g_chal_read && g_chal.n && !tips_loaded) {
                 char path[1024]; long len = 0;
                 snprintf(path, sizeof path, "%s/TRACKS/ROUTESL4RA/PathsFreeRoam.bin", dataroot);
@@ -15854,6 +15868,7 @@ int main(int argc, char **argv) {
                       !hs.racing && outrun_offer>=0?"Enter Race key: Outrun":
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
+            hs.place = hs.racing ? NULL : g_place; hs.place_serial = g_place_serial;
             if(event_race && hs.race_kind==N2_RACE_DRAG && race_state==1 && drag_gear.feedback_seconds>0)
                 {hs.shift_grade=drag_gear.shift_quality;hs.shift_age_ms=1000*(RR_SHIFT_FEEDBACK_SECONDS-drag_gear.feedback_seconds);}
             static HudMapIcon shop_icons[SHOP_MAX_SITES + CAREER_OFFERS + CHALLENGES + 1];

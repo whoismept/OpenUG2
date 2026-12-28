@@ -76,7 +76,7 @@ struct Hud {
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
  int board_place[RACE_BOARD_ROWS],board_name[RACE_BOARD_ROWS],board_index[RACE_BOARD_ROWS],board_plate[RACE_BOARD_ROWS];
  int style_nodes[2], style_fallback, style_row, style_score, style_multiplier, style_serial;
- UgFngPackage motion; int shift_node; const UgScript *shift_script, *style_script[2],*style_exit[2],*end_script,*light_script[HUD_LIGHT_COUNT]; double style_start,end_start,light_start; int end_shown,light_shown;   /* the texts' own animations */
+ UgFngPackage motion; int shift_node; const UgScript *shift_script, *style_script[2],*style_exit[2],*end_script,*place_script,*light_script[HUD_LIGHT_COUNT]; int place_node,place_seen; double place_start; double style_start,end_start,light_start; int end_shown,light_shown;   /* the texts' own animations */
  double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
@@ -375,7 +375,7 @@ static double fit_shift(const Hud*h,int i,int w,int ht){
 static int fit_eligible(Hud*h,int i){
  const HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return 0;
  if(board_row(h,i)>=0)return 1;
- if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1]||i==h->shift_node)return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
+ if(n->kind==HA_KIND_TEXT){if(i==h->style_nodes[0]||i==h->style_nodes[1]||i==h->shift_node||i==h->place_node)return 1;for(int k=0;k<HR_FIELD_COUNT;k++)if(i==h->race_nodes[k])return 1;return i==h->speed||i==h->gear||i==h->unit||i==h->bank_label||i==h->bank_value;}
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
  if(i==h->drift_angle_left||i==h->drift_angle_right||i==h->drift_angle_compact||
@@ -498,7 +498,7 @@ static void motion_load(Hud*h,const Pack*p,const char*name){
   }
   at+=8+(size_t)size;
  }
- h->shift_script=motion_script(h,0x66842662u,0x8ab83edbu);h->end_script=motion_script(h,0xa7806ddbu,0x657a31f6u);
+ h->shift_script=motion_script(h,0x66842662u,0x8ab83edbu);h->end_script=motion_script(h,0xa7806ddbu,0x657a31f6u);h->place_script=motion_script(h,0x8eb730a7u,0x8ab83edbu);
  for(int k=1;k<HUD_LIGHT_COUNT;k++)h->light_script[k]=motion_script(h,0x25cf2f74u,hud_light_script[k]);
  for(int k=0;k<2;k++){   /* the drag package has it in one script, the race one in two: in and out */
   uint32_t name=k?0x15d0e247u:0x27754c7fu;
@@ -517,7 +517,7 @@ static void release_layout(Hud*h){
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=-1;
  h->shift_phase=(HaShiftPhase){0};h->glow_active=0;h->layout_ready=0;
  ug_fng_free(&h->motion);memset(&h->motion,0,sizeof h->motion);
- h->shift_script=h->end_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;memset(h->light_script,0,sizeof h->light_script);h->shift_node=-1;
+ h->shift_script=h->end_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;memset(h->light_script,0,sizeof h->light_script);h->place_script=NULL;h->shift_node=h->place_node=-1;
 }
 static int layout_mode(const HudState*s){
  if(!s->racing)return 0;
@@ -535,6 +535,7 @@ static int load_layout(Hud*h,int mode){
  h->package=next;h->textures=textures;
  motion_load(h,p,hud_race_package(kind));
  h->shift_node=mode==2?node_key(h,0x66842662u,HA_KIND_TEXT):-1;
+ h->place_node=mode==0?node_key(h,0x8eb730a7u,HA_KIND_TEXT):-1;
  gps_hud_load(h,mode);
  if(h->package.diagnostics)diagnostic(h,"rejected package objects or references");
  for(size_t i=0;i<h->package.resource_count;i++){HaResource*r=h->package.resources+i;
@@ -863,6 +864,20 @@ static void shift_text(Hud*h,const HudState*s,int w,int height){
  const char*said=style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper(hud_shift_label(s->shift_grade)));
  moving_text(h,h->shift_node,h->shift_script,s->shift_age_ms,said?said:rr_drag_grade_text(s->shift_grade),hud_shift_rgb(s->shift_grade),w,height);
 }
+/* "Entering Beacon Hill East" at the top of the screen, once any notice there is gone. HUD-19 */
+static void place_text(Hud*h,const HudState*s,int w,int height){
+ if(!s->place||s->place_serial==h->place_seen)return;
+ if(h->place_node<0||!h->place_script||!isfinite(s->clock_ms)){h->place_seen=s->place_serial;return;}
+ if(h->place_start<=0||s->clock_ms<h->place_start||(s->notice&&s->notice[0]))h->place_start=s->clock_ms;
+ double age=s->clock_ms-h->place_start;
+ if(age>=h->place_script->length){h->place_seen=s->place_serial;h->place_start=0;return;}
+ char key[64],line[128];snprintf(key,sizeof key,"NEIGHBOURHOOD_%s",s->place);
+ const char*entering=style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper("NEIGHBOURHOOD_YOU_ENTERED"));
+ const char*name=style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper(key));
+ if(!entering||!name){h->place_seen=s->place_serial;return;}
+ snprintf(line,sizeof line,"%.60s %.60s",entering,name);
+ moving_text(h,h->place_node,h->place_script,age,line,NULL,w,height);
+}
 /* How long an award is up: the drag package's 2 s, which the race package's two scripts are spread over. */
 static double style_length(const Hud*h){return h->style_exit[0]?2000:h->style_script[0]?h->style_script[0]->length:1000;}
 static void style_motion(Hud*h,int k,double ms,const char*words,int w,int height){
@@ -1057,7 +1072,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  style_race_text(h,s,w,height);
  shift_text(h,s,w,height);
  if(s->racing)race_text(h,s,w,height,compact_angle);
- else notice_text(h,s,w,height);
+ else {notice_text(h,s,w,height);place_text(h,s,w,height);}
  gps_hud_draw_text(h,s,w,height);
  if(own_fill)rhi_texture_destroy(turbo_fill.id);
  if(own_lines)rhi_texture_destroy(turbo_lines.id);
