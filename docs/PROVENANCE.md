@@ -37,7 +37,7 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | CAM-02 | Up-probe starts 0.3 m up, radius 0.05 m | choice | `src/main.c` | SPEC 13.16 |
 | CAM-03 | Other-car collision box dimensions | choice | `src/main.c` | SPEC 13.17 |
 | CAM-04 | Option stored in `camera.cfg` (engine has no save profile) | choice | `src/camera.c` | QUESTIONS 7 |
-| CAM-05 | Shake `vmax` default 100 m/s | guessed | `src/main.c`, `src/camera.c` | SPEC 13.9 |
+| CAM-05 | Shake `vmax`: the car record's own speed limit (+0x3A0, mph, S2-5; 125 to 159 for the player's cars), 100 m/s for a car without one. That this field is the camera's per-car value is inferred: it is the record's only top speed. An ECU that lifts the limit leaves the shake at the stock value (choice) | data / inferred / choice | `src/main.c`, `src/camera.c` | SPEC 13.9, `make camera-test` |
 | CAM-06 | Chase clip radius 0.55 m | choice | `src/main.c` | docs/CAMERA.md |
 | CAM-07 | Shake axes/signs and nitrous predicate | inferred | `src/camera.c` | SPEC 13.8, 13.10 |
 | CAM-08 | Module-wide assumptions: car origin = model origin, acceleration in m/s^2, dt = 1/60, split-screen secondary camera, free roam keeps stored option, state S2 / look-back F / event E11 | inferred | — | SPEC 13.1-5, 11, 14, 18 |

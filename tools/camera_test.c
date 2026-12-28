@@ -484,6 +484,15 @@ static void test_airborne(const char *dir) {
     free(c.buf);
 }
 
+/* A car at its own limit shakes in full: 130 mph in a drag race is what 100 m/s is without a limit. */
+static void check_shake_own_limit(void) {
+    const int road[4] = {CAM_SURF_ROAD, CAM_SURF_ROAD, CAM_SURF_ROAD, CAM_SURF_ROAD};
+    float limit = 130 * CAM_MPS_PER_MPH; CamShakeParams own, plain, slow;
+    cam_shake_params(limit, limit, road, 1, 0, 0, &own); cam_shake_params(100, 100, road, 1, 0, 0, &plain);
+    cam_shake_params(limit, 100, road, 1, 0, 0, &slow);
+    CHECK(near(own.amp1[2], plain.amp1[2], 1e-5) && near(own.amp1[2], .7, 1e-5) && slow.amp1[2] < .4f * own.amp1[2],
+          "shake at the car's limit %g, plain %g, slow %g", own.amp1[2], plain.amp1[2], slow.amp1[2]);
+}
 /* ---- tv07 / tv08 / tv09 / tv10 ------------------------------------------------------------------------- */
 static void test_shake(const char *dir) {
     Csv c; if (!csv_open(&c, dir, "tv07_shake_params.csv")) return;
@@ -851,6 +860,7 @@ static void test_mouse_look(void) {
 }
 
 int main(int argc, char **argv) {
+    check_shake_own_limit();
     const char *dir = argc > 1 && *argv[1] ? argv[1] : "docs/cleanroom-camera/test-vectors";
     const char *data = argc > 2 && *argv[2] ? argv[2] : NULL;
     const char *full_path = argc > 3 && *argv[3] ? argv[3] : NULL;

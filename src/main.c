@@ -2183,7 +2183,7 @@ typedef struct {
 #define GAMECAM_CAR_RANGE        12.0f   /* SPEC 9.2 */
 #define GAMECAM_CAR_MARGIN       0.1f
 #define GAMECAM_SHAKE            1       /* 0 = off */
-#define GAMECAM_SHAKE_VMAX       100.0f  /* SPEC 8 default; per-car value unresolved */
+#define GAMECAM_SHAKE_VMAX       100.0f  /* SPEC 8 default, for a car without a limit in its record */
 #define GAMECAM_STOPPED_MPS      2.2f    /* SPEC 8 "effectively stopped" */
 #define GAMECAM_CAR_SPHERE_PAD   1.0f   /* car_view_sphere() adds this to the half diagonal */
 
@@ -2885,7 +2885,12 @@ static float source_peak_kw(const N2PhysicsAttr *a,int level) {
     return peak;
 }
 
+static float g_shake_vmax=GAMECAM_SHAKE_VMAX;
 static void publish_performance_source(const N2PhysicsAttr *a,const unsigned char *data,long len,const char *name) {
+    {   /* the camera shakes by how near the car is to its own top speed; an upgrade that lifts the limiter leaves that alone */
+        ResCar air;
+        g_shake_vmax=len>0 && stage2_car_read(data,len,name,&air) && air.limit_mph>0?air.limit_mph*CAM_MPS_PER_MPH:GAMECAM_SHAKE_VMAX;
+    }
     DrvCar stock;BrkCar brakes;CtCar contacts;N2CarShapeAttr shape;
     shop_performance_source(&g_performance_source, data, len, name);
     g_performance_dirty = 1;
@@ -13289,7 +13294,7 @@ int main(int argc, char **argv) {
                     surf[w]=!render_player.ride_ready || ((render_player.ride.contact_mask>>w)&1u)?base:CAM_SURF_NONE;
                 float mps=fabsf(rh_is_open(replay)?render_player.spd:speed)*PHYS_TICKRATE;
                 CamShakeParams sp;
-                cam_shake_params(mps,GAMECAM_SHAKE_VMAX,surf,
+                cam_shake_params(mps,g_shake_vmax,surf,
                     world.city.race.active && world.city.race.kind==N2_RACE_DRAG,rh_is_open(replay)?replay_pose.nitrous:nitro_active,
                     mps<GAMECAM_STOPPED_MPS,&sp);
                 float sc[4];cam_shake_values(&sp,gc.clock+render_alpha/PHYS_TICKRATE,sc);

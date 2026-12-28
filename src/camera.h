@@ -192,6 +192,7 @@ double cam_lattice(int32_t i);
 double cam_noise(double x);
 double cam_fbm(double x);
 
+#define CAM_MPS_PER_MPH 0.44704f
 typedef struct { float freq1[4], amp1[4], freq2[4], amp2[4]; } CamShakeParams;
 /* `stopped`: car effectively stopped (speed below ~2.2 m/s). */
 void cam_shake_params(float speed, float vmax, const int surf[4], int drag_event,

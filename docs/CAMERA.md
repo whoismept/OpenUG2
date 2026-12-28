@@ -141,8 +141,8 @@ The "unknown" decisions are isolated behind a named constant or input flag.
   (`CamInput.vehicle_s2` stays 0).
 * **D7 (SPEC 8, 13.8-13.10) Shake.** Surface type per wheel: the engine knows
   only `WSURF_ROAD`/`WSURF_TERRAIN`; road maps to ROAD, terrain to GRASS
-  (0.05 roughness), a wheel without contact to NONE. vmax is 100 m/s
-  (`GAMECAM_SHAKE_VMAX`). "Drag event" = race kind drag, nitrous = the engine's
+  (0.05 roughness), a wheel without contact to NONE. vmax is the car
+  record's speed limit (+0x3A0), or 100 m/s without one (`GAMECAM_SHAKE_VMAX`). "Drag event" = race kind drag, nitrous = the engine's
   `nitro_active`, "effectively stopped" = below 2.2 m/s. The camera-space axes
   and signs follow SPEC 1/8 literally: pitch about camera x then yaw about camera
   y, then a translation, converted to the GL view convention by conjugating
