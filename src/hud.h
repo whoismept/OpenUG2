@@ -52,6 +52,8 @@ typedef struct {
 
     /* --- mode --- */
     int   style_enabled;      /* local event scoring */
+    int   have_shift_light, shift_light;   /* drag: the light for a gear change made now (hud_words.h) */
+    int   race_failed;                     /* why the race was lost (WRace.failed) */
     int   shift_grade; float shift_age_ms;   /* drag: the last gear change (RR_SHIFT_*, 0 none) and how long ago */
     int   style_live;         /* the award is still running: its text stays up */
     int   style_serial, style_row, style_points, style_times;   /* the host's latest award (style_host.h): shown when the serial moves; row 0 clears */

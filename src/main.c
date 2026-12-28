@@ -72,6 +72,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "gps_marker.h"
 #include "hud_host.h"     /* GL-free HUD context/preview policy */
 #include "host_result_caption.h"
+#include "hud_words.h"
 #include "map_bake.h"     /* city minimap detail levels */
 #include "drift_finish_policy.h"
 #include "graphics_policy.h"
@@ -15741,6 +15742,9 @@ int main(int argc, char **argv) {
                         hs.rpm=drag_gear.rpm;hs.rpm_redline=g_vehicle_source.redline_rpm;hs.gear=drag_gear.gear;
                         hs.rpm_maximum=g_vehicle_source.limiter_rpm;
                         hs.engine_heat=drag_gear.heat;hs.engine_failed=wr->failed==1;
+                        hs.have_shift_light=1;
+                        hs.shift_light=race_state==1?hud_shift_light(drag_gear.rpm,g_vehicle_source.redline_rpm,drag_gear.gear,
+                            stage1_active?g_stage1.drivetrain.car.gear_count:g_vehicle_source.gearbox[0].gear_count):HUD_LIGHT_OFF;
                         hs.shift_ready=drag_gear.rpm>=g_vehicle_source.redline_rpm && (!stage1_active || drag_gear.gear<g_stage1.drivetrain.car.gear_count);
                     }
                 }
@@ -15760,6 +15764,7 @@ int main(int argc, char **argv) {
                 hs.cars = g_dbg.race_cars>0?g_dbg.race_cars:1;
                 hs.race_phase=race_state==0?HUD_RACE_COUNTDOWN:race_state==1?HUD_RACE_RUNNING:
                     wr->failed?HUD_RACE_FAILED:HUD_RACE_FINISHED;
+                hs.race_failed=event_race?wr->failed:0;
                 hs.have_race_time=1;hs.elapsed_seconds=hud_race_clock.elapsed;
                 hs.countdown_seconds=race_prepare_pending?3:fmax(0,(COUNTDOWN-racetimer)/PHYS_TICKRATE);
                 static float opponent_xy[N_RACE_AI*2];

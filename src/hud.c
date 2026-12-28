@@ -10,6 +10,7 @@
 #include "ugui/ugui_fng.h"
 #include "race_standings.h"
 #include "hud_kern.h"
+#include "hud_words.h"
 #include "race.h"
 #include "map_bake.h"
 #include "tex_override.h"
@@ -75,7 +76,7 @@ struct Hud {
  int layout_mode,layout_ready,race_nodes[HR_FIELD_COUNT];
  int board_place[RACE_BOARD_ROWS],board_name[RACE_BOARD_ROWS],board_index[RACE_BOARD_ROWS],board_plate[RACE_BOARD_ROWS];
  int style_nodes[2], style_fallback, style_row, style_score, style_multiplier, style_serial;
- UgFngPackage motion; int shift_node; const UgScript *shift_script, *style_script[2],*style_exit[2]; double style_start;   /* the texts' own animations */
+ UgFngPackage motion; int shift_node; const UgScript *shift_script, *style_script[2],*style_exit[2],*end_script,*light_script[HUD_LIGHT_COUNT]; double style_start,end_start,light_start; int end_shown,light_shown;   /* the texts' own animations */
  double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
  int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
@@ -485,7 +486,7 @@ static const UgScript *motion_script(const Hud*h,uint32_t name,uint32_t script){
  return NULL;
 }
 static void motion_load(Hud*h,const Pack*p,const char*name){
- h->shift_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;ug_fng_free(&h->motion);memset(&h->motion,0,sizeof h->motion);
+ h->shift_script=h->end_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;memset(h->light_script,0,sizeof h->light_script);ug_fng_free(&h->motion);memset(&h->motion,0,sizeof h->motion);
  for(size_t at=0;p->data&&at+8<=p->len;){
   uint32_t tag,size;memcpy(&tag,p->data+at,4);memcpy(&size,p->data+at+4,4);if(size>p->len-at-8)break;
   if(tag==0x30203u||tag==0x30210u){
@@ -497,7 +498,8 @@ static void motion_load(Hud*h,const Pack*p,const char*name){
   }
   at+=8+(size_t)size;
  }
- h->shift_script=motion_script(h,0x66842662u,0x8ab83edbu);
+ h->shift_script=motion_script(h,0x66842662u,0x8ab83edbu);h->end_script=motion_script(h,0xa7806ddbu,0x657a31f6u);
+ for(int k=1;k<HUD_LIGHT_COUNT;k++)h->light_script[k]=motion_script(h,0x25cf2f74u,hud_light_script[k]);
  for(int k=0;k<2;k++){   /* the drag package has it in one script, the race one in two: in and out */
   uint32_t name=k?0x15d0e247u:0x27754c7fu;
   h->style_script[k]=motion_script(h,name,0x5a8e4ebeu);h->style_exit[k]=motion_script(h,name,0xbcbfcc87u);
@@ -515,7 +517,7 @@ static void release_layout(Hud*h){
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=-1;
  h->shift_phase=(HaShiftPhase){0};h->glow_active=0;h->layout_ready=0;
  ug_fng_free(&h->motion);memset(&h->motion,0,sizeof h->motion);
- h->shift_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;h->shift_node=-1;
+ h->shift_script=h->end_script=h->style_script[0]=h->style_script[1]=h->style_exit[0]=h->style_exit[1]=NULL;memset(h->light_script,0,sizeof h->light_script);h->shift_node=-1;
 }
 static int layout_mode(const HudState*s){
  if(!s->racing)return 0;
@@ -707,6 +709,19 @@ static HaGlyph *glyph(Font*f,unsigned char c){HaGlyph*question=NULL;for(size_t i
 /* The font's own pair spacing before the letter at q. */
 static int kerning(const Font*f,const char*s,const char*q){return q>s?hud_kern(&f->kern,(unsigned char)q[-1],(unsigned char)*q):0;}
 static void text(Hud*h,int i,const char*s,int w,int height){if(i<0||!*s)return;HaNode*n=h->package.nodes+i;if(!n->valid||!n->appearance)return;if(n->resource>=h->package.resource_count||h->package.resources[n->resource].kind!=2||!resource_name(h,n)){diagnostic(h,"unresolved text resource; text omitted");return;}Font*f=font_for(h,n);if(!f)return;float advance=0;for(const char*q=s;*q;q++){HaGlyph*g=glyph(f,(unsigned char)*q);advance+=(g?g->advance:f->metrics.line)+kerning(f,s,q);}float x=ha_text_start(0,n->size[0],n->justification,advance);for(const char*q=s;*q;q++){HaGlyph*g=glyph(f,(unsigned char)*q);x+=kerning(f,s,q)*n->size[0];if(g){HaGlyph cell=*g;int inside;if(f->cells){const HaGlyphCell*c=f->cells+(g-f->metrics.glyphs);inside=c->ok;cell.x=c->x;cell.y=c->y;}else inside=(unsigned)g->x+g->width<=(unsigned)f->atlas.w&&(unsigned)g->y+g->height<=(unsigned)f->atlas.h;if(!inside){diagnostic(h,"glyph outside resolved atlas");}else{/* G3: whole cell, unclipped, independent of the advance; drawn in string order (provisional overlap order). G6: edge to edge, no inset unless the compatibility setting is on. */HaGlyphQuad gq;if(ha_glyph_quad(&cell,f->inv_w,f->inv_h,x,0,n->size[0],n->size[1],h->settings.glyph_half_texel_inset,&gq)){float rect[]={(float)gq.x0,(float)gq.y0,(float)gq.x1,(float)gq.y1},uv[]={(float)gq.u0,(float)gq.v0,(float)gq.u1,(float)gq.v1};quad(h,i,rect,uv,f->atlas,0,w,height,0,0,NULL,0);}}x+=g->advance*n->size[0];}else{x+=f->metrics.line*n->size[0];diagnostic(h,"missing font character; advance only");}}}
+static void moving_text(Hud*h,int i,const UgScript*script,double ms,const char*words,const unsigned char*rgb,int w,int height);
+/* How the race ended, in the language file's words and the banner's own animation; 0 when it has neither. */
+static int end_text(Hud*h,const HudState*s,const char*words,int w,int height){
+ int over=s->race_phase==HUD_RACE_FINISHED||s->race_phase==HUD_RACE_FAILED||s->knocked_out;
+ if(!over||!h->end_script||!isfinite(s->clock_ms)){h->end_shown=0;return 0;}
+ if(!h->end_shown||s->clock_ms<h->end_start){h->end_shown=1;h->end_start=s->clock_ms;}
+ int noticed=s->notice&&s->notice[0]&&!s->knocked_out,failed=s->race_phase==HUD_RACE_FAILED;
+ const char*label=noticed?NULL:hud_end_label(failed,s->race_failed,s->knocked_out,s->position,s->cars);
+ const char*said=label?style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper(label)):NULL;
+ int blown=failed&&!noticed&&!s->knocked_out&&s->race_failed==HUD_END_BLOWN;
+ moving_text(h,h->race_nodes[HR_BANNER],h->end_script,s->clock_ms-h->end_start,said?said:words,blown?hud_shift_rgb(RR_SHIFT_LATE):NULL,w,height);
+ return 1;
+}
 /* Runtime event placement is project policy: the static rank/lap poses overlap.
  * Keep data anchors, combine the rank, and fit it into the supplied corner art. */
 static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle){
@@ -730,6 +745,7 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
    h->text_offset[0]=compact[0]-split[0]+(float)(fit_shift(h,h->drift_angle_compact,w,height)-fit_shift(h,h->drift_angle_left,w,height));
    h->text_offset[1]=compact[1]-split[1];
   }
+  if(k==HR_BANNER&&end_text(h,s,buf,w,height))continue;
   if(k==HR_BANNER){memset(h->tint_rgba,255,4);h->tint_on=1;}
   text(h,i,buf,w,height);h->tint_on=0;n->justification=justification;h->text_offset[0]=h->text_offset[1]=0;
  }
@@ -741,6 +757,7 @@ static void race_text(Hud*h,const HudState*s,int w,int height,int compact_angle)
   static const unsigned char green[4]={202,244,138,255};
   HaNode *n=h->package.nodes+over;HaNode saved=*n;
   n->size[0]*=.65f;n->size[1]*=.65f;h->text_offset[1]=26;
+  if(h->end_script){UgProps last;memset(&last,0,sizeof last);last.w[UG_P_POS+1]=n->position[1];ug_script_apply(h->end_script,(float)h->end_script->length,&last);h->text_offset[1]=last.w[UG_P_POS+1]-n->position[1]+42;}   /* under the moved words */
   memcpy(h->tint_rgba,green,4);h->tint_on=1;text(h,over,line,w,height);
   h->tint_on=0;h->text_offset[1]=0;*n=saved;
  }
@@ -826,7 +843,7 @@ static void map_overlay(Hud*h,const HudState*s,int show_route){
  }
 }
 /* A text at one moment of its authored script: colour, place and size as the script has them then. */
-static void moving_text(Hud*h,int i,const UgScript*script,double ms,const char*words,int w,int height){
+static void moving_text(Hud*h,int i,const UgScript*script,double ms,const char*words,const unsigned char*rgb,int w,int height){
  if(i<0||!words)return;
  HaNode*n=h->package.nodes+i;HaNode saved=*n;UgProps now;memset(&now,0,sizeof now);
  for(int k=0;k<4;k++)now.w[UG_P_COLOR+k]=n->color[k];
@@ -834,6 +851,7 @@ static void moving_text(Hud*h,int i,const UgScript*script,double ms,const char*w
  ug_script_apply(script,(float)ms,&now);
  for(int k=0;k<3;k++){n->position[k]=now.w[UG_P_POS+k];n->size[k]=now.w[UG_P_SIZE+k];}
  for(int k=0;k<4;k++)h->tint_rgba[k]=(unsigned char)fmaxf(0,fminf(255,now.w[UG_P_COLOR+k]));
+ if(rgb)memcpy(h->tint_rgba,rgb,3);   /* the script's fade in a colour of the event's */
  n->appearance=1;h->tint_on=1;
  if(h->tint_rgba[3]&&n->size[0]>.01f)text(h,i,words,w,height);
  h->tint_on=0;*n=saved;
@@ -842,16 +860,15 @@ static void moving_text(Hud*h,int i,const UgScript*script,double ms,const char*w
 static void shift_text(Hud*h,const HudState*s,int w,int height){
  if(h->shift_node<0||!h->shift_script||s->shift_grade<=RR_SHIFT_NONE||s->shift_grade>RR_SHIFT_LATE||
     !(s->shift_age_ms>=0)||s->shift_age_ms>=(float)h->shift_script->length)return;
- static const char*const label[5]={"","HUD_SHIFT_SHORT","HUD_SHIFT_GOOD","HUD_SHIFT_PERFECT","HUD_SHIFT_OVER"};
- const char*said=style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper(label[s->shift_grade]));
- moving_text(h,h->shift_node,h->shift_script,s->shift_age_ms,said?said:rr_drag_grade_text(s->shift_grade),w,height);
+ const char*said=style_language_text(h->packs[1].data,h->packs[1].len,ug_hash_upper(hud_shift_label(s->shift_grade)));
+ moving_text(h,h->shift_node,h->shift_script,s->shift_age_ms,said?said:rr_drag_grade_text(s->shift_grade),hud_shift_rgb(s->shift_grade),w,height);
 }
 /* How long an award is up: the drag package's 2 s, which the race package's two scripts are spread over. */
 static double style_length(const Hud*h){return h->style_exit[0]?2000:h->style_script[0]?h->style_script[0]->length:1000;}
 static void style_motion(Hud*h,int k,double ms,const char*words,int w,int height){
  const UgScript*in=h->style_script[k],*out=h->style_exit[k];
  double leave=out?ms-(style_length(h)-out->length):-1;
- moving_text(h,h->style_nodes[k],leave>=0?out:in,leave>=0?leave:ms,words,w,height);
+ moving_text(h,h->style_nodes[k],leave>=0?out:in,leave>=0?leave:ms,words,NULL,w,height);
 }
 /* Each Hud belongs to one player; its live rank and clock arrive after the
  * split-screen adapter has supplied that player's telemetry. */
@@ -948,6 +965,13 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  int shift=s->hide_gauge?0:ha_shift_mode(cfg->shift_indicator,s->have_shift_rpm,s->shift_rpm,s->gear,s->rpm,s->rpm_maximum,s->transmission,cfg->shift_icon_automatic);
  if(shift<0){diagnostic(h,"shift indicator hidden: nonfinite or nonpositive shift RPM");shift=0;}
  if(shift&&h->shift_icon<0){diagnostic(h,"shift icon target unresolved; shift indicator hidden");shift=0;}
+ /* The drag package's light has an animation for each of its three colours, which replaces the flash below. */
+ const UgScript*light=NULL;
+ if(h->layout_mode==2&&s->have_shift_light&&h->light_script[HUD_LIGHT_BLUE]){
+  int zone=s->hide_gauge||!cfg->shift_indicator||h->shift_icon<0||s->shift_light<0||s->shift_light>=HUD_LIGHT_COUNT?0:s->shift_light;
+  if(zone!=h->light_shown||s->clock_ms<h->light_start){h->light_shown=zone;h->light_start=s->clock_ms;}
+  light=h->light_script[zone];shift=light!=NULL;
+ }
  /* H3 item 5: flash phase restarts whenever the icon becomes visible. */
  int shift_bad_clock=0;double shift_env=ha_shift_flash(cfg->shift_flash,ha_shift_elapsed(&h->shift_phase,shift>0,s->clock_ms),cfg->glow_ms_per_unit,&shift_bad_clock);
  if(shift&&shift_bad_clock)diagnostic(h,"shift icon drawn steadily lit: invalid clock or time unit");
@@ -980,7 +1004,8 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  h->tint_on=0;h->clip[3]=0;
  if(row>=0&&i==h->board_plate[row]&&board_own(s,board_place[row])){h->tint_rgba[0]=h->tint_rgba[1]=h->tint_rgba[2]=0;h->tint_rgba[3]=255;h->tint_on=1;}   /* the same script: a solid plate */
  if(i==h->widget_highlight){ha_setting_rgba(cfg->highlight_colour,h->tint_rgba);h->tint_on=1;}
- if(i==h->shift_icon){ha_setting_tint(n->color,cfg->shift_colour,h->tint_rgba);h->tint_rgba[3]=(unsigned char)lround(n->color[3]*shift_env);h->tint_on=1;} /* H3 item 6: alpha = authored x envelope */
+ if(i==h->shift_icon){ha_setting_tint(n->color,cfg->shift_colour,h->tint_rgba);h->tint_rgba[3]=(unsigned char)lround(n->color[3]*shift_env);h->tint_on=1;
+  if(light){UgProps now;memset(&now,0,sizeof now);ug_script_apply(light,cfg->shift_flash&&isfinite(s->clock_ms)?(float)fmod(s->clock_ms-h->light_start,light->length):0,&now);for(int k=0;k<4;k++)h->tint_rgba[k]=(unsigned char)now.w[UG_P_COLOR+k];}} /* H3 item 6: alpha = authored x envelope */
  if(i==h->nos_alpha&&h->layout_mode!=2){h->clip[0]=dial[0];h->clip[1]=dial[1];h->clip[2]=(float)(nos_limit*M_PI/180);h->clip[3]=1;}
  if(gauge&&r&&!strcmp(r,"3rdperson_redline.tga")){h->clip[0]=dial[0];h->clip[1]=dial[1];h->clip[2]=(float)(redline_start*M_PI/180);h->clip[3]=2;}
  if(i==h->glow_node){/* E3: authored centre and RGB; size, rotation (counter-clockwise) and alpha follow the curve; source-over. */
