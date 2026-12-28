@@ -4284,8 +4284,8 @@ int main(int argc, char **argv) {
          --hud-no-shift-indicator  hide the shift-up icon (default on at a shift
                           RPM 500 below the gearbox upshift point; set 7 H)
          --hud-no-shift-flash    draw the shift-up icon steadily lit (no ~1 Hz flash)
-         --hud-nos-level         opt-in inferred NOS level arc (C3-4; needs a level)
-         --hud-nos-glow          opt-in N2O glow label, played when nitrous starts (E3)
+         --hud-nos-level         the NOS level arc (C3-4); on since cars carry a real bottle
+         --hud-nos-glow          the N2O glow label when nitrous starts (E3); on as well
          --hud-glyph-half-texel-inset  compatibility setting: inset glyph sampling by
                           half a texel (default off; set 8 G6 samples edge to edge)
          --hud-dest X,Y   set a navigation destination at startup (headless
@@ -4343,6 +4343,7 @@ int main(int argc, char **argv) {
     int hud_skin = 0;
     int hud_fitted_set = 0, hud_fitted_nos = 0, hud_fitted_turbo = 0;
     HudSettings hud_settings; hud_default_settings(&hud_settings);
+    hud_settings.inferred_nos_level=1;hud_settings.nos_glow=1;   /* a real bottle now stands behind both (NOS-01) */
     float hud_dest[2] = { 0.0f, 0.0f };
     /* M132-R diagnostics. tier: 0 = baseline (old fixed 700 m, no vista),
        1 = ordinary (fog-derived range, no vista), 2 = full (range + vista). */

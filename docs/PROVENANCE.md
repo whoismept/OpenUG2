@@ -50,7 +50,7 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | HUD-02 | Tach needle: linear angle `235*rpm/scale` | provisional | `src/hud_asset.c` | C1-4 |
 | HUD-03 | Tach scale family selection (7500/8500/9500/10500) | provisional | `src/hud_asset.c` | C1-4, C2-2 |
 | HUD-04 | Inferred redline (opt-in, off by default) | inferred | `src/hud.h` | C1-5 |
-| HUD-05 | Inferred NOS level arc (opt-in, off by default) | inferred | `src/hud.h` | C3-4 |
+| HUD-05 | Inferred NOS level arc and glow label (shown on a car with a bottle, NOS-01) | inferred | `src/hud.h` | C3-4 |
 | GPS-01 | Looking into the original program established that free-roam searching and failed searches show the satellite group unless guidance is active; connected hides it, and each transition into connected sends common UI sound selector 18 (scanner index 17). The destination circle is separate. Dish art, language text and looping animation tracks come from the installed free-roam package; no animation sound command supplies the chime. Upstream routing, arrival and cancellation rules are retained. | program inspection / data | `src/gps_satellite.h`, `src/gps_signal_hud_draw.h`, `src/gps_guide.c`, `src/sfx_fe.c` | — |
 | HUD-06 | N2O glow alpha wraps modulo 256 | inferred | `src/hud_asset.c` | E3 |
 | HUD-07 | New glow event ignored while one runs | guessed | `src/hud_asset.c` | E3 |
