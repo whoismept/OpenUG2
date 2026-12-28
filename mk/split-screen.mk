@@ -18,6 +18,8 @@ split-controls-test: tools/split_controls_test.c src/controls_sdl.c src/controls
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -Isrc tools/split_controls_test.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/split_controls_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
 	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/split_controls_test
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) -DN2_IOS -Isrc tools/split_controls_test.c src/controls_sdl.c $(CONTROLS_SRC) src/settings.c -o build/split_controls_mobile_test $(SETTINGS_LIBS) $(SDL_LIBS) -lm
+	SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1 ./build/split_controls_mobile_test
 .PHONY: split-controls-test
 
 HDRS += src/host_hud_frame.h

@@ -62,7 +62,34 @@ int main(void) {
         e.type=SDL_JOYDEVICEREMOVED;e.jdevice.which=SDL_JoystickInstanceID(c.joy[i]);
         assert(cx_event_source(&c,&e)==CX_SRC_PAD(i));
     }
+#if defined(N2_IOS) || defined(N2_ANDROID)
+    {
+        SDL_Event e;
+        SDL_JoystickID p2=SDL_JoystickInstanceID(c.joy[1]);
+        int found=0;
+        while(SDL_PollEvent(&e)) {} /* discard events queued before removal */
+        int detached=SDL_JoystickDetachVirtual(device[1]);
+        assert(detached==0);
+        while(SDL_PollEvent(&e)) {
+            if(e.type!=SDL_JOYDEVICEREMOVED || e.jdevice.which!=p2) continue;
+            found=1;
+            assert(cx_event_source(&c,&e)==CX_SRC_PAD(1));
+            uint32_t edges=cx_joy_edges(&c,&e);
+            assert(edges==0);
+            assert(cx_event_source(&c,&e)==0);
+            assert(!c.joy[1] && !c.b.pad[1].present);
+            assert(c.joy[0] && c.b.pad[0].present);
+            assert(cx_throttle(&c,NULL)==1);
+            assert(cx_throttle_src(&c,NULL,CX_SRC_PAD(1))==0);
+            assert(cx_steer_src(&c,NULL,CX_SRC_PAD(1))==0);
+        }
+        assert(found);
+        puts("split_controls_test: mobile removal cleared only player two's pad");
+    }
+    SDL_JoystickClose(c.joy[0]);SDL_JoystickDetachVirtual(device[0]);
+#else
     for(int i=1;i>=0;i--) {SDL_JoystickClose(c.joy[i]);SDL_JoystickDetachVirtual(device[i]);}
+#endif
     SDL_Quit();puts("split_controls_test: PASS (all keyboard keys, legacy queries, two virtual pads, axes, hats, disconnect identity)");
     return 0;
 }

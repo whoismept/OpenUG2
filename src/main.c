@@ -8902,6 +8902,8 @@ int main(int argc, char **argv) {
             /* Feed upstream's pointer handlers, including the pause/options press and release path. */
             if (touch.enabled && touch_menu) tc_pointer_event(&touch, &e, tw, th,
                 !pause_menu_is_open(pause_menu) && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui)));
+            /* Capture ownership before mobile hotplug clears the disconnected pad. */
+            int local_lost=lp_lost(&g_cx,&e);
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
             if (main_menu_is_open(main_menu)) {   /* the front end takes every key, pad press and click */
@@ -9037,7 +9039,6 @@ int main(int argc, char **argv) {
                 printf("Career: offered %s\n", g_career_data.ev[g_career_race_ev].name);
                 continue;
             }
-            int local_lost=lp_lost(&g_cx,&e);
             int local_event=lp_event(&g_cx,&e,pad_edge,pause_frame);
             int pause_allowed = 1;
 #ifdef OPENUG2_MENU
