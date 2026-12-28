@@ -50,6 +50,19 @@ int main(int argc, char **argv) {
         assert(ts < tw && strong.top >= weak.top);
         printf("  invented cars: 0-72 km/h in %.1f and %.1f s\n", tw, ts);
     } else { puts("FAIL: the invented car does not drive"); return 1; }
+    {   /* when a rival opens its bottle: a full one, on a straight with speed to gain, not far ahead of the player */
+        Nitrous n; nitrous_fill(&n, 6);
+        const int late = 60 * 60;
+        assert(ai_nitrous_wanted(&n, 0, late, 30, 60, 0, 0, 3000) && ai_nitrous_wanted(&n, 0, late, 30, INFINITY, 0, NAN, NAN));
+        assert(!ai_nitrous_wanted(&n, 0, late, 30, 38, 0, 0, 3000) && !ai_nitrous_wanted(&n, 0, late, 30, 60, .2f, 0, 3000));
+        assert(!ai_nitrous_wanted(&n, 0, late, 30, 60, 0, 80, 3000) && !ai_nitrous_wanted(&n, 0, late, 5, 60, 0, 0, 3000));
+        assert(!ai_nitrous_wanted(&n, 0, 60, 30, 60, 0, 0, 3000));
+        n.left = 2; assert(!ai_nitrous_wanted(&n, 0, late, 30, 60, 0, 0, 3000) && ai_nitrous_wanted(&n, 0, late, 30, 60, 0, 0, 300));
+        n.active = 1; assert(ai_nitrous_wanted(&n, 0, late, 30, 60, .2f, 0, 3000) && !ai_nitrous_wanted(&n, 0, late, 30, 31, 0, 0, 3000));
+        nitrous_fill(&n, 0); assert(!ai_nitrous_wanted(&n, 0, late, 30, 60, 0, 0, 300));
+        AiCar c = { .engine = e, .boosted = e }; c.boosted.top = 60; c.nos.active = 1;
+        assert(fabsf(ai_car_top_speed(&c) * PHYS_TICKRATE - 60) < 1e-3f);
+    }
     if (argc > 1) {   /* the player's own files */
         char path[1024]; snprintf(path, sizeof path, "%s/GLOBAL/GLOBALB.BUN", argv[1]);
         FILE *f = fopen(path, "rb"); if (!f) { puts("SKIP: no game data"); return 0; }
@@ -66,6 +79,12 @@ int main(int argc, char **argv) {
                 float t = 0; for (int k = 0; k < 11; k++) t += AI_ENGINE_STEP / r.accel[k];
                 printf("  %s level %d: 0-100 km/h in %.1f s, top %.0f km/h, bottle %.1f s\n", cars[i], tier, t, r.top * 3.6f, fit.nitrous_capacity);
                 assert(t > 2 && t < 20 && t < last && r.top > 35); last = t;
+                if (tier) {
+                    AiEngine flow; float quick = 0; assert(rival_engine_run(&flow, &fit, 1));
+                    for (int k = 0; k < 11; k++) quick += AI_ENGINE_STEP / flow.accel[k];
+                    printf("    with nitrous: %.1f s, top %.0f km/h\n", quick, flow.top * 3.6f);
+                    assert(quick < t && flow.top >= r.top);
+                }
                 assert(tier ? fabsf(fit.nitrous_capacity - 6) < .01f && fit.nitrous_stage == 3 : fit.nitrous_capacity == 0);
             }
         }

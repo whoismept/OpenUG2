@@ -7,11 +7,12 @@
 #include "shop_performance.h"
 
 /* The standing start on a level road, automatic shifts, to the speed it no longer passes. Returns 0 and leaves `out`
- * empty when the car's data does not drive. */
-static int rival_engine_build(AiEngine *out, const ShopPerformanceCar *car) {
+ * empty when the car's data does not drive. `nitrous`: with the bottle flowing all the way. */
+static int rival_engine_run(AiEngine *out, const ShopPerformanceCar *car, int nitrous) {
     static Stage1Drive s;   /* several kilobytes of dial state */
     memset(out, 0, sizeof *out);
     if (!car || stage1_drive_init(&s, &car->drive, &car->resistance, 0)) return 0;
+    if (nitrous) { s.drivetrain.tune.nitrous_stage = car->nitrous_stage; s.drivetrain.tune.nitrous_scale = car->nitrous_scale; }
     float pos[3] = {0}, vel[2] = {0}, heading = 0, speed = 0, reached[AI_ENGINE_BINS + 1] = {0};
     PhysRideState ride; memset(&ride, 0, sizeof ride); ride.contact_mask = 15;
     int bin = 0, since = 0, tick = 0;
@@ -30,6 +31,7 @@ static int rival_engine_build(AiEngine *out, const ShopPerformanceCar *car) {
     out->bins = bin;
     return bin > 3;
 }
+static int rival_engine_build(AiEngine *out, const ShopPerformanceCar *car) { return rival_engine_run(out, car, 0); }
 /* How hard it can turn, m/s^2: its tyres' peak. (The player's stock 240SX, 1.7 by its record, was measured holding 14
  * at 207 km/h without sliding.) Drivers plan their bends at .95 of the speed this gives. */
 static inline float rival_engine_grip(const ShopPerformanceCar *car) {

@@ -1829,6 +1829,7 @@ typedef struct {
     CarShadow shadow;
     float body_floor; /* car_body_floor of scene: immutable after load */
     char name[32]; /* the car's folder */
+    float tip[2][3]; uint8_t have_tip[2]; /* where its exhausts end */
     RhiTexture vinyl; /* an opponent's design, 0 none */
     N2Scene rims; GpuMesh *rim_gpu; int nrim, rim_mode; RhiTexture rim_tex; /* an opponent's bought wheels, 0 the car's own */
 } CarSwitchCandidate;
@@ -1961,6 +1962,7 @@ static void load_traffic_visuals(const char *dataroot, char names[][64], int cou
             wheels[k]=make_wheel(visual[k].profile.wheel_r,
                 fmaxf(0.04f,0.5f*visual[k].profile.wheel_w));
         printf("%s visual %d: %s (%d meshes)\n",kind,k,name,visual[k].nmesh);
+        exhaust_flame_tips(visual[k].data,visual[k].len,&visual[k].scene,visual[k].tip,visual[k].have_tip);
         free(visual[k].data);visual[k].data=NULL;
         free(visual[k].texdata);visual[k].texdata=NULL;
         free(visual[k].globaltpk.blk);visual[k].globaltpk.blk=NULL;
@@ -1990,11 +1992,12 @@ static void ai_car_from_visual(AiCar *car,const CarSwitchCandidate *v,const Vehi
 }
 
 /* The rival drives its own car's engine, with every part at one upgrade level. */
-static void rival_engine_fit(AiCar *car,const CarSwitchCandidate *v,int tier,const char *who) {
+static void rival_engine_fit(AiCar *car,const CarSwitchCandidate *v,int tier,int bottle,const char *who) {
     static ShopPerformanceSource source;ShopPerformanceCar fitted;int level[SHOP_PERF_CATS];
-    car->engine=(AiEngine){0};
+    car->engine=car->boosted=(AiEngine){0};nitrous_fill(&car->nos,0);
     if(!v->gpu || !v->name[0] || !g_gdata || !shop_performance_source(&source,g_gdata,g_glen,v->name))return;
     for(int c=0;c<SHOP_PERF_CATS;c++)level[c]=tier;
+    level[SHOP_PERF_NITROUS]=bottle;
     if(!shop_performance_read(&source,&g_prices,level,1,&fitted)) {
         memset(level,0,sizeof level);
         if(!shop_performance_read(&source,&g_prices,level,1,&fitted))return;
@@ -2002,7 +2005,9 @@ static void rival_engine_fit(AiCar *car,const CarSwitchCandidate *v,int tier,con
     if(!rival_engine_build(&car->engine,&fitted)){car->engine=(AiEngine){0};return;}
     car->vehicle.grip=rival_engine_grip(&fitted);car->vehicle.steer=1;
     float t=0;for(int k=0;k<car->engine.bins && k<11;k++)t+=AI_ENGINE_STEP/car->engine.accel[k];
-    printf("%s: %s, upgrade level %d, 0-100 km/h in %.1f s, top %.0f km/h\n",who,v->name,tier,t,car->engine.top*3.6f);
+    if(fitted.nitrous_capacity>0 && rival_engine_run(&car->boosted,&fitted,1))nitrous_fill(&car->nos,fitted.nitrous_capacity);
+    printf("%s: %s, upgrade level %d, 0-100 km/h in %.1f s, top %.0f km/h; bottle %.1f s, top %.0f km/h\n",who,v->name,tier,t,
+        car->engine.top*3.6f,car->nos.capacity,car->boosted.top*3.6f);
 }
 /* The player's own upgrades as one level: rivals outside the career come as well prepared. */
 static int player_upgrade_tier(void) {
@@ -7536,7 +7541,7 @@ int main(int argc, char **argv) {
     for(int k=0;k<N_OPENWORLD_AI;k++) {
         const CarSwitchCandidate *v=&traffic[ai_traffic_visual(k)];
         ai_car_from_visual(&ais[k],v,&g_dbg.wheel,carprof.wheel_w);
-        if(ai_traffic_is_racer(k)){shop_prices_load(dataroot);rival_engine_fit(&ais[k],v,0,"roaming racer");}
+        if(ai_traffic_is_racer(k)){shop_prices_load(dataroot);rival_engine_fit(&ais[k],v,0,0,"roaming racer");}
     }
     AiCar ai_templates[N_OPENWORLD_AI];memcpy(ai_templates,ais,sizeof ai_templates);
     AiRace race_drivers[N_RACE_AI]={0};
@@ -8696,7 +8701,7 @@ int main(int argc, char **argv) {
     int airport_skip_pending = 0, airport_restore = 0, airport_load_failed = 0;
     int airport_expected_car = -1, airport_expected_track = -1;
     int car_reload_force = 0;   /* reload the same car from its files: back to stock (Start New Career) */
-    static ExhaustFlame exhaust_flame;
+    static ExhaustFlame exhaust_flame, rival_flame[N_RACE_AI];   /* the rivals' share the player's effect */
     float nitro_fx = 0.0f;                 /* eased visual/boost state, 0..1 */
     uint32_t t0 = SDL_GetTicks();   /* --shot prints avg ms/frame at exit */
     HostFinishPolicy finish_policy={0}; HostReturnPolicy return_policy={0};
@@ -10454,7 +10459,8 @@ int main(int argc, char **argv) {
                     ais[k]=ai_templates[N_AI+k%(N_ROAM_VISUALS-N_AI)];
                     ai_car_from_visual(&ais[k],&traffic[ai_event_visual(k)],&g_dbg.wheel,carprof.wheel_w);
                     rival_engine_fit(&ais[k],&traffic[ai_event_visual(k)],
-                        career_ev?rival_engine_tier(career_ev->stage):player_upgrade_tier(),"rival");
+                        career_ev?rival_engine_tier(career_ev->stage):player_upgrade_tier(),
+                        career_ev?rival_engine_tier(career_ev->stage):g_dbg.perf_level[SHOP_PERF_NITROUS],"rival");
                 }
                 nai=ai_race_prepare(troot,&world.city.ev[world.city.race.ev],&world.city.race,
                                     &traffic_world,&aipath,ais,race_drivers,&player);
@@ -13019,7 +13025,7 @@ int main(int argc, char **argv) {
         int showroom = menu_room ? shop_platform_load(&shop_room, dataroot, SHOP_PLATFORM_SHOWROOM)
                                  : shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
         if (pose_snap || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui))
-            exhaust_flame_reset(&exhaust_flame);
+            exhaust_flame_reset(&exhaust_flame);memset(rival_flame,0,sizeof rival_flame);
         if (showroom) {   /* the turntable is level: the slope and the springs of the street outside stay there */
             render_dynamic_body = 0;
             render_up[0] = render_up[1] = 0.0f; render_up[2] = 1.0f;
@@ -14483,7 +14489,8 @@ int main(int argc, char **argv) {
                 }
                 if (race_intro_cinematic(&race_intro) && hyd_path>=0)
                     g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
-                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        tv?NULL:(cgm==opponent_cgm?cdata:NULL),tv?0:clen,
+                        tv?(const float (*)[3])tv->tip:NULL,tv?tv->have_tip:NULL,draw_scene,AIModel,
                         (const float (*)[16])aiWheelWorld,cam,V,MVP,0);
                 if(!render_ais[k].render_visible)continue;
                 WGroundHit shadow_ground;
@@ -14637,8 +14644,18 @@ int main(int argc, char **argv) {
                 if (race_intro_cinematic(&race_intro) && hyd_path>=0 && (passmode==0 || passmode==2) &&
                     (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]))
                     g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,hyd_path,race_intro.tick,&rp,dataroot,
-                        tv?tv->data:(cgm==opponent_cgm?cdata:NULL),tv?tv->len:clen,draw_scene,AIModel,
+                        tv?NULL:(cgm==opponent_cgm?cdata:NULL),tv?0:clen,
+                        tv?(const float (*)[3])tv->tip:NULL,tv?tv->have_tip:NULL,draw_scene,AIModel,
                         (const float (*)[16])aiWheelWorld,cam,V,MVP,1);
+                else if (tv && ai_race && k<N_RACE_AI && render_ais[k].nos.capacity>0 && (render_ais[k].nos.active || rival_flame[k].loaded) &&
+                         (passmode==0 || passmode==2) && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES])) {   /* its nitrous burns as the player's does */
+                    if (!exhaust_flame.loaded) exhaust_flame_load(&exhaust_flame,dataroot);
+                    exhaust_flame_share(&rival_flame[k],&exhaust_flame,(const float (*)[3])tv->tip,tv->have_tip);
+                    UG2Params saved=*rp.p;
+                    g_dbg.drawn += exhaust_flame_frame(&rival_flame[k],&rp,dataroot,NULL,0,draw_scene,AIModel,render_ais[k].nos.active,
+                        pause_frame || sstatic || capture_policy.freeze_motion?0:sim_steps,cam,V,MVP,1);
+                    *rp.p=saved;
+                }
             }
             pf_mark(PF_AI_DRAW); pf_gpu(pf_frame,2);
             /* Opponents use their own matrices; restore player shader space. */
@@ -14724,7 +14741,7 @@ int main(int argc, char **argv) {
                 cam, V, MVP, !player_hidden);
             if (race_intro_cinematic(&race_intro) && intro_player_hyd>=0)
                 g_dbg.drawn += intro_fx_actor(&intro_fx,&race_intro.effects,intro_player_hyd,race_intro.tick,&rp,dataroot,
-                    cdata,clen,&car,Model,(const float (*)[16])wheelWorld,cam,V,MVP,
+                    cdata,clen,NULL,NULL,&car,Model,(const float (*)[16])wheelWorld,cam,V,MVP,
                     !player_hidden && (passmode==0 || passmode==2) && (!pause_menu || opt_gfx.v[ST_GFX_PARTICLES]));
             IntroFxCue intro_cue[INTRO_HYD_CARS];
             intro_fx_sample(race_intro_cinematic(&race_intro)?&race_intro.effects:NULL,race_intro.tick,intro_cue);

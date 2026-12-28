@@ -65,8 +65,20 @@ static void ai_motion_init(AiCar *car,const AiTrafficWorld *world) {
 
 /* Only forces/collision move the live car. A route supplies driver inputs. */
 float ai_car_top_speed(const AiCar *car) {
+    if(car->nos.active && car->boosted.bins)return car->boosted.top/PHYS_TICKRATE;
     if(car->engine.bins)return car->engine.top/PHYS_TICKRATE;
     return phys_vehicle_top_speed(car->vehicle.accel>0?&car->vehicle:NULL);
+}
+/* Choices: a driver uses it on a straight with 36 km/h and more to gain, first after a few seconds of its own, then again
+   when half the bottle is back; not to run away from the player, and whatever is left goes in the last stretch. */
+#define AI_NITROUS_ROOM 10.0f
+#define AI_NITROUS_LEAD_M 50.0f
+#define AI_NITROUS_LAST_M 600.0f
+int ai_nitrous_wanted(const Nitrous *n,int driver,int ticks,float speed,float clear,float steer,float lead,float left) {
+    /* lit only with the wheel straight and room to use it, then held until the bend: no flicker */
+    if(!(n->capacity>0) || !(speed>12) || !(clear-speed>(n->active?.15f:1)*AI_NITROUS_ROOM) || fabsf(steer)>(n->active?.6f:.12f))return 0;
+    if(lead>AI_NITROUS_LEAD_M || ticks<(5+4*driver)*PHYS_TICKRATE)return 0;
+    return n->active || nitrous_level(n)>(left<AI_NITROUS_LAST_M?.1f:.5f+.12f*(float)(driver%4));
 }
 float ai_engine_thrust(const AiEngine *e,float speed,const PhysSurface *surface) {
     float at=fmaxf(0,fabsf(speed)*PHYS_TICKRATE/AI_ENGINE_STEP-.5f);int i=(int)at;
@@ -90,7 +102,7 @@ static int ai_vehicle_step(AiCar *car,float throttle,float steer,int handbrake,
     const PhysSurface *surface=cat==WSURF_TERRAIN?&PHYS_SURF_TERRAIN:&PHYS_SURF_ROAD;
     const PhysVehicle *vehicle=car->vehicle.accel>0?&car->vehicle:NULL;
     PhysVehicle powered;
-    if(vehicle && car->engine.bins){powered=car->vehicle;powered.accel=ai_engine_thrust(&car->engine,car->spd,surface);vehicle=&powered;}
+    if(vehicle && car->engine.bins){powered=car->vehicle;powered.accel=ai_engine_thrust(car->nos.active && car->boosted.bins?&car->boosted:&car->engine,car->spd,surface);vehicle=&powered;}
     car->steer=phys_steer_response(car->steer,steer);
     car->braking=throttle<0 || handbrake;
     phys_drive_step(car->pos,car->vel,&car->head,&car->spd,throttle,car->steer,
@@ -3441,7 +3453,7 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
     AiDriveInput input=ai_drive_step(&driver->drive,car->pos,car->head,car->spd);
     if(driver->drive.failed || driver->drive.finished)driver->drop_phase=0;
     float pace=driver->pace=ai_race_pace(car,driver,k,world,player);
-    float target=driver->drive.target_kmh/3.6f;
+    float target=driver->drive.target_kmh/3.6f,clear=0;   /* clear: what the road ahead allows, whatever the car can do */
     if(!driver->drive.failed && !driver->drive.finished && world && world->scene) {
         const N2Path *p=driver->drive.path;int at=driver->drive.segment;
         float dx=p->xy[2*at+2]-p->xy[2*at],dy=p->xy[2*at+3]-p->xy[2*at+1];
@@ -3717,8 +3729,9 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
                     target=fminf(target,sqrtf(6*fmaxf(0,driver->drive.length-driver->drive.progress-1)));
             }
             /* a drag strip is laid out to be taken flat out: its drivers only lift for what is really a bend */
-            target=fminf(target,(drag?1.2f:1)*race_corner_limit(&driver->drive,car,driver->offset,look));
-            if(driver->turn_speed>0)target=fminf(target,driver->turn_speed);
+            clear=(drag?1.2f:1)*race_corner_limit(&driver->drive,car,driver->offset,look);
+            if(driver->turn_speed>0)clear=fminf(clear,driver->turn_speed);
+            target=fminf(target,clear);
             if(cosf(car->head)*(destination[0]-car->pos[0])+
                sinf(car->head)*(destination[1]-car->pos[1])<0)
                 target=fminf(target,14/3.6f);
@@ -3776,12 +3789,21 @@ void ai_race_step(AiCar cars[N_RACE_AI],AiRace drivers[N_RACE_AI],int k,int coun
            fabsf(driver->offset-ai_course_lateral(driver->drive.path,car->pos))>.15f &&
            fabsf(input.steer)>.05f)
             limit=fmaxf(limit,3/3.6f); /* edge into a clear passing line; contacts remain physical */
+        clear=fminf(clear,limit);
         if(limit<target){target=limit;driver->drive.stalled=0;}
     }
     car->target_speed=target/PHYS_TICKRATE;
     if(!driver->drive.failed && !driver->drive.finished)
         input.throttle=ai_throttle(car->target_speed,car->spd);
     race_back_away(cars,driver,k,count,player,world,&input);
+    if(car->nos.capacity>0) {
+        const WRace *own=&driver->progress,*r=world?world->race_player:NULL;
+        float left=race_remaining(own,car->pos,driver->drive.loop),lead=0;
+        if(player && r && r->active && !r->finished && r->ev==own->ev)lead=race_remaining(r,player->pos,driver->drive.loop)-left;
+        int open=own->kind!=N2_RACE_STREETX && own->kind!=N2_RACE_DRIFT && !own->finished && !driver->drive.failed &&
+                 !driver->back_ticks && !driver->drop_phase && car->ride.contact_mask && input.throttle>=0;
+        nitrous_step(&car->nos,open && ai_nitrous_wanted(&car->nos,k,car->t,fabsf(car->spd)*PHYS_TICKRATE,clear,input.steer,lead,left),0,1/PHYS_TICKRATE);
+    }
     float before[3]={car->pos[0],car->pos[1],car->pos[2]};
     float before_head=car->head;
     int collision=race_vehicle_step(car,driver,input,world);

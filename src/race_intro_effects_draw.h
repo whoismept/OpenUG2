@@ -34,6 +34,7 @@ static void intro_fx_destroy(IntroFxDraw *d) {
 }
 static int intro_fx_actor(IntroFxDraw *d, const IntroFxTrack *track, int path, int tick,
     const RProg *rp, const char *root, const unsigned char *geometry, long length,
+    const float (*tips)[3], const uint8_t *have,   /* a rival's, whose file is no longer in memory */
     const N2Scene *scene, const float model[16], const float wheels[4][16],
     const float eye[3], const float view[16], const float mvp[16], int visible) {
     if(path<0 || path>=INTRO_HYD_CARS || tick<0) return 0;
@@ -42,13 +43,9 @@ static int intro_fx_actor(IntroFxDraw *d, const IntroFxTrack *track, int path, i
         exhaust_flame_reset(f); tyre_fx_reset(&t->fx); d->tick[path]=-1;
     }
     if(!f->mounts_ready && f->loaded) {
-        static const uint32_t marker[2]={0xbcf8a18bu,0xbd7cf15eu};
         f->mounts_ready=1;
-        for(int s=0;s<2;s++) {
-            float socket[16];
-            f->have[s]=geometry && n2_car_socket_frame(geometry,length,scene,marker[s],socket,1)>0;
-            if(f->have[s]) memcpy(f->tip[s],socket+12,sizeof f->tip[s]);
-        }
+        if(tips) { memcpy(f->tip,tips,sizeof f->tip); memcpy(f->have,have,sizeof f->have); }
+        else exhaust_flame_tips(geometry,length,scene,f->tip,f->have);
     }
     TyreFxInput in={0};
     for(int a=0;a<3;a++) for(int b=0;b<3;b++) in.axes[a][b]=model[4*a+b];

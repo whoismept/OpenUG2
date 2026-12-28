@@ -2,6 +2,7 @@
 #ifndef OPENUG2_AI_H
 #define OPENUG2_AI_H
 
+#include "nitrous.h"
 #include "nfsu2.h"
 #include "physics.h"
 #include "debug.h"
@@ -34,7 +35,8 @@ struct AiCar {
     PhysVehicle vehicle;
     N2PhysicsAttr powertrain;
     int has_powertrain;float tyre_radius;
-    AiEngine engine;
+    AiEngine engine, boosted;   /* boosted: with the nitrous flowing; no bins without a bottle */
+    Nitrous nos;
     PhysRideState ride;
     PhysRideSupport support;
     int ride_ready;
@@ -245,6 +247,9 @@ typedef struct {
 /* Its flat-out speed, m/tick. */
 float ai_car_top_speed(const AiCar *car);
 /* The thrust factor that gives the simple chassis the engine's acceleration at this speed; `throttle` 0..1. */
+/* Whether a rival opens its bottle now (NOS-02). `clear`: the speed the road and the cars ahead leave it, `lead`: metres
+ * it is ahead of the player, `left`: metres to the finish; m/s. */
+int ai_nitrous_wanted(const Nitrous *n,int driver,int ticks,float speed,float clear,float steer,float lead,float left);
 float ai_engine_thrust(const AiEngine *engine,float speed,const PhysSurface *surface);
 float ai_race_pace(const AiCar *car,const AiRace *driver,int index,
                   const AiTrafficWorld *world,const AiCar *player);

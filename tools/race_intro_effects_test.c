@@ -18,16 +18,17 @@ static void exhaust_flame_load(ExhaustFlame *f,const char *r) { (void)r;f->loade
 static void tyre_fx_load(TyreFxDraw *t,const char *r) { (void)r;t->loaded=1;t->texture.id=!missing; }
 static void exhaust_flame_destroy(ExhaustFlame *f) { (void)f;destroyed++; }
 static void tyre_fx_destroy(TyreFxDraw *t) { (void)t;destroyed++; }
-static int n2_car_socket_frame(const unsigned char *p,long n,const N2Scene *s,uint32_t h,float m[16],int b) { (void)p;(void)n;(void)s;(void)h;(void)b;memset(m,0,16*sizeof *m);return 1; }
+static void exhaust_flame_tips(const unsigned char *p,long n,const N2Scene *s,float tip[2][3],uint8_t have[2]) { (void)n;(void)s;memset(tip,0,6*sizeof(float));have[0]=have[1]=p!=NULL; }
 void nitro_flame_step(NitroFlameState *s,const NitroFlame *e,const float tip[2][3],const uint8_t have[2],const float m[16],int on,float dt) { (void)tip;(void)m;(void)dt;if(on && have[0] && e->count) { assert(s->wait[0][0]==0); s->wait[0][0]=.5f; flames++;rate_seen=e->emitter[0].def.rate;s->count++; } }
 void tyre_fx_step(TyreFx *t,const TyreFxInput *in,int on,float dt) { (void)on;(void)dt;smoke_front+=in->emit[0]+in->emit[1];smoke_rear+=in->emit[2]+in->emit[3];t->axle[1].count+=in->emit[2]; }
 static int exhaust_flame_frame(ExhaustFlame *f,const RProg *r,const char *root,const unsigned char *g,long l,const N2Scene *s,const float m[16],int a,int t,const float eye[3],const float v[16],const float p[16],int shown) { (void)f;(void)r;(void)root;(void)g;(void)l;(void)s;(void)m;(void)a;(void)t;(void)eye;(void)v;(void)p;(void)shown;return 0; }
 static int tyre_fx_draw(const TyreFxDraw *t,const RProg *r,const float eye[3],const float v[16],const float p[16]) { (void)t;(void)r;(void)eye;(void)v;(void)p;return 0; }
 #include "race_intro_effects_draw.h"
+static const float (*own_tips)[3];static const uint8_t *own_have;static const unsigned char *file=(const unsigned char *)"x";
 static void actor(IntroFxDraw *d,const IntroFxTrack *track,int path,int tick,int visible) {
     static const float model[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
     const float wheels[4][16]={{0}}; const float eye[3]={0}; N2Scene scene={0};UG2Params params={0};RProg rp={&params};
-    intro_fx_actor(d,track,path,tick,&rp,"",(const unsigned char *)"x",1,&scene,model,wheels,eye,model,model,visible);
+    intro_fx_actor(d,track,path,tick,&rp,"",file,1,own_tips,own_have,&scene,model,wheels,eye,model,model,visible);
 }
 static IntroFxCue sample(const char *text, int tick, int car) {
     IntroFxTrack track; IntroFxCue cue[INTRO_HYD_CARS];
@@ -118,6 +119,11 @@ int main(int argc, char **argv) {
     intro_fx_destroy(&draw); assert(destroyed==2);
     memset(&draw,0,sizeof draw); missing=1; intro_fx_prepare(&draw,&track,"");
     actor(&draw,&track,1,8,1); assert(flames==7); intro_fx_destroy(&draw);
+    /* a rival whose geometry file is gone burns at the exhausts kept from it, and not at all without them */
+    const float tips[2][3]={{-2,.5f,.3f},{-2,-.5f,.3f}};const uint8_t both[2]={1,1};int before=flames;missing=0;
+    memset(&draw,0,sizeof draw);file=NULL;intro_fx_prepare(&draw,&track,"");actor(&draw,&track,1,8,1);assert(flames==before);
+    own_tips=tips;own_have=both;intro_fx_clear(&draw);actor(&draw,&track,1,8,1);assert(flames==before+1 && draw.flame[1].tip[0][0]==-2);
+    intro_fx_destroy(&draw);
     intro_fx_parse(&track,NULL,0); assert(!track.count);
     if(argc>1 && argv[1][0]) installed(argv[1]);
     puts("race_intro_effects_test: PASS"); return 0;

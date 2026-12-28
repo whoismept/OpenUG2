@@ -1,4 +1,4 @@
-/* Player exhaust flames, using the existing socket parser and sprite renderer.
+/* Exhaust flames, using the existing socket parser and sprite renderer.
  * Included by main.c after the resource-loading helpers. */
 #ifndef EXHAUST_FLAME_DRAW_H
 #define EXHAUST_FLAME_DRAW_H
@@ -45,6 +45,23 @@ static void exhaust_flame_load(ExhaustFlame *d, const char *root)
     free(tpk.blk); free(data);
 }
 
+/* Where a car's two exhausts end, from its geometry file. */
+static void exhaust_flame_tips(const unsigned char *geometry, long len, const N2Scene *car, float tip[2][3], uint8_t have[2])
+{
+    static const uint32_t marker[2] = { 0xbcf8a18bu, 0xbd7cf15eu };
+    for (int side = 0; side < 2; side++) {
+        float frame[16];
+        have[side] = geometry && n2_car_socket_frame(geometry, len, car, marker[side], frame, 1) > 0;
+        if (have[side]) memcpy(tip[side], frame + 12, sizeof tip[side]);
+    }
+}
+/* A flame for another car: `from`'s effect and textures (which stay its own), the tips kept from that car's file. */
+static void exhaust_flame_share(ExhaustFlame *d, const ExhaustFlame *from, const float tip[2][3], const uint8_t have[2])
+{
+    if (d->loaded) return;
+    *d = *from; exhaust_flame_reset(d);
+    memcpy(d->tip, tip, sizeof d->tip); memcpy(d->have, have, sizeof d->have); d->mounts_ready = 1;
+}
 static int exhaust_flame_frame(ExhaustFlame *d, const RProg *rp, const char *root,
     const unsigned char *geometry, long len, const N2Scene *car, const float model[16],
     int active, int ticks, const float eye[3],
@@ -54,12 +71,7 @@ static int exhaust_flame_frame(ExhaustFlame *d, const RProg *rp, const char *roo
     if (!d->loaded) return 0;
     if (!d->mounts_ready && active && ticks && visible) {
         d->mounts_ready = 1;
-        static const uint32_t marker[2] = { 0xbcf8a18bu, 0xbd7cf15eu };
-        for (int side = 0; side < 2; side++) {
-            float frame[16];
-            d->have[side] = geometry && n2_car_socket_frame(geometry, len, car, marker[side], frame, 1) > 0;
-            if (d->have[side]) memcpy(d->tip[side], frame + 12, sizeof d->tip[side]);
-        }
+        exhaust_flame_tips(geometry, len, car, d->tip, d->have);
     }
     for (int tick = 0; tick < ticks; tick++)
         nitro_flame_step(&d->state, &d->effect, (const float (*)[3])d->tip, d->have,
