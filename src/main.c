@@ -2009,6 +2009,17 @@ static int player_upgrade_tier(void) {
     for(int i=0;i<SHOP_PERFORMANCE_COUNT;i++,n++)sum+=(float)g_dbg.perf_level[shop_performance_categories[i].cat];
     return (int)(sum/(float)n+.5f);
 }
+/* A stock car's standing start to 100 km/h, seconds; 0 when its data does not drive. Kept: a race asks for all of them. */
+static float car_sprint_seconds(const char *name) {
+    static struct { char name[32]; float seconds; } known[64]; static int count;
+    for(int i=0;i<count;i++)if(!strcmp(known[i].name,name))return known[i].seconds;
+    static ShopPerformanceSource source;ShopPerformanceCar stock;AiEngine engine;int level[SHOP_PERF_CATS]={0};float t=0;
+    if(g_gdata && shop_performance_source(&source,g_gdata,g_glen,name) &&
+       shop_performance_read(&source,&g_prices,level,1,&stock) && rival_engine_build(&engine,&stock) && engine.bins>=11)
+        for(int k=0;k<11;k++)t+=AI_ENGINE_STEP/engine.accel[k];
+    if(count<64){snprintf(known[count].name,sizeof known[count].name,"%s",name);known[count++].seconds=t;}
+    return t;
+}
 /* The roaming racers wear their models' factory colours; names as load_traffic_visuals spreads them. */
 static void roam_racer_paint(const char *dataroot,char names[][64],int count) {
     ShopColour own;shop_prices_load(dataroot);
@@ -3673,6 +3684,17 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
     static ShopColour colour[120];
     int gloss=shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"GLOSS",colour,60);
     int colours=gloss+shop_catalog_colours(g_gdata,g_glen,SHOP_CAT_PAINT,"METAL",colour+gloss,60);
+    /* Rivals without a car of their own come in one of the dozen nearest to the player's in pace (RACE-04). */
+    float own_sprint=car_sprint_seconds(player_car),apart[256],reach=INFINITY;int n=0;
+    float sorted[256];
+    for(int j=0;j<nnames;j++) {
+        float t=car_sprint_seconds(names[j]);
+        apart[j]=own_sprint>0 && t>0?fabsf(t-own_sprint):0;
+        if(!strcmp(names[j],player_car) || shop_cam_is_suv(names[j])!=(suv!=0) || !car_is_player(names[j]))continue;
+        int at=n++;for(;at>0 && sorted[at-1]>apart[j];at--)sorted[at]=sorted[at-1];
+        sorted[at]=apart[j];
+    }
+    if(n>12)reach=sorted[11];
     for(int k=0;k<field;k++) {
         char want[64]="";PresetCar preset={0};ShopColour own;
         int named=event && k<event->count && preset_car(event->driver[k].preset_hash,&preset);
@@ -3685,11 +3707,11 @@ static void load_event_cars(const char *dataroot,char names[][64],int nnames,con
         if(N_ROAM_VISUALS+k<N_CAR_VISUALS)g_visual_paint[N_ROAM_VISUALS+k]=own.material;
         if(!named) {
             want[0]=0;
-            for(int turn=0;turn<2 && !want[0];turn++) {   /* the second time round a car may be there twice */
+            for(int turn=0;turn<3 && !want[0];turn++) {   /* then any car; the last time round one may be there twice */
                 int start=nnames?(int)((seed+(unsigned)k*7919u)%(unsigned)nnames):0;
                 for(int j=0;j<nnames && !want[0];j++) {
                     int at=(start+j)%nnames;
-                    if((!turn && (used[at] || !strcmp(names[at],player_car))) ||
+                    if((turn<2 && (used[at] || !strcmp(names[at],player_car))) || (!turn && apart[at]>reach) ||
                        shop_cam_is_suv(names[at])!=(suv!=0) || !car_is_player(names[at]))continue;
                     used[at]=1;snprintf(want,sizeof want,"%s",names[at]);
                 }
