@@ -114,7 +114,7 @@ int main(void) {
     /* Axial wheel face: rim paint and sheen must not brighten dark rubber,
        plastic or backing texels. Exercise both authored alpha modes. */
     const uint32_t materials[]={N2_MAT_RUBBER,N2_MAT_INTERIOR,N2_MAT_DULLPLASTIC,
-                                N2_MAT_MAGSILVER,N2_MAT_MAGCHROME,0,0x12049251u};
+                                N2_MAT_MAGSILVER,N2_MAT_MAGCHROME,N2_MAT_MAGGUNMETAL,0,0x12345678u};
     float axial[]={0,1,0, 0,1,0, 0,1,0, 0,1,0};
     rhi_buffer_replace(q.nbo,sizeof axial,axial);
     for(int i=0;i<4;i++)pixels[i*4]=pixels[i*4+1]=pixels[i*4+2]=32;
@@ -122,7 +122,7 @@ int main(void) {
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,4,1,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
     r.p->uAmbient = .42f;ug2_vec3(r.p->uLight, 0, 0, -1);
     for(int mode=N2_DRAW_CUTOUT;mode<=N2_DRAW_BLEND;mode++)
-    for(int material=0;material<7;material++) {
+    for(int material=0;material<8;material++) {
         unsigned char raw[4]={0};q.car_material=materials[material];
         for(int paint=0;paint<2;paint++) {
             glDepthMask(GL_TRUE);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -138,7 +138,7 @@ int main(void) {
                 assert(!memcmp(corner,sample,3));
             else assert(corner[0]<5 && corner[1]<5 && corner[2]>245);
             if(!paint)memcpy(raw,sample,4);
-            else if(material==3 || material==4)assert(sample[1]>sample[0]+10);
+            else if(material>=3 && material<=5)assert(sample[1]>sample[0]+10);
             else assert(!memcmp(raw,sample,3)); /* no tint, including unknowns */
             if(material<3)assert(sample[0]<25 && sample[1]<25 && sample[2]<25);
             const float got[]={r.p->uRimTint,r.p->uSpec,r.p->uEnv,r.p->uClearcoat};
