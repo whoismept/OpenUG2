@@ -325,6 +325,7 @@ static int career_flag_set(Career *c, const char *what, uint32_t hash) { char k[
 #include "world_tips.h"
 #include "neighbourhoods.h"
 #include "fall_guard.h"
+#include "split_times.h"
 static int career_outruns(const Career *c, int out[8]) {   /* won, by the stage they were won in; returns the ones lost */
     int stage, n, lost = 0; memset(out, 0, 8 * sizeof *out);
     for (int i = 0; c && i < c->nowned; i++) {
@@ -8508,6 +8509,7 @@ int main(int argc, char **argv) {
        after Quit to Main Menu. Captures and audits skip it unless --menu asks for a screen. */
     MainMenu *main_menu = NULL; int menu_failed = 0, career_saved = 0;
     static LapRecords laps; char laps_file[512] = ""; int laps_writable = 0; LapTimer lap_timer = {0};
+    static SplitTimes splits; static double race_best_lap; static struct { double lap; int best, laps, splits; float split; } news;   /* for the HUD */
     /* Quick Race: the event being raced (0: none), its start still waiting for the region's scene, and where
        the career's car stood. race_over_pending ends a career or quick race's result screen. */
     static MmTrack quick_track[160]; static MmCar quick_car[256]; static int quick_car_index[256]; int nquick_track = -1, nquick_car = 0;
@@ -8657,7 +8659,7 @@ int main(int argc, char **argv) {
     int outrun_slot=-1;Uint32 outrun_until=0; /* free-roam outrun shown on the race HUD */
     int outrun_offer=-1,outrun_challenge=0;   /* challengeable rival; Enter Race pressed */
     NisRender *intro_people = NULL;
-    const char *outrun_notice=NULL;Uint32 outrun_notice_until=0;
+    const char *outrun_said=NULL;int outrun_says=0;long outrun_bank=0;   /* what the HUD calls out, by the language file's label */
 #ifdef OPENUG2_MENU
     Fe frontend;
     FeDraw *frontend_draw = NULL;
@@ -11200,7 +11202,7 @@ int main(int argc, char **argv) {
                 g_career_switch_ev = g_career_race_ev = -1; career_race_live = 0;
                 g_career_away = g_career_return_pending = 0;
                 outrun_slot = outrun_offer = -1; outrun_challenge = 0;
-                outrun_until = outrun_notice_until = 0; outrun_notice = NULL;
+                outrun_until = 0; outrun_said = NULL;
                 shop_near = race_near = -1; g_shop_career = NULL;
                 if (shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
                 free_run_stop(&world, &ai_race, &race_prepare_pending, &race_state, &racetimer,
@@ -12532,26 +12534,22 @@ int main(int argc, char **argv) {
                 const AiTraffic *r=&traffic_routes[k];
                 if(r->encounter==AI_ENCOUNTER_RACING && r->lead_changes!=leads_shown[k]) {
                     leads_shown[k]=r->lead_changes;
-                    outrun_notice=r->player_leads?"YOU TOOK THE LEAD":"LEAD LOST";
-                    outrun_notice_until=SDL_GetTicks()+2000;
+                    outrun_said=r->player_leads?"HUD_GETAWAY_GOT_LEAD":"HUD_GETAWAY_LOST_LEAD";outrun_says++;
                     printf("OUTRUN: %s\n",r->player_leads?"player takes the lead":"rival takes the lead");
                 }
                 if(r->encounter==encounter_shown[k])continue;
                 int e=encounter_shown[k]=r->encounter;
                 if(e==AI_ENCOUNTER_RACING) {
                     outrun_slot=k;leads_shown[k]=r->lead_changes;
-                    outrun_notice=r->player_leads?"OUTRUN: YOU LEAD":"OUTRUN: TAKE THE LEAD";
-                    outrun_notice_until=SDL_GetTicks()+2500;
+                    outrun_said=r->player_leads?"HUD_GETAWAY_LOSE_THEM":"HUD_GETAWAY_CATCH_THEM";outrun_says++;outrun_bank=0;
                     printf("OUTRUN: racer %d challenged, player %s; the leader wins %.0f m clear\n",
                            k,r->player_leads?"leads":"trails",AI_OUTRUN_LEAD_M);
                 } else if(e!=AI_ENCOUNTER_CRUISE) {
-                    outrun_until=outrun_notice_until=SDL_GetTicks()+4000;
-                    outrun_notice=e==AI_ENCOUNTER_WON?"OUTRUN WON":"OUTRUN LOST";
+                    outrun_until=SDL_GetTicks()+4000;
                     printf("OUTRUN: %s after %.1f s, %d lead changes\n",e==AI_ENCOUNTER_WON?"won":"lost",
                            r->outrun_ticks/PHYS_TICKRATE,r->lead_changes);
                     if(career_on && g_career_data_ok) {
-                        static char banked[48];int bank=career_outrun_result(&career,e==AI_ENCOUNTER_WON);
-                        snprintf(banked,sizeof banked,"%s  %c$%d",outrun_notice,bank<0?'-':'+',abs(bank));outrun_notice=banked;
+                        outrun_bank=career_outrun_result(&career,e==AI_ENCOUNTER_WON);
                         if(career_writable){cam_mkdir_parents(career_file);career_save(&career,career_file);}
                     }
                 }
@@ -12760,7 +12758,21 @@ int main(int argc, char **argv) {
         {   /* the player's lap records; drifting is scored instead */
             const WRace *R = &world.city.race; int timed = ai_race && R->active && race_state == 1 && !R->failed && R->kind != N2_RACE_DRIFT;
             double lap = lap_timer_step(&lap_timer, timed, R->lap, R->finished, timed && world.city.ev[R->ev].circuit, hud_race_clock.elapsed);
-            int record = lap > 0 ? world.city.ev[R->ev].id + (world.city.ev[R->ev].backward ? LAP_BACKWARD : 0) : 0;
+            int course = R->active && R->ev >= 0 ? world.city.ev[R->ev].id + (world.city.ev[R->ev].backward ? LAP_BACKWARD : 0) : 0, record = lap > 0 ? course : 0;
+            if (!timed) { if (race_state != 2) { splits.parts = 0; race_best_lap = 0; } }
+            else {
+                if (!splits.parts) split_start(&splits, R->maxlaps);
+                float done[SPLIT_CARS]; int cars = 1;
+                done[0] = world_race_progress_value(R, carpos[0], carpos[1]) / (float)R->ngate;
+                for (int k = 0; k < nai && cars < SPLIT_CARS; k++, cars++)
+                    done[cars] = race_drivers[k].eliminated ? -1 : world_race_progress_value(&race_drivers[k].progress, ais[k].pos[0], ais[k].pos[1]) / (float)R->ngate;
+                if (R->ngate > 0 && R->kind != N2_RACE_DRAG && split_step(&splits, g_cx.profile ? g_cx.profile->player[0].split_time : SPLIT_LEADER, done, cars,
+                        (float)hud_race_clock.elapsed, (float)lap_record(&laps, course), &news.split)) news.splits++;
+                if (lap > 0 && R->maxlaps > 1) {
+                    news.lap = lap; news.best = race_best_lap > 0 && lap < race_best_lap; news.laps++;
+                    if (race_best_lap <= 0 || lap < race_best_lap) race_best_lap = lap;
+                }
+            }
             if (lap > 0 && lap_record_offer(&laps, record, lap)) {
                 printf("lap record: track %d, %.2f s\n", record, lap);
                 if (laps_file[0]) {
@@ -15770,7 +15782,7 @@ int main(int argc, char **argv) {
                 rival_xy[0]=render_ais[outrun_slot].pos[0];rival_xy[1]=render_ais[outrun_slot].pos[1];
                 hs.circuit=0;hs.race_kind=N2_RACE_SPRINT;
                 hs.sprint_progress=fmaxf(0,fminf(1,r->outrun_lead/AI_OUTRUN_LEAD_M));
-                hs.position=r->outrun_lead>0?1:2;hs.cars=2;
+                hs.position=r->outrun_lead>0?1:2;hs.cars=2;hs.outrun=1;hs.prize=outrun==AI_ENCOUNTER_RACING?0:outrun_bank;
                 hs.race_phase=outrun==AI_ENCOUNTER_RACING?HUD_RACE_RUNNING:
                     outrun==AI_ENCOUNTER_WON?HUD_RACE_FINISHED:HUD_RACE_FAILED;
                 hs.have_race_time=1;hs.elapsed_seconds=r->outrun_ticks/PHYS_TICKRATE;
@@ -15874,8 +15886,9 @@ int main(int argc, char **argv) {
                 }
                 hs.opponent_xy=rival_xy;hs.opponent_n=rivals;
             }
-            hs.notice=SDL_GetTicks()<outrun_notice_until?outrun_notice:
-                      !hs.racing && outrun_offer>=0?"Enter Race key: Outrun":
+            hs.lap_time=news.lap;hs.lap_best=news.best;hs.lap_serial=news.laps;hs.split=news.split;hs.split_serial=news.splits;
+            hs.outrun_label=outrun_said;hs.outrun_serial=outrun_says;
+            hs.notice=!hs.racing && outrun_offer>=0?"Enter Race key: Outrun":
                       hs.racing && race_state==2 && g_tour.races && g_tour_notice[0]?g_tour_notice:shop_notice;
             hs.message_waiting = career_on && g_roam_mail && g_unread > 0;
             hs.place = hs.racing ? NULL : g_place; hs.place_serial = g_place_serial;

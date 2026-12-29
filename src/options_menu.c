@@ -55,6 +55,7 @@ static const OmText t_onoff[2] = { { OM_KEY_OFF, "Off" }, { OM_KEY_ON, "On" } };
 static const OmText t_transmission[2] = { { 0x61CB0720u, "Auto" }, { 0x1B3A2485u, "Manual" } };
 static const OmText t_units[2] = { { 0x8569AB44u, "MPH" }, { 0x8569A25Fu, "KM/H" } };
 static const OmText t_map[3] = { { OM_KEY_OFF, "Off" }, { 0xF75595F2u, "Static" }, { 0xF4B00E99u, "Rotate" } };
+static const OmText t_split[5] = { { 0xD93F8F55u, "Leader" }, { 0xC44D3943u, "Lap Record" }, { 0x17FAFC32u, "Best Lap" }, { 0x1EA459F8u, "Last Lap" }, { OM_KEY_OFF, "Off" } };
 /* Super Far is left out: only drift events use it, and they always do */
 static const OmText t_camera[4] = { { 0xC3E9AE58u, "Bumper" }, { 0x414F19D7u, "Hood" }, { 0x5AE3441Fu, "Close" }, { 0x1EA4CEC2u, "Far" } };
 #define VOLUME_STEPS 21          /* 0.0 .. 1.0 in steps of 0.05 */
@@ -71,6 +72,7 @@ static const OmField k_field[] = {
     { OM_SCREEN_PLAYER, 0xAC148579u, "Gauges", offsetof(StProfile, player[0].gauges), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x82CD8F92u, "Race Position", offsetof(StProfile, player[0].race_position), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0x969F96A5u, "Lap Info", offsetof(StProfile, player[0].lap_info), t_onoff, 2 },
+    { OM_SCREEN_PLAYER, 0x084BC378u, "Split Time", offsetof(StProfile, player[0].split_time), t_split, 5 },
     { OM_SCREEN_PLAYER, 0xC03F9F19u, "Score", offsetof(StProfile, player[0].score), t_onoff, 2 },
     { OM_SCREEN_PLAYER, 0xC93FBFB5u, "Leaderboard", offsetof(StProfile, player[0].leaderboard), t_onoff, 2 },
 };
@@ -263,6 +265,8 @@ static void build_hub(OptionsMenu *m) {
     m->hub_ptr.armed = 0;
 }
 
+/* more fields than rows would run over the menu */
+typedef char om_field_room[sizeof k_field / sizeof *k_field < OM_MAX_ROWS ? 1 : -1];
 /* The rows of a profile page, each a position counted from 0 beside the field it stands for. */
 static OmRow *add_position_row(OptionsMenu *m, uint32_t key, const char *label, const OmText *text, int n, int at) {
     int k = m->nprow++;

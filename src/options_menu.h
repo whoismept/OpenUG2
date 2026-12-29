@@ -169,7 +169,7 @@ typedef struct OptionsMenu {
     OmRow rows[OM_MAX_ROWS];
     int nrows;
     OmList list;
-    OmHostRow prow[8]; int pval[8], nprow, profile_dirty;   /* the profile pages' rows and their positions */
+    OmHostRow prow[OM_MAX_ROWS]; int pval[OM_MAX_ROWS], nprow, profile_dirty;   /* the profile pages' rows and their positions */
     int res_shown;               /* resolution index whose text is displayed, -1 none (3.1) */
     GuiDialog dialog;            /* Default Settings confirmation (6) */
     int exiting;                 /* exit script running */

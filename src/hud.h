@@ -52,6 +52,10 @@ typedef struct {
 
     /* --- mode --- */
     int   style_enabled;      /* local event scoring */
+    /* Said for a while when their serial goes up: a lap's time, the gap at a part of a lap, and what happens in an outrun
+       (the language file's label). `outrun`: the race on show is one, so its end is called by its own words. */
+    double lap_time; int lap_best, lap_serial; float split; int split_serial;
+    const char *outrun_label; int outrun_serial, outrun;
     const char *place; int place_serial;   /* free roam: the neighbourhood driven into, its label without NEIGHBOURHOOD_; a new serial says it */
     int   have_shift_light, shift_light;   /* drag: the light for a gear change made now (hud_words.h) */
     int   race_failed;                     /* why the race was lost (WRace.failed) */
