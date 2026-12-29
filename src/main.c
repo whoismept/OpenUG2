@@ -12558,7 +12558,12 @@ int main(int argc, char **argv) {
         lp_step(&ais[0],&race_drivers[0],&traffic_world,&g_cx,ks,driving_keys,race_state);
         outrun_offer=offer;outrun_challenge=0;
         pf_mark(PF_AI_FOLLOW);
-        for (int k = 0; (on_the_move || (g_net.on && race_state==2)) && k < nai; k++) {
+        /* A blown engine ends the local drive. Keep the rivals racing while
+           the result is on screen, without rolling the player past the line. */
+        const int solo_drag = ai_race && drag_active && !g_net.on && !g_p2.active &&
+            !career_race_live && (quick_ev || !career_on) && aipath.n>1;
+        const int drag_runout = solo_drag && race_state==2 && world.city.race.failed==1;
+        for (int k = 0; (on_the_move || drag_runout || (g_net.on && race_state==2)) && k < nai; k++) {
             if (g_net.on && ai_race && world.city.race.active) {
                 ng_drive(&g_net,racetimer,&ais[k],&race_drivers[k],world.city.ev[world.city.race.ev].circuit);continue;
             }
@@ -12628,6 +12633,10 @@ int main(int argc, char **argv) {
           memcpy(carpos,player.pos,sizeof player.pos);memcpy(vel,player.vel,sizeof player.vel);
           speed=player.spd;g_ride=player.ride;g_sup=player.support;
           if(g_p2.active)stage5_body_host_correction(&g_p2.drive,ais[0].pos,ais[0].vel);
+        } else if (drag_runout) {
+            AiCar *field[N_WORLD_AI];
+            for (int k=0;k<nai;k++) field[k]=&ais[k];
+            ai_car_contacts(field,nai,&traffic_world,NULL);
         }
         if (race_state==1 && !sstatic && !capture_policy.freeze_motion &&
             !(stage1_active && g_stage1.dynamic_initialized) && g_ride_ready && g_ride.impact>0) {
@@ -12794,6 +12803,11 @@ int main(int argc, char **argv) {
             world.city.race.failed=drag_failure;world.city.race.finished=1;
             race_state=2;finish_place=(nai?nai:drift_targets.n)+1;
         }
+        /* Quick Race uses racetimer for the five-second results delay.
+           Start that delay on the failure tick. The elapsed time used for
+           scoring has already been saved by hud_race_clock_step. */
+        if (quick_ev && solo_drag && !drag_runout && race_state==2 && world.city.race.failed==1)
+            racetimer=0;
         if(ai_race && race_state==1 && world.city.race.active && world.city.race.finished && host_finish_ready(&finish_policy)) {
             finish_place=host_finish_place(&finish_policy,&world.city.race,race_drivers,nai);
             race_state=2;
