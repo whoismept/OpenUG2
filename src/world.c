@@ -625,6 +625,26 @@ int world_neighborhood_load(WorldNeighborhood *neighborhood,
     return nm;
 }
 
+static void world_city_load_facade(World *w, const char *troot) {
+    WorldCity *city = &w->city;
+    world_load_events(w, troot);   /* tags nodes loaded immediately after */
+    world_load_nav(w, troot);
+    nav_build_adj(w);
+    world_set_mode(w, MODE_FREEROAM, -1);
+    world_build_districts(w);
+    printf("districts: %d area codes fused onto %d nav nodes\n"
+           "  (nearest TRN_ terrain mesh per node; codes are the artists' own)\n",
+           city->ndist, city->nnav);
+    for (int i = 0; i < city->ndist; i++)
+        printf("  %-3s nodes %5d  centroid (%8.1f,%8.1f)  medianZ %7.1f  "
+               "X[%7.0f..%7.0f] Y[%7.0f..%7.0f]\n",
+               city->dist[i].tok, city->dist[i].n,
+               city->dist[i].cx, city->dist[i].cy,
+               city->dist[i].medz, city->dist[i].bb[0],
+               city->dist[i].bb[1], city->dist[i].bb[2],
+               city->dist[i].bb[3]);
+}
+
 int world_city_load(WorldCity *city,
                     const WorldNeighborhood *initial_neighborhood,
                     const char *troot, const char *trackname) {
@@ -632,22 +652,7 @@ int world_city_load(WorldCity *city,
     World facade;
     memset(&facade, 0, sizeof facade);
     facade.neighborhood = *initial_neighborhood;
-    world_load_events(&facade, troot);   /* tags nodes loaded immediately after */
-    world_load_nav(&facade, troot);
-    nav_build_adj(&facade);
-    world_set_mode(&facade, MODE_FREEROAM, -1);
-    world_build_districts(&facade);
-    printf("districts: %d area codes fused onto %d nav nodes\n"
-           "  (nearest TRN_ terrain mesh per node; codes are the artists' own)\n",
-           facade.city.ndist, facade.city.nnav);
-    for (int i = 0; i < facade.city.ndist; i++)
-        printf("  %-3s nodes %5d  centroid (%8.1f,%8.1f)  medianZ %7.1f  "
-               "X[%7.0f..%7.0f] Y[%7.0f..%7.0f]\n",
-               facade.city.dist[i].tok, facade.city.dist[i].n,
-               facade.city.dist[i].cx, facade.city.dist[i].cy,
-               facade.city.dist[i].medz, facade.city.dist[i].bb[0],
-               facade.city.dist[i].bb[1], facade.city.dist[i].bb[2],
-               facade.city.dist[i].bb[3]);
+    world_city_load_facade(&facade, troot);
     *city = facade.city;
     return city->nnav;
 }
@@ -656,9 +661,11 @@ int world_load_ex(World *w, const char *troot, const char *trackname,
                   const WLoadOptions *options) {
     if (!w) return 0;
     memset(w, 0, sizeof *w);
-    int nm = world_neighborhood_load(&w->neighborhood, troot, trackname, options);
+    /* A full load already owns both halves. Calling the standalone loaders
+       would put another World on the main thread stack during startup. */
+    int nm = troot && trackname ? world_neighborhood_load_facade(w, troot, trackname, options) : 0;
     world_ground_grid_activate(&w->neighborhood.grid);
-    world_city_load(&w->city, &w->neighborhood, troot, trackname);
+    if (troot && trackname) world_city_load_facade(w, troot);
     return nm;
 }
 

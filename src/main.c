@@ -7478,7 +7478,9 @@ int main(int argc, char **argv) {
     int ncirc = res_list_circuits(troot, trackname, circlist, MAXCIRC);
     AiRoadNet roam_roads={0};
     if(world2)ai_roads_load(&roam_roads,troot);
-    CarSwitchCandidate traffic[N_CAR_VISUALS]={0};
+    /* This game-loop buffer lives until shutdown. Keep it off the main
+       thread stack, where it also costs space during loading and HUD setup. */
+    static CarSwitchCandidate traffic[N_CAR_VISUALS];
     GpuMesh traffic_wheelmesh[N_CAR_VISUALS]={0};
     static char event_cars[N_RACE_AI][64];   /* the models in the event slots */
     unsigned event_cars_seed=0;const float (*event_paints)[3]=NULL;
