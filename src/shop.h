@@ -320,6 +320,7 @@ typedef struct { char title[40]; int first, count; char icon[24]; int cam; } Sho
 typedef struct {
     int open, site, kind;
     int free;            /* the front end's Customize: nothing is sold, so no prices */
+    int wait_for_car;    /* keep the lot screen until the outgoing car is ready */
     int first_car;       /* car lot of the career's opening: a free first car, and no leaving without one */
     int ncat, nitem;
     ShopCategory cat[SHOP_MAX_CATS];
@@ -622,7 +623,7 @@ static const char *career_mode_icon(const ShopCareerEvent *x) {
     static const char *const icon[6] = { "MODE_ICON_CIRCUIT", "MODE_ICON_SPRINT", "MODE_ICON_STREET_CROSS", NULL, "MODE_ICON_DRAG", "MODE_ICON_DRIFT" };
     return x->mode > 0 && x->mode < 6 ? icon[x->mode] : NULL;
 }
-typedef struct { uint32_t hash; int type, stage; uint32_t place; } ShopWorldShop;   /* place: its trigger in the city, TRIGGER_<name> */
+typedef struct { uint32_t hash; int type, stage; uint32_t place, zone; } ShopWorldShop;   /* place: its trigger in the city, TRIGGER_<name> */
 /* Optional 0x34A1F: car hash followed by two event-reference columns. */
 typedef struct { uint32_t car, event[2]; } ShopCarUnlock;
 typedef struct {
@@ -694,7 +695,7 @@ static int shop_career_read(const unsigned char *d, long len, ShopCareer *c) {
                 const unsigned char *b = sh + r;
                 if (!memchr(b, 0, 80)) continue;
                 char at[96]; snprintf(at, sizeof at, "TRIGGER_%.79s", (const char *)b);
-                c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157], shop_hash(at) };
+                c->shop[c->nshop++] = (ShopWorldShop){ shop_hash((const char *)b), b[80], b[157], shop_hash(at), shop_rd_u32(b + 60) };
             }
             for (long r = 0; st && r + 80 <= nst; r += 80)
                 if (st[r] < 8) { c->last[st[r]] = shop_rd_u32(st + r + 40); for (int k = 0; k < 5; k++) c->cap[st[r]][k] = st[r + 48 + k]; }

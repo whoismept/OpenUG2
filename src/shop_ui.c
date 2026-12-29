@@ -736,6 +736,7 @@ void shop_ui_key(ShopUi *u, int key) {
         gui_nav_notify(u->menu->first_car ? GUI_NAV_REFUSED : GUI_NAV_BACK);
         u->notice[0] = 0;
         if (u->menu->first_car) { open_need_car(u); return; }
+        if (u->menu->wait_for_car) { u->pick = -1; u->menu->open = 0; return; }
         if (u->want == SU_ITEMS && first_screen(u) == SU_CATEGORY) { u->want = SU_CATEGORY; load_screen(u, SU_CATEGORY, u->cat); }
         else shop_ui_close(u);
         return;

@@ -82,15 +82,16 @@ int nis_bank_open(const unsigned char *p, size_t n, const char *prefix, NisBank 
 }
 
 /* Finds the anim named `name`; returns its .data offset or UINT32_MAX. */
-static uint32_t find_anim(const Bank *b, const char *name) {
+static uint32_t find_anim(const Bank *b, const char *name, const char *suffix) {
     uint32_t cnt = r32(b->data + b->bank + 4), arr = r32(b->data + b->bank + 0x10), nms = r32(b->data + b->bank + 0x14);
     if (cnt > 4096 || !in(b, arr, (size_t)cnt * 4) || !in(b, nms, (size_t)cnt * 4)) return UINT32_MAX;
     for (uint32_t k = 0; k < cnt; k++) {
         uint32_t np = r32(b->data + nms + 4 * k);
         if (np >= b->size) continue;
         const char *s = (const char *)b->data + np;
-        size_t len = strlen(name);
-        if (b->size - np > len && !memcmp(s, name, len) && s[len] == 0) return r32(b->data + arr + 4 * k);
+        size_t len = strlen(name), tail = strlen(suffix), room = b->size - np;
+        if (len < room && tail < room - len && !memcmp(s, name, len) &&
+            !memcmp(s + len, suffix, tail) && s[len + tail] == 0) return r32(b->data + arr + 4 * k);
     }
     return UINT32_MAX;
 }
@@ -130,6 +131,66 @@ static int decode(const Bank *b, uint32_t ap, int want_type, int ncomp_want, flo
     return 1;
 }
 
+/* Type 0x15 stores Y/Z anchors and deltas in independent eight-key blocks. */
+static int decode_panel_translation(const Bank *b, uint32_t ap, NisCarPath *out, int *nkeys) {
+    if (!in(b, ap, 16) || r16(b->data + ap) != 0x0f || r16(b->data + ap + 8) != 1) return 0;
+    ap = r32(b->data + ap + 12);
+    if (!in(b, ap, 44) || r16(b->data + ap) != 0x15 ||
+        r16(b->data + ap + 14) != 2 || r16(b->data + ap + 16) != 0x0103) return 0;
+    int n = r16(b->data + ap + 12);
+    if (n < 2 || n > NIS_CAR_MAX_KEYS) return 0;
+    uint32_t quant = ap + 20, blocks = ap + 44;
+    size_t full = (size_t)n / 8, rem = (size_t)n % 8;
+    size_t bytes = full * 18 + (rem ? 4 + 2 * (rem - 1) : 0);
+    if (!in(b, blocks, bytes)) return 0;
+    for (int c = 0; c < 2; c++) {
+        const unsigned char *q = b->data + quant + c * 12;
+        float base = rf(q), range = rf(q + 4);
+        float bias = range * (2.0f * r16(q + 8) / 65535.0f - 1.0f);
+        float step = 2.0f * range * r16(q + 10) / (65535.0f * 255.0f);
+        if (!isfinite(base) || !isfinite(range) || !isfinite(bias) || !isfinite(step)) return 0;
+        for (int k = 0; k < n; k += 8) {
+            const unsigned char *block = b->data + blocks + (size_t)(k / 8) * 18;
+            float v = base + range * r16(block + c * 2) / 65535.0f;
+            for (int j = 0; j < 8 && k + j < n; j++) {
+                if (j) v += bias + step * block[4 + (j - 1) * 2 + c];
+                if (!isfinite(v) || fabsf(v) > 1000000.0f) return 0;
+                out->t[k + j][c + 1] = v;
+            }
+        }
+    }
+    *nkeys = n;
+    return 1;
+}
+
+int nis_panel_path_load(NisCarPath *out, const unsigned char *chunk, size_t size, const char *name) {
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!chunk || !name || !*name) return 0;
+    Bank b;
+    if (!nis_bank_open(chunk, size, "__AnimationBank:::", &b, NULL, 0)) return 0;
+    uint32_t t = find_anim(&b, name, "_t"), q = find_anim(&b, name, "_q");
+    int nt = 0, nq = 0;
+    int ok = t != UINT32_MAX && q != UINT32_MAX &&
+        decode_panel_translation(&b, t, out, &nt) &&
+        decode(&b, q, 0x0b, 4, &out->q[0][0], 4, &nq) && nt == nq;
+    free(b.data);
+    for (int k = 0; ok && k < nq; k++) {
+        float norm = 0, dot = 0;
+        for (int c = 0; c < 4; c++) {
+            norm += out->q[k][c] * out->q[k][c];
+            if (k) dot += out->q[k][c] * out->q[k-1][c];
+        }
+        if (!(norm > 0)) { ok = 0; break; }
+        /* Adjacent keys must use the same hemisphere for linear interpolation. */
+        norm = (dot < 0 ? -1.0f : 1.0f) / sqrtf(norm);
+        for (int c = 0; c < 4; c++) out->q[k][c] *= norm;
+    }
+    if (!ok) { memset(out, 0, sizeof *out); return 0; }
+    out->nkeys = nt;
+    return 1;
+}
+
 static int scene_frames(const unsigned char *p, size_t n, int depth) {
     if (depth > 16) return 0;
     for (size_t at = 0; at + 8 <= n;) {
@@ -154,8 +215,8 @@ int nis_car_path_load(NisCarPath *path, const unsigned char *bun, size_t size, i
         Bank b;
         if (tag == 0x00e34010 && nis_bank_open(bun + at, sz, "__AnimationBank:::", &b, NULL, 0)) {
             uint32_t a;
-            if (!got_t && (a = find_anim(&b, tn)) != UINT32_MAX) got_t = decode(&b, a, 0x0a, 3, &path->t[0][0], 3, &nt);
-            if (!got_q && (a = find_anim(&b, qn)) != UINT32_MAX) got_q = decode(&b, a, 0x0b, 4, &path->q[0][0], 4, &nq);
+            if (!got_t && (a = find_anim(&b, tn, "")) != UINT32_MAX) got_t = decode(&b, a, 0x0a, 3, &path->t[0][0], 3, &nt);
+            if (!got_q && (a = find_anim(&b, qn, "")) != UINT32_MAX) got_q = decode(&b, a, 0x0b, 4, &path->q[0][0], 4, &nq);
             free(b.data);
         }
         at += sz;

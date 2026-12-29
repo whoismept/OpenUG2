@@ -78,6 +78,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "graphics_policy.h"
 #include "career.h"
 #include "shop.h"
+#include "lot_world.h"
 #include "shop_performance.h"
 #include "rival_engine.h"
 #include "nitrous.h"
@@ -8525,6 +8526,8 @@ int main(int argc, char **argv) {
     int menu_reopen = menu_wanted ? (menu_screen_opt >= 0 ? menu_screen_opt : MM_SPLASH) : -1;   /* screen to open next frame */
     int menu_cursor_before = SDL_ENABLE, menu_cursor_shown = 0, menu_stock_pending = 0, career_look_pending = 0;
     static ShopPlatform shop_room = { .kind = -1 };
+    static LotVisit lot;
+    PhysClock lot_clock = {0};
     ShopCamPreset shop_cam_cur = shop_cam_static[0]; int shop_cam_live = 0;   /* the shop view, eased between presets */
     float shop_cam_aim[3] = { 0, 0, 0 }, shop_cam_view = 0.0f;
     int shop_click_pending = 0;
@@ -8949,7 +8952,8 @@ int main(int argc, char **argv) {
         if (world.city.race.active && world.city.race.kind == N2_RACE_DRAG) touch_ctx |= TC_CTX_DRAG;
         if (outrun_offer >= 0 || race_near >= 0) touch_ctx |= TC_CTX_OUTRUN;
         if (shop_near >= 0) touch_ctx |= TC_CTX_SHOP;
-        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch_ctx, touch.aspect);
+        tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) ||
+                     lot_busy(&lot, shop_menu.open), touch_ctx, touch.aspect);
         if (raudit) {
             if (ra_f == 0)
                 printf("RA menu showcase pos(%.3f %.3f %.3f) hdg %+.4f  race_state %d\n",
@@ -8971,12 +8975,13 @@ int main(int argc, char **argv) {
             strcmp(trackname, "STREAML4RA") || strcmp(carname, CAREER_LOAN_CAR))) career_airport_skip(&airport);
         race_intro_retain(&race_intro,race_state==0 && ai_race && world.city.race.active && !race_prepare_pending &&
             !main_menu_is_open(main_menu) && !shop_ui_is_open(shop_ui));
-        int intro_skipped = 0;
+        int intro_skipped = 0, lot_skip = 0, lot_hold = 0;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT) { running = 0; continue; }
             /* Recompute suppression for every event: a menu can open earlier in this queue. */
-            int touch_menu = main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) || pause_menu_is_open(pause_menu);
+            int touch_menu = main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui) || pause_menu_is_open(pause_menu) ||
+                             lot_busy(&lot, shop_menu.open);
             int tw, th; SDL_GetWindowSize(win, &tw, &th);
             tc_set_window_size(&touch, tw, th);
             tc_set_frame(&touch, touch_menu || pause_frame, touch_ctx, th > 0 ? (float)tw / th : 1.0f);
@@ -8990,7 +8995,8 @@ int main(int argc, char **argv) {
                 touch_edge = tc_event(&touch, &e);
             g_cx.virt_edge = touch_edge;
             /* Feed upstream's pointer handlers, including the pause/options press and release path. */
-            if (touch.enabled && touch_menu) tc_pointer_event(&touch, &e, tw, th,
+            if (touch.enabled && touch_menu && !lot_busy(&lot, shop_menu.open))
+                tc_pointer_event(&touch, &e, tw, th,
                 !pause_menu_is_open(pause_menu) && (main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui)));
             uint32_t pad_edge = cx_joy_edges(&g_cx, &e);   /* every event, so hat state stays current while paused */
             if (host_event_filter(event_filter, 3, &e, win, pad_edge)) continue;
@@ -9049,6 +9055,14 @@ int main(int argc, char **argv) {
                 intro_skipped = 1;
                 continue;
             }
+            /* A skip and its paired pad or touch events cannot also choose a car. */
+            if (lot_hold || (lot.state == LOT_PROMPT && (!shop_ui_is_open(shop_ui) || shop_ui_inside(shop_ui)))) continue;
+            if (lot_busy(&lot, shop_menu.open)) {
+                if (!pause_frame && lot_playing(&lot) && ((e.type == SDL_KEYDOWN && !e.key.repeat) ||
+                    e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_JOYBUTTONDOWN || pad_edge ||
+                    e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_FINGERDOWN)) lot_skip = 1;
+                continue;
+            }
             if (shop_ui_is_open(shop_ui)) {   /* the shop screens take every key and pad press */
                 int in = -1;
                 if (e.type == SDL_KEYDOWN) {
@@ -9098,6 +9112,11 @@ int main(int argc, char **argv) {
                 shop_build(&shop_menu, shop_near, shop_sites[shop_near].kind, &career, career_on);
                 if (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE || shop_menu.kind == SHOP_PERFORMANCE) shop_car_stats(&shop_menu, dataroot);
                 shop_ui_open(shop_ui, &shop_menu);
+                if (career_on && g_career_data_ok && world2 && !shot && !g_customizing && !g_net.on && g_run < 0 &&
+                    !g_p2.active && !strcmp(trackname,"STREAML4RA") && shop_ui_is_open(shop_ui)) {
+                    lot_offer(&lot, &g_career_data, g_place_data, g_place_len, &shop_sites[shop_near], shop_near);
+                    lot_hold = lot.state == LOT_PROMPT;
+                }
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
                 continue;
             }
@@ -10652,7 +10671,34 @@ int main(int argc, char **argv) {
         }
         if(g_dbg.race_log_flush){g_dbg.race_log_flush=0;race_log_flush(&race_log);}
         if(g_dbg.race_log_stop){g_dbg.race_log_stop=0;race_log_stop(&race_log);}
-        int motion_suspended = pause_frame;
+        int lot_handoff = 0, lot_arrived = 0;
+        if (lot.state != LOT_IDLE && (main_menu_is_open(main_menu) || menu_reopen >= 0 || pending_track >= 0 ||
+            !world2 || strcmp(trackname, "STREAML4RA") || world.city.race.active)) {
+            shop_menu.wait_for_car = 0;
+            lot.state = LOT_IDLE;
+        }
+        if (lot.state == LOT_PROMPT && (!shop_ui_is_open(shop_ui) || shop_ui_inside(shop_ui))) {
+            lot.state = LOT_IDLE;
+            if (shop_ui_inside(shop_ui) && shop_menu.kind == SHOP_CARLOT &&
+                lot_prepare(&lot, &scene, dataroot, n2_read_file) && shop_platform_load(&shop_room, dataroot, SHOP_CARLOT)) {
+                lot_start(&lot, 0);
+                shop_menu.wait_for_car = 1;
+                touch.menu_finger = 0;
+                speed = vel[0] = vel[1] = 0;
+                stage1_drive_reset(&g_stage1, vel, heading);
+                lot_clock = (PhysClock){0};
+            }
+        } else if (lot_playing(&lot) && !pause_frame) {
+            int steps = deterministic_sim ? 1 : phys_clock_steps(&lot_clock, frame_seconds);
+            if (lot_advance(&lot, steps, lot_skip)) {   /* hand over at the end of the exit path */
+                lot_scene_pose(&lot.scene, 1, lot.tick, carpos, &heading);
+                carpos[2] = world_ground_z(&scene, carpos[0], carpos[1], lot.scene.anchor.pos[2]);
+                speed = vel[0] = vel[1] = 0; g_ride_ready = 0;
+                stage1_drive_reset(&g_stage1, vel, heading);
+                sim_reset = lot_handoff = 1;
+            } else lot_arrived = lot.state == LOT_INSIDE;
+        }
+        int motion_suspended = pause_frame || lot_handoff || lot_busy(&lot, shop_menu.open);
         int heat_active=g_dbg.heat_record && race_state==1 &&
                         !sstatic && !capture_policy.freeze_motion;
         if(heat_active != heat_running) {
@@ -10723,6 +10769,14 @@ int main(int argc, char **argv) {
                 printf("  %s at %.1f,%.1f,%.1f (%d marker parts)\n", shop_kinds[shop_sites[i].kind].label,
                        shop_sites[i].pos[0], shop_sites[i].pos[1], shop_sites[i].pos[2], shop_sites[i].beams);
         }
+        /* A swap normally publishes at frame end. The showroom needs the new
+           car's name before choosing its paint and applying its garage fit. */
+        int lot_preview = lot.state == LOT_INSIDE || lot.state == LOT_RESTORE;
+        int lot_switched = lot_preview && (selcar != g_dbg.sel_car || strcmp(carname, g_dbg.car_name));
+        if (lot_switched) {
+            snprintf(g_dbg.car_name, sizeof g_dbg.car_name, "%s", carname);
+            g_dbg.sel_car = selcar;
+        }
         frame_policy.garage_ready &= !g_shop_txn;
         /* Garage: the last driven car at start (unless --car chose one), then each car's stored setup
            whenever it loads. */
@@ -10756,7 +10810,7 @@ int main(int argc, char **argv) {
                     g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                 }
                 char key[48], nm[32]; shop_key_text(nm, sizeof nm, g_dbg.car_name); snprintf(key, sizeof key, "CAR/%s", nm);
-                int previewing = front_car || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
+                int previewing = front_car || lot_preview || (shop_ui_is_open(shop_ui) && !career_owns(&career, key));
                 if (!profile_load && !previewing && strcmp(g_garage.current, g_dbg.car_name) && garage_name_ok(g_dbg.car_name)) {
                     snprintf(g_garage.current, sizeof g_garage.current, "%s", g_dbg.car_name);
                     cam_mkdir_parents(g_garage_file); save_notice_report(garage_save(&g_garage, g_garage_file), 1);
@@ -10828,7 +10882,7 @@ int main(int argc, char **argv) {
                 if (fabsf(g_star_pos[i][0] - ground_pos[0]) < CAREER_ENGAGE_M && fabsf(g_star_pos[i][1] - ground_pos[1]) < CAREER_ENGAGE_M &&
                     fabsf(g_star_pos[i][2] - ground_pos[2]) < 8.0f) { g_star_near = i; break; }
             g_roam_mail = roam && career_on;
-            if (roam && career_on && !shop_ui_is_open(shop_ui)) {   /* messages come while driving about */
+            if (roam && career_on && !shop_ui_is_open(shop_ui) && lot.state == LOT_IDLE) {   /* messages come while driving about */
                 static float since; float dt = shot ? 1.0f / 60.0f : (float)fmin(frame_seconds, .1);
                 g_roam_seconds += dt; since += dt;
                 if (since > 1.0f) {
@@ -10945,14 +10999,45 @@ int main(int argc, char **argv) {
         {
             static int entry_car = -1, was_open;
             int open = shop_ui_is_open(shop_ui) && shop_menu.open && (shop_menu.kind == SHOP_CARLOT || shop_menu.kind == SHOP_GARAGE);
-            if (open && !was_open) { entry_car = g_dbg.sel_car; g_shop_car_committed = entry_car; g_shop_car_chosen = 0; }
+            int current = lot.state == LOT_IDLE ? g_dbg.sel_car : selcar;
+            if (open && !was_open) { entry_car = current; g_shop_car_committed = entry_car; g_shop_car_chosen = 0; }
             if (open) {
-                int f = shop_ui_focus_item(shop_ui);
-                if (f >= 0 && shop_menu.item[f].action == SHOP_DO_CAR && shop_menu.item[f].a != g_dbg.sel_car && g_shop_want_car < 0)
-                    g_shop_want_car = shop_menu.item[f].a;
+                int f = lot.state == LOT_ENTER ? -1 : shop_ui_focus_item(shop_ui);
+                if (f >= 0 && shop_menu.item[f].action == SHOP_DO_CAR && g_shop_want_car < 0) {
+                    int car = shop_menu.item[f].a;
+                    if (car != current) {
+                        if (lot.state != LOT_INSIDE || car != lot.preview) g_shop_want_car = car;
+                        else shop_ui_notice(shop_ui, "Preview unavailable");
+                    }
+                    if (lot.state == LOT_INSIDE) lot.preview = car;  /* no automatic retry every frame */
+                }
             } else if (was_open) {
-                int restore = shop_car_on_close(entry_car, g_shop_car_chosen, g_shop_car_committed, g_dbg.sel_car, g_shop_want_car);
+                int restore = shop_car_on_close(entry_car, g_shop_car_chosen, g_shop_car_committed, current, g_shop_want_car);
                 if (restore >= 0) g_shop_want_car = restore;
+                if (lot.state == LOT_INSIDE) {
+                    lot.target = g_shop_car_chosen ? g_shop_car_committed : entry_car;
+                    lot.state = LOT_RESTORE;
+                    lot_clock = (PhysClock){0};
+                }
+            }
+            if (lot.state == LOT_RESTORE) {
+                int ready = !lot_switched && !g_shop_txn && pending_car < 0 && g_shop_want_car < 0 &&
+                    !g_fit_pending && !car_reload_force &&
+                    !g_dbg.wheel_reload && g_dbg.vinyl_request < 0 && !g_dbg.vinyl_catalog_request &&
+                    g_dbg.body_kit_request < 0 && g_dbg.mod_request_slot < 0;
+                lot_restore(&lot, ready, ncar > 0 ? selcar : -1);
+                if (lot.state == LOT_EXIT) {
+                    shop_menu.wait_for_car = 0;
+                    shop_ui_close(shop_ui);
+                    touch.menu_finger = 0;
+                    if (lot.quit) { menu_reopen = MM_MAIN; lot.state = LOT_IDLE; }
+                } else if (lot.state == LOT_INSIDE) {
+                    /* Restore failed. Keep the entry or purchase, never the preview, as the next exit target. */
+                    entry_car = g_shop_car_committed = lot.target;
+                    g_shop_car_chosen = lot.quit = 0;
+                    open = shop_menu.open = 1;
+                    shop_ui_notice(shop_ui, "Car unavailable. Back retries.");
+                }
             }
             if (!open && was_open) g_shop_car_chosen = 0;
             was_open = open;
@@ -11279,7 +11364,9 @@ int main(int argc, char **argv) {
                 career_look_pending = 1;   /* and, once loaded, what the garage holds for it */
             }
         }
-        if (shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
+        /* Keep the previous label with its car until the next preview is available. */
+        int lot_loading = lot.state == LOT_INSIDE && g_shop_want_car >= 0 && g_shop_want_car != selcar;
+        if (!lot_loading && !lot_busy(&lot, shop_menu.open) && shop_ui_is_open(shop_ui)) {   /* the shop screens: a choice buys and installs */
             g_shop_career = g_customizing ? NULL : &career;
             if (shop_click_pending > 0) {
                 --shop_click_pending;
@@ -11290,10 +11377,20 @@ int main(int argc, char **argv) {
             int pick = shop_ui_update(shop_ui, shot ? 1.0f/60.0f : (float)fmin(frame_seconds, .1), career.money, g_customizing ? NULL : shop_owned, shop_item_fitted);
             if (shop_ui_take_quit(shop_ui)) {   /* "Quit to Main Menu?" OK: the main menu, or the end without one */
                 printf("SHOP: Quit Game confirmed\n");
-                if (menu_opt && !menu_failed) { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
-                else running = 0;
+                pick = -1;
+                if (menu_opt && !menu_failed) {
+                    if (lot.state == LOT_INSIDE) { shop_menu.open = 0; lot.quit = 1; }
+                    else { shop_ui_close(shop_ui); menu_reopen = MM_MAIN; }
+                } else running = 0;
             }
             {   /* Visibility is handled by the shared owner above. */
+            }
+            /* A selection cannot spend money or return the loan before its preview loads. */
+            if (pick >= 0 && lot.state == LOT_INSIDE && shop_menu.item[pick].action == SHOP_DO_CAR &&
+                (lot_switched || ncar <= 0 || shop_menu.item[pick].a != selcar || g_shop_want_car >= 0 || pending_car >= 0)) {
+                if (shop_menu.item[pick].a != selcar) lot.preview = -1;  /* explicit retry */
+                shop_ui_notice(shop_ui, "Car not ready");
+                pick = -1;
             }
             if (pick >= 0 && !g_shop_txn && shop_menu.item[pick].action == SHOP_DO_SPONSOR) {
                 char text[160]; g_sponsor_pick = shop_menu.item[pick].a;
@@ -11332,7 +11429,7 @@ int main(int argc, char **argv) {
                     }
                 }
                 shop_ui_notice(shop_ui, shop_menu.message);
-                if (!shop_menu.open) shop_ui_close(shop_ui);
+                if (!shop_menu.open && !shop_menu.wait_for_car) shop_ui_close(shop_ui);
             }
         }
         {
@@ -11484,7 +11581,7 @@ int main(int argc, char **argv) {
         if (adev) SDL_PauseAudioDevice(adev, pause_frame);
 #endif
         int beam_keys=!pause_frame,driving_keys=!g_dbg.freecam && !pause_frame && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu);
-        driving_keys &= !airport.waiting && !airport.active && !airport_restore;
+        driving_keys &= !airport.waiting && !airport.active && !airport_restore && !lot_busy(&lot, shop_menu.open);
 #ifdef DEBUG_UI
         beam_keys=beam_keys && !dbgui_want_keyboard();
         driving_keys=driving_keys && !(g_devui && dbgui_want_text());
@@ -13053,13 +13150,31 @@ int main(int argc, char **argv) {
             nis_scene_camera_sample(&airport.camera, fmaxf(0, airport.tick - 1 + render_alpha), NULL, &intro_pose);
         }
 
+        int lot_view = lot_playing(&lot);
+        int lot_wait = !lot_view && lot_busy(&lot, shop_menu.open);
+        if (lot_view || lot_wait) frame_policy.hud_blocked = 1;
+        if (lot_view) {
+            int leaving = lot.state == LOT_EXIT;
+            intro_view = 1;
+            nis_scene_camera_sample(&lot.scene.camera[leaving], (float)lot.tick, &lot.scene.anchor, &intro_pose);
+            lot_scene_pose(&lot.scene, leaving, lot.tick, render_player.pos, &render_player.head);
+            render_player.pos[2] = world_ground_z(&scene, render_player.pos[0], render_player.pos[1], lot.scene.anchor.pos[2]);
+            render_player.ride_ready = render_dynamic_body = 0;
+            render_up[0] = render_up[1] = 0; render_up[2] = 1;
+            render_player.steer = 0;
+            memset(render_player.wheel_steer, 0, sizeof render_player.wheel_steer);
+            render_player.wheel_angle = lot.travel / fmaxf(carprof.wheel_r * sim_wheel_scale, .05f);
+            lot_door_sample(&lot.scene.door, lot_cue_open(&lot.scene.cue[leaving], lot.tick));
+        }
+
 #include "car_sounds_frame.h"
 
         /* Inside a shop the car stands in the shop's own interior: the platform scene
            replaces the street, as the original moves the car into the shop. */
         int menu_room = main_menu_is_open(main_menu) && main_menu_screen(main_menu) != MM_SPLASH;
         int showroom = menu_room ? shop_platform_load(&shop_room, dataroot, SHOP_PLATFORM_SHOWROOM)
-                                 : shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
+                                 : (lot_wait || (!lot_view && shop_ui_inside(shop_ui))) &&
+                                   shop_platform_load(&shop_room, dataroot, shop_menu.kind);
         if (pose_snap || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui))
             exhaust_flame_reset(&exhaust_flame);memset(rival_flame,0,sizeof rival_flame);
         if (showroom) {   /* the turntable is level: the slope and the springs of the street outside stay there */
@@ -13101,7 +13216,8 @@ int main(int argc, char **argv) {
             want[1] = render_player.pos[1]-sinf(view_heading)*chase;
             want[2] = render_player.pos[2]+g_dbg.chase_height;
         }
-        int free_active=g_dbg.freecam && race_state!=3 && shotyaw>=1e8f;
+        /* Suspend the free camera while the shot or the showroom owns the view. */
+        int free_active=g_dbg.freecam && !lot_view && !lot_preview && race_state!=3 && shotyaw>=1e8f;
         int cover_view=shop_ui_cover_open(shop_ui);   /* the photographer's view, from the front and low down (CAR-08) */
         int orbit_active=!free_active && (perf_orbit!=0.0f || cover_view) && race_state!=3 && shotyaw>=1e8f;
         if(orbit_active && orbit_was_active && perf_orbit!=0.0f && !pause_frame)orbit_yaw+=perf_orbit;
@@ -13143,7 +13259,7 @@ int main(int argc, char **argv) {
             if(!free_active)for(int c=0;c<3;c++)cam[c]+=(want[c]-cam[c])*k;
             for(int c=0;c<3;c++)camtgt[c]+=(idealtgt[c]-camtgt[c])*k;
         } else {
-            float stiffness=orbit_active || shotyaw<1e8f?1:g_dbg.chase_stiffness;
+            float stiffness=orbit_active || shotyaw<1e8f || (showroom && lot_preview)?1:g_dbg.chase_stiffness;
             if(!free_active)render_camera_ease(cam,camera_want_before,want,stiffness,frame_scale);
             render_camera_ease(camtgt,camera_target_before,idealtgt,stiffness,frame_scale);
         }
@@ -13159,8 +13275,9 @@ int main(int argc, char **argv) {
         CamPose gcam_pose; memset(&gcam_pose,0,sizeof gcam_pose);
         CamCarFrame camera_frame={0};
         if(gcam_on) {
-            if(!gc.cam.started)
+            if(!gc.cam.started || lot_handoff)
                 gamecam_tick(&gc,carpos,vel,heading,g_ride_ready?&g_ride:NULL,car_body_ride,gc_drift,NULL,1);
+            if(lot_handoff) gc.render_before = gc.cam;
             float gup[3]={render_up[0],render_up[1],render_up[2]};
             if(render_player.ride_ready && !sstatic && !capture_policy.freeze_motion)
                 phys_ride_body_up(&render_player.ride,render_player.head,gup);
@@ -13266,7 +13383,7 @@ int main(int argc, char **argv) {
         else if(showroom)cam_projection(arg_cam_projection,(int)(shop_cam_cur.fov*(65536.0f/360.0f)),W,H,GAMECAM_MAIN_VIEW_SCALING,znear,zfar,P);   /* SHOP-12: the shop is drawn in the main view */
         else mat_persp(0.9f, (float)W/H, znear, zfar, P);
         float view_cam[3]={cam[0],cam[1],cam[2]};
-        if(!gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion && !showroom) {
+        if(!lot_view && !gcam_on && !free_active && !orbit_active && race_state==1 && !sstatic && !capture_policy.freeze_motion && !showroom) {
             view_cam[2]+=render_landing;
             look[2]-=render_landing;
         }
@@ -13346,8 +13463,9 @@ int main(int argc, char **argv) {
         mat_lookat(view_cam, look, V);
         mat_mul(P, V, MVP);
         if(world2) {
-            int updates=render_world_prop_updates(&scene,wbatch,nbatch,world_prop_update_mesh);
-            int glows=render_world_prop_updates(&scene,glowbatch,nglow,world_prop_update_mesh);
+            int panels = lot_view ? LOT_PANELS : 0;
+            int updates=render_world_updates(&scene,wbatch,nbatch,world_prop_update_mesh,lot.scene.door.pose,panels);
+            int glows=render_world_updates(&scene,glowbatch,nglow,world_prop_update_mesh,lot.scene.door.pose,panels);
             static int reported=0;
             if((updates<0 || glows<0) && !reported) {
                 fprintf(stderr,"prop rendering: pending panel update failed; will retry\n");reported=1;
@@ -13937,7 +14055,7 @@ int main(int argc, char **argv) {
         pf_mark(PF_WORLD_DRAW);
         /* Low detail uses a cheap square footprint. Medium/High draw actual
            model silhouettes with the current body/wheel transforms below. */
-        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view,MVP,intro_time);
+        g_dbg.drawn += nis_render_draw(&intro_people,&rp,&race_intro,intro_view && !lot_view,MVP,intro_time);
         if (ncar) {
             rhi_cmd_bind_pipeline(cpipe.glass);   /* alpha blend, depth tested, no write */
             rp.p->uUnlit = 1.0f; rp.p->uUseTex = 0.0f; rp.p->uSoft = 0.0f;
@@ -15204,6 +15322,7 @@ int main(int argc, char **argv) {
             int order[SHOP_MAX_SITES], no = 0;
             for (int k = 0; k < SHOP_KINDS; k++) { first[k] = no; for (int i = 0; i < shop_nsites; i++) if (shop_sites[i].kind == k) order[no++] = i; }
             for (int q = 0; q < no; q++) {
+                if (lot_view && order[q] == lot.site) continue;
                 const ShopSite *site = &shop_sites[order[q]];
                 float d = hypotf(site->pos[0]-cam[0], site->pos[1]-cam[1]);
                 if (d > 300.0f) continue;
@@ -15942,14 +16061,15 @@ int main(int argc, char **argv) {
             if (!frame_policy.hud_blocked && !shop_ui_is_open(shop_ui) && !main_menu_is_open(main_menu)) host_hud_draw(&hud_frame, hud, &rp, &quad, &hs, W, H);   /* the shop screens replace the HUD */
         }
         g_dbg.drawn += rear_mirror_draw(&rear_mirror, W, H);
-        if (shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
+        if (!lot_view && !lot_wait && !(lot_arrived && lot_loading) && shop_ui_is_open(shop_ui)) shop_ui_draw(shop_ui, W, H);   /* the authored shop screens, over the HUD */
         if (main_menu_is_open(main_menu)) {   /* the front end; its option screens under the bar and the quit question */
             if (pause_menu_is_open(pause_menu)) pause_menu_draw(pause_menu, W, H);
             main_menu_draw(main_menu, W, H);
         }
         { int tw, th; SDL_GetWindowSize(win, &tw, &th);
           tc_set_window_size(&touch, tw, th);
-          tc_set_frame(&touch, pause_frame || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui), touch.ctx, th > 0 ? (float)tw / th : 1.0f);
+          tc_set_frame(&touch, pause_frame || lot_view || lot_wait || main_menu_is_open(main_menu) ||
+                       shop_ui_is_open(shop_ui), touch.ctx, th > 0 ? (float)tw / th : 1.0f);
           if (touch_draw) tc_draw(&touch, touch_draw, W, H); }
         /* State the in-game shops read, in every build (the developer block below
            republishes it with the rest of its readouts). */
