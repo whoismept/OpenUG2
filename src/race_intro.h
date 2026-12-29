@@ -19,6 +19,7 @@ typedef struct {
     int flash_tail, nflash, flash_tick[RACE_INTRO_FLASHES];
     unsigned char flash_on[RACE_INTRO_FLASHES];
     int slot[RACE_INTRO_CARS]; /* player, then opponents */
+    float travel[RACE_INTRO_CARS], step[RACE_INTRO_CARS]; /* metres per path, for presentation */
     IntroHydTrack hydraulics;
     IntroFxTrack effects;
     NisAnchor anchor;
@@ -51,6 +52,8 @@ void race_intro_start(RaceIntro *ri);
 void race_intro_skip(RaceIntro *ri);
 /* Returns 1 for a tick owned by the scene, including its last tick. */
 int race_intro_step(RaceIntro *ri);
+/* Signed wheel rotation from the path's forward travel. Alpha samples the last fixed step. */
+float race_intro_wheel_angle(const RaceIntro *ri, int slot, float alpha, float radius);
 int race_intro_cinematic(const RaceIntro *ri);
 /* Relinquishing the view is permanent until a new scene starts. */
 int race_intro_retain(RaceIntro *ri, int eligible);

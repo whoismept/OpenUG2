@@ -13038,8 +13038,14 @@ int main(int argc, char **argv) {
         NisFlyoverPose intro_pose;
         if (intro_view) {
             race_intro_present(&race_intro,race_intro.slot[0],intro_time,render_player.pos,&render_player.head);
-            for (int k=0;k<nai;k++)
+            render_player.wheel_angle += race_intro_wheel_angle(&race_intro, race_intro.slot[0],
+                render_alpha, fmaxf(carprof.wheel_r*sim_wheel_scale,.05f));
+            for (int k=0;k<nai && k+1<RACE_INTRO_CARS;k++) {
                 race_intro_present(&race_intro,race_intro.slot[k+1],intro_time,render_ais[k].pos,&render_ais[k].head);
+                float radius=ais[k].tyre_radius>0?ais[k].tyre_radius:opponent_profile.wheel_r;
+                render_ais[k].wheel_angle += race_intro_wheel_angle(&race_intro, race_intro.slot[k+1],
+                    render_alpha, fmaxf(radius*sim_wheel_scale,.05f));
+            }
             render_dynamic_body=0; render_up[0]=render_up[1]=0; render_up[2]=1;
             nis_scene_camera_sample(&race_intro.camera,intro_time,&race_intro.anchor,&intro_pose);
         }
