@@ -1,6 +1,7 @@
 /* rival-sounds-test: the other cars' engines and nitrous in the driving mix, with the player's own files. No device. */
 #include <assert.h>
 #include "../src/audio.c"
+#include "turbo_state.h"
 void music_player_render(struct MusicPlayer *p, int16_t *o, int n) { (void)p; (void)o; (void)n; }   /* no music here */
 static int16_t out[44100];
 static double level(float seconds) {   /* RMS of the mix over this long */
@@ -16,6 +17,7 @@ static void hear(float metres, int nitrous) {
     rival_voice[0].now = r;
 }
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     if (argc < 2) { puts("SKIP: no game data"); return 0; }
     assert(gin_open(argv[1], "240SX", &rival_voice[0].gin) == 2 && !gin_open(argv[1], "NOSUCHCAR", &rival_voice[1].gin));
     assert(audio_load_ginsu_sweeps(argv[1], "SUPRA") == 2);
@@ -37,6 +39,25 @@ int main(int argc, char **argv) {
     Ginsu20State before = g_engine.gin; audio_player_car(0, argv[1], "CELICA");
     assert(g_engine.gin.has_gin_data && g_engine.gin.accel_sweep.samples != before.accel_sweep.samples); level(.2f);
     audio_player_car(0, argv[1], "NOSUCHCAR"); assert(!g_engine.gin.has_gin_data); level(.2f);
+    /* the player's turbo, wind, rain and traffic; an invented device id, never opened: SDL ignores its lock */
+    hear(200, 0); level(2);
+    g_engine.master_volume = .5f; audio_load_ginsu_sweeps(argv[1], "RX7"); level(.5f); double bare = level(1);
+    audio_ambience_load(99, argv[1], "TURBO_MED_0_MB.abk"); assert(ambience && ambience->has_turbo);
+    for (int i = 0; i < AMB_LOOPS; i++) assert(ambience->loop[i].pcm);
+    AudioAmbience air = { .spin = 1 }; audio_ambience_input(99, &air); level(.3f); double blown = level(1);
+    g_engine.master_volume = 0; air.spin = 0; audio_ambience_input(99, &air); level(.5f); assert(level(1) < 2);   /* and nothing with the engine off */
+    air.mps = 20; audio_ambience_input(99, &air); level(.2f); double breeze = level(1);
+    air.mps = 70; audio_ambience_input(99, &air); level(.2f); double storm = level(1);
+    air.mps = 0; air.rain = 1; audio_ambience_input(99, &air); level(.2f); double rain = level(1);
+    air.rain = 0; air.car[0].gain = 1; air.car[0].pitch = 1; audio_ambience_input(99, &air); level(.2f); double pass = level(1);
+    printf("  RX7 %.0f, with its turbo %.0f; wind at 72 km/h %.0f, 252 km/h %.0f; rain %.0f; a car beside %.0f\n", bare, blown, breeze, storm, rain, pass);
+    assert(blown > 1.01 * bare && blown < 1.5 * bare && breeze < .15 * storm && storm < bare && rain > 50 && pass > 200 && pass < bare);
+    audio_ambience_input(99, NULL); level(.2f); assert(level(1) < 2);
+    g_engine.master_volume = .5f; air = (AudioAmbience){ .valve = 1 }; g_engine.target_rpm = 1500; g_engine.load = 0; level(2); double coast = level(.4f);
+    audio_ambience_input(99, &air); double off = level(.4f); printf("  lifting off %.0f, with the valve %.0f\n", coast, off); assert(off > 1.05 * coast);
+    char bank[40]; for (int l = 0; l < 4; l++) for (int k = 0; k < 5; k++) { const float t[] = {.1f, .2f, .3f, .4f, .5f}; turbo_bank_name(bank, sizeof bank, t[k], k == 4, l);
+        audio_ambience_load(99, argv[1], bank); assert(ambience && ambience->has_turbo); }
+    audio_ambience_load(99, argv[1], NULL); assert(ambience && !ambience->has_turbo); ambience_stop(0); assert(!ambience); level(.1f);
     rival_sounds_stop(0); assert(!rival_nitro && !rival_voice[0].gin.has_gin_data); level(.1f);
     puts("rival-sounds-test: ok"); return 0;
 }

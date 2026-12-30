@@ -29,4 +29,26 @@
         r->nitrous = a->nos.active;
     }
     audio_rivals_input(adev, heard, AUDIO_RIVALS, quiet);
+    /* the wind, the rain, passing traffic and the player's own turbo (ENV-SOUND-01) */
+    const DrvCar *own = &g_stage1.drivetrain.car; char turbo[40]; int blown = turbo_fitted(own->torque_secondary, DRV_TORQUE_SAMPLES);
+    float torque = 0; for (int i = 0; i < DRV_TORQUE_SAMPLES; i++) torque = fmaxf(torque, own->torque_primary[i]);
+    turbo_bank_name(turbo, sizeof turbo, torque, shop_cam_is_suv(carname), g_dbg.perf_level[SHOP_PERF_TURBO]);
+    audio_ambience_load(adev, dataroot, blown ? turbo : NULL);
+    static TurboState blower; float load = g_engine.load;
+    AudioAmbience air = { .mps = hypotf(vel[0], vel[1]) * PHYS_TICKRATE, .rain = g_dbg.rain_intensity };
+    air.valve = turbo_step(&blower, blown ? turbo_blow(own->torque_secondary, DRV_TORQUE_SAMPLES, g_engine.target_rpm, own->idle_rpm, own->max_rpm, load) : 0,
+        load, (float)fmin(frame_seconds, .1)) && blown;
+    air.spin = blower.spin;
+    float close[2] = { 0, 0 };
+    for (int k = 0; !quiet && !world.city.race.active && k < nai; k++) {
+        if (ai_traffic_is_racer(k) || !traffic_routes[k].present) continue;
+        const AiCar *a = &render_ais[k];
+        float dx = a->pos[0] - render_player.pos[0], dy = a->pos[1] - render_player.pos[1], far = hypotf(dx, dy);
+        float gain = engine_voice_gain(far) * fminf(1, .3f + fabsf(a->spd) * PHYS_TICKRATE / 20);
+        float pitch = engine_voice_doppler(-(dx * (a->vel[0] - vel[0]) + dy * (a->vel[1] - vel[1])) * PHYS_TICKRATE / fmaxf(1, far));
+        int at = gain > close[0] ? 0 : gain > close[1] ? 1 : -1;
+        if (at == 0) { close[1] = close[0]; air.car[1].gain = air.car[0].gain; air.car[1].pitch = air.car[0].pitch; }
+        if (at >= 0) { close[at] = gain; air.car[at].gain = gain; air.car[at].pitch = pitch; }
+    }
+    audio_ambience_input(adev, quiet ? NULL : &air);
 }

@@ -55,6 +55,13 @@ choices. No original-program tables, disassembly or program structure are
 included. No third-party code or new library dependency is introduced; SDL2
 is already used by upstream.
 
+## Cars and surroundings
+
+`src/engine_voice.h` picks a car's engine recording, `src/rival_sounds_host.h` plays the other cars' engines and nitrous by
+distance, `src/ambience_host.h` the turbo, wind, rain and traffic; the game feeds them once a frame from
+`src/rival_sounds_frame.h`. Sources and choices: PROVENANCE ENG-SOUND-01 and ENV-SOUND-01. `make engine-voice-test
+turbo-state-test rival-sounds-test DATA=...` prints and checks the levels without an audio device.
+
 Synthetic checks, requiring no game files:
 
 ```

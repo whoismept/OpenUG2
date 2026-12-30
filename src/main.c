@@ -81,6 +81,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "shop_performance.h"
 #include "rival_engine.h"
 #include "engine_voice.h"
+#include "turbo_state.h"
 #include "nitrous.h"
 #include "drag_steer.h"
 #include "finish_roll.h"

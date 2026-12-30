@@ -88,8 +88,10 @@ void audio_race_start(SDL_AudioDeviceID device, const char *root) {
 }
 
 static void rival_sounds_stop(SDL_AudioDeviceID device);
+static void ambience_stop(SDL_AudioDeviceID device);
 void audio_race_stop(void) {
     rival_sounds_stop(car_audio_device);
+    ambience_stop(car_audio_device);
     car_audio_stop();
     if (!race_device) return;
     SDL_LockAudioDevice(race_device);
@@ -293,12 +295,8 @@ void audio_set_music(SDL_AudioDeviceID device, MusicPlayer *music)
 static unsigned g_rng = 22222;
 static float frand(void) { g_rng = g_rng*1664525u + 1013904223u; return (int)(g_rng>>9)/4194304.0f - 1.0f; }
 
-/* auxiliary acoustics (audio-thread state): turbo whine, blow-off valve,
- * overrun exhaust pops */
+/* auxiliary acoustics (audio-thread state): overrun exhaust pops */
 typedef struct {
-    float turbo_phase;
-    float hiload;            /* recent-max load, ~150ms decay */
-    float bov_env, bov_hp;   /* blow-off hiss envelope + highpass state */
     float pop_env, pop_lp;   /* backfire envelope + lowpass (thump) state */
     float pop_timer;
 } AuxAudio;
@@ -662,6 +660,7 @@ static float gin_sample(Ginsu20State *g, float rpm, float load, float pitch) {
     return eng * 0.55f;   /* sweeps are recorded near full scale */
 }
 #include "rival_sounds_host.h"
+#include "ambience_host.h"
 
 static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     if (engine_paused) { memset(stream, 0, (size_t)len); return; }
@@ -748,25 +747,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         /* --- auxiliary acoustics, layered over any engine mode --- */
         {
             AuxAudio *x = &g_aux;
-            float rf = e->current_rpm / ENG_REDLINE_RPM;
             float anz = frand();
-            /* turbo whine: pitch and volume follow load * rpm */
-            float tv = e->current_load * rf; if (tv > 1.0f) tv = 1.0f;
-            x->turbo_phase += (1200.0f * (1.0f + 1.5f*rf)) / 44100.0f;
-            if (x->turbo_phase >= 1.0f) x->turbo_phase -= 1.0f;
-            eng += (sinf(6.2831853f*x->turbo_phase)*0.8f + anz*0.2f)
-                 * tv * 0.045f * master;
-            /* blow-off valve: boost vented on a sharp lift-off (load falls
-               from >0.7 to <0.15 within the ~150ms hiload memory) */
-            x->hiload -= 4.5f / 44100.0f;
-            if (e->current_load > x->hiload) x->hiload = e->current_load;
-            if (x->hiload > 0.7f && e->current_load < 0.15f && rf > 0.3f &&
-                x->bov_env < 0.01f) { x->bov_env = 0.9f; x->hiload = 0.0f; }
-            if (x->bov_env > 0.002f) {
-                x->bov_hp += (anz - x->bov_hp) * 0.45f;   /* hissy top end */
-                eng += (anz - x->bov_hp) * x->bov_env * 0.5f * master;
-                x->bov_env *= 0.99975f;                   /* ~250ms tail */
-            }
             /* overrun pops: high rpm + closed throttle, irregular intervals */
             if (e->current_rpm > 4000.0f && e->current_load < 0.05f) {
                 x->pop_timer -= 1.0f / 44100.0f;
@@ -802,6 +783,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     }
     car_audio_render(out, n, vol * vol_sfx);
     rival_nitro_render(out, n, vol * vol_sfx);
+    ambience_render(out, n, vol * vol_sfx, vol * vol_eng * master);
 #ifdef AUDIO_RACE_SOUNDS
     sfg_render(race_sounds, &effects, out, n);
 #endif

@@ -158,6 +158,12 @@ typedef struct AudioRival { float rpm, load, gain, pitch; int nitrous; } AudioRi
 void audio_rival_car(SDL_AudioDeviceID device, const char *dataroot, int voice, const char *carname);
 void audio_rivals_input(SDL_AudioDeviceID device, const AudioRival *cars, int count, int blocked);
 
+/* Around the car: `mps` its speed for the wind, `rain` 0..1, the two nearest cars of the traffic, and the turbo's `spin`
+ * with `valve` for the tick it blows off. NULL input is silence. `turbo` names the file, NULL without a turbo. */
+typedef struct AudioAmbience { float mps, rain, spin; int valve; struct { float gain, pitch; } car[2]; } AudioAmbience;
+void audio_ambience_load(SDL_AudioDeviceID device, const char *dataroot, const char *turbo);
+void audio_ambience_input(SDL_AudioDeviceID device, const AudioAmbience *now);
+
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
