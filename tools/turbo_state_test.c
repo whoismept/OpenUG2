@@ -19,5 +19,11 @@ int main(void) {
     for (int i = 0; i < 10; i++) off += turbo_step(&t, 1, 1, 1 / 60.f);
     for (int i = 0; i < 60; i++) off += turbo_step(&t, 0, 0, 1 / 60.f);
     assert(off == 1);                                                          /* a short stab does not fill the pipe */
+    assert(turbo_reading(0, 0, 1, 1) == -5 && turbo_reading(0, 0, 0, 1) == -9 && turbo_reading(0, 0, 0, 0) == -5);
+    assert(turbo_reading(1, 0, 1, 1) == 15 && turbo_reading(1, 3, 1, 1) == 30 && turbo_reading(2, 9, 1, 1) == 30);
+    assert(turbo_dial_degrees(0) == -75 && turbo_dial_degrees(30) == 15 && turbo_dial_degrees(-30) == -165 && turbo_dial_degrees(99) == 45);
+    /* the ticks measured in the drag gauge's art, from its needle's centre: degrees below level, that is 90 less from up */
+    const float tick[][2] = {{0, 36.6f}, {10, 25.5f}, {20, 15.2f}, {30, 5.5f}};
+    for (int i = 0; i < 4; i++) assert(fabsf(turbo_drag_degrees(tick[i][0]) - 90 - tick[i][1]) < .8f);
     puts("turbo-state-test: ok"); return 0;
 }

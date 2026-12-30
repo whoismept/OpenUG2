@@ -2896,6 +2896,7 @@ static float source_peak_kw(const N2PhysicsAttr *a,int level) {
 }
 
 static const char *g_place; static int g_place_serial;   /* the neighbourhood last driven into */
+static int g_turbo_fitted; static float g_turbo_reading=-5;   /* the player's turbo (rival_sounds_frame.h) */
 static float g_shake_vmax=GAMECAM_SHAKE_VMAX;
 static void publish_performance_source(const N2PhysicsAttr *a,const unsigned char *data,long len,const char *name) {
     {   /* the camera shakes by how near the car is to its own top speed; an upgrade that lifts the limiter leaves that alone */
@@ -15744,11 +15745,9 @@ int main(int argc, char **argv) {
             hs.clock_ms = (double)SDL_GetTicks();
             if (nitro_active && !hud_prev_nitro) hud_nos_glow_event(hud, hs.clock_ms);
             hud_prev_nitro = nitro_active;
-            /* Legacy nitrous is a granted boost with no purchasable tank.
-               Turbo packages change the secondary torque curve, but there is
-               no pressure model to drive a boost dial. */
+            /* Legacy nitrous is a granted boost with no purchasable tank. */
             hs.have_nos = !stage1_active && race_nos_allowed;
-            hs.have_turbo = 0;
+            hs.have_turbo = (unsigned char)(g_turbo_fitted != 0);
             if (hud_fitted_set) {     /* developer override, display only */
                 hs.have_nos = (unsigned char)(hud_fitted_nos && race_nos_allowed);
                 hs.have_turbo = (unsigned char)hud_fitted_turbo;
@@ -15757,7 +15756,7 @@ int main(int argc, char **argv) {
                 hs.have_nos = race_nos_allowed; hs.have_nitro_tank = race_nos_allowed; hs.nitro_tank = nitrous_level(&g_nitrous);
             } else
             hs.have_nitro_tank = 0;   /* no capacity/depletion system exists */
-            hs.have_boost = 0;        /* no turbo pressure anywhere in src/ */
+            hs.have_boost = hs.have_turbo; hs.boost = g_turbo_reading;
             hs.have_money = (unsigned char)career_on;   /* career.h bank balance */
             hs.money = (long)(career.money > LONG_MAX ? LONG_MAX : career.money);
 

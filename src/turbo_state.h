@@ -29,4 +29,15 @@ static inline int turbo_step(TurboState *t, float blow, float throttle, float dt
     if (t->spin < .1f) t->armed = 0;
     return 0;
 }
+
+/* What the dial reads, in its own units. Choices: the stock turbo blows 15 at its best and each upgrade level 5 more, up to where
+ * the red begins; a shut throttle pulls the needle a little below zero, more so at speed, as two captures of the original show. */
+static inline float turbo_reading(float spin, int level, float throttle, float rpm_share) {
+    float idle = -5 - 4 * (1 - fmaxf(0, fminf(1, throttle))) * fmaxf(0, fminf(1, rpm_share));
+    return idle + fmaxf(0, fminf(1, spin)) * (15 + 5 * (float)(level < 0 ? 0 : level > 3 ? 3 : level) - idle);
+}
+/* Where the needle points, clockwise from up in degrees, from the printed scales: on the round dial 0 lies at -75 and ten units
+ * are 30 degrees; on the arc of the drag gauge 0 lies at 126.2 and ten units are 10.3 back. */
+static inline float turbo_dial_degrees(float reading) { return -75 + 3 * fmaxf(-30, fminf(40, reading)); }
+static inline float turbo_drag_degrees(float reading) { return 126.2f - 1.03f * fmaxf(-6, fminf(33, reading)); }
 #endif

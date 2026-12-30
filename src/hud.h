@@ -43,7 +43,7 @@ typedef struct {
     unsigned char have_boost;
     unsigned char have_money;
     float nitro_tank;         /* 0..1, meaningful only if have_nitro_tank */
-    float boost;              /* 0..1, meaningful only if have_boost */
+    float boost;              /* on the dial's own scale, -30..40; meaningful only if have_boost */
     long  money;              /* meaningful only if have_money */
 
     /* --- world placement --- */

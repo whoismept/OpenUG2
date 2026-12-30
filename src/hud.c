@@ -11,6 +11,7 @@
 #include "race_standings.h"
 #include "hud_kern.h"
 #include "hud_words.h"
+#include "turbo_state.h"
 #include "race.h"
 #include "map_bake.h"
 #include "tex_override.h"
@@ -79,7 +80,7 @@ struct Hud {
  UgFngPackage motion; int shift_node; const UgScript *shift_script, *style_script[2],*style_exit[2],*end_script,*place_script,*light_script[HUD_LIGHT_COUNT]; int place_node,place_seen; double place_start; int lap_nodes[2],split_node,outrun_node; const UgScript *outrun_script; struct {int seen;double start;} said[3]; double style_start,end_start,light_start; int end_shown,light_shown;   /* the texts' own animations */
  double style_until; StyleConfig style_config; StyleRace style_race;
  int drift_angle_left,drift_angle_right,drift_angle_compact;
- int drift_turbo_fill,drift_turbo_lines,drift_turbo_red[2];
+ int turbo_fill,turbo_lines,turbo_red[2],turbo_needle;
  char *data_root;
  int race_map_event;
  Texture race_map;
@@ -379,8 +380,8 @@ static int fit_eligible(Hud*h,int i){
  if(n->kind!=HA_KIND_IMAGE)return 0;
  if(race_image(h,i)||drag_gauge(h,i))return 1;
  if(i==h->drift_angle_left||i==h->drift_angle_right||i==h->drift_angle_compact||
-    i==h->drift_turbo_fill||i==h->drift_turbo_lines||
-    i==h->drift_turbo_red[0]||i==h->drift_turbo_red[1])return 1;
+    i==h->turbo_fill||i==h->turbo_lines||
+    i==h->turbo_red[0]||i==h->turbo_red[1]||i==h->turbo_needle)return 1;
  const char*r=resource_name(h,(HaNode*)n);
  if(i==h->needle||i==h->mapnode||i==h->masknode||i==h->north||i==h->player||descendant(h,i,h->border))return 1;
  if(i==h->bank_backing||i==h->widget_backing||i==h->widget_dpad||i==h->widget_highlight||i==h->widget_centre||i==h->widget_mail||i==h->nos_backing||i==h->nos_alpha||i==h->shift_icon||i==h->glow_node)return 1;
@@ -513,7 +514,7 @@ static void release_layout(Hud*h){
  free(h->group_cx);h->group_cx=NULL;ha_free(&h->package);h->skin_cache_count=0;
  h->speed=h->gear=h->needle=h->unit=h->mapnode=h->masknode=h->north=h->player=h->border=h->gauge_root=-1;
  h->drift_angle_left=h->drift_angle_right=h->drift_angle_compact=-1;
- h->drift_turbo_fill=h->drift_turbo_lines=h->drift_turbo_red[0]=h->drift_turbo_red[1]=-1;
+ h->turbo_fill=h->turbo_lines=h->turbo_red[0]=h->turbo_red[1]=h->turbo_needle=-1;
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=-1;
  h->shift_phase=(HaShiftPhase){0};h->glow_active=0;h->layout_ready=0;
  ug_fng_free(&h->motion);memset(&h->motion,0,sizeof h->motion);
@@ -557,14 +558,14 @@ static int load_layout(Hud*h,int mode){
  resolve_amendment_targets(h);
  /* Drag's NOS targets belong to a separate group. */
  if(mode==2){h->shift_icon=node_key(h,0x25cf2f74,HA_KIND_IMAGE);h->nos_backing=node_resource(h,"Drag_NOS_Backing.tga");h->nos_alpha=node_key(h,0x11495cd6,HA_KIND_IMAGE);}
+ /* The boost dial, the same names in every package. */
+ h->turbo_fill=node_key(h,0x6d5fe871,HA_KIND_IMAGE);h->turbo_lines=node_key(h,0x19c99185,HA_KIND_IMAGE);
+ h->turbo_needle=node_key(h,0x6d5ece44,HA_KIND_IMAGE);
+ h->turbo_red[0]=node_key(h,0x1a33cbb5,HA_KIND_IMAGE);h->turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  if(mode==3){
   h->drift_angle_left=node_resource(h,"Drift_Angle_Backing1.tga");
   h->drift_angle_right=node_resource(h,"Drift_Angle_Backing2.tga");
   h->drift_angle_compact=node_resource(h,"Drift_Angle_Backing3.tga");
-  h->drift_turbo_fill=node_resource(h,"3rdperson_Turbofill.tga");
-  h->drift_turbo_lines=node_resource(h,"3rdperson_Turbolines.tga");
-  h->drift_turbo_red[0]=node_key(h,0x1a33cbb5,HA_KIND_IMAGE);
-  h->drift_turbo_red[1]=node_key(h,0x1a33cbb6,HA_KIND_IMAGE);
  }
  for(int k=0;k<HR_FIELD_COUNT;k++)h->race_nodes[k]=mode?node_key(h,hud_race_field_key(kind,k),HA_KIND_TEXT):-1;
  for(int k=0;k<RACE_BOARD_ROWS;k++){   /* one object per row, their names numbered 1 to 4 */
@@ -653,8 +654,10 @@ static Texture image_texture(Hud*h,int i,int skin,int scale,int*owned){
  const char *resource=resource_name(h,h->package.nodes+i);
  const char *family=NULL;
  char rpm_lines[32];
- if(i==h->drift_turbo_fill)family="3RDPERSON_TURBOFILL";
- else if(i==h->drift_turbo_lines)family="3RDPERSON_TURBOLINES";
+ if(h->layout_mode==2&&(i==h->turbo_fill||i==h->turbo_lines||i==h->turbo_needle))return node_texture(h,i);   /* the drag gauge has one look */
+ if(i==h->turbo_fill)family="3RDPERSON_TURBOFILL";
+ else if(i==h->turbo_lines)family="3RDPERSON_TURBOLINES";
+ else if(i==h->turbo_needle)family="3RDPERSON_TURBODIAL";
  else if(h->layout_mode!=2&&descendant(h,i,h->gauge_root)&&(i==h->needle||skin_resource(resource))){
   if(i==h->needle)family="3RDPERSON_RPMDIAL";
   else if(!strcmp(resource,"Tach_Fill.tga"))family="TACH_FILL";
@@ -985,9 +988,9 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  int scale=ha_scale(s->rpm_maximum),skin=ha_skin(s->skin_index);
  Texture turbo_fill={0},turbo_lines={0};
  int own_fill=0,own_lines=0;
- if(!s->hide_gauge&&s->have_turbo&&h->drift_turbo_fill>=0&&h->drift_turbo_lines>=0){
-  turbo_fill=image_texture(h,h->drift_turbo_fill,skin,scale,&own_fill);
-  turbo_lines=image_texture(h,h->drift_turbo_lines,skin,scale,&own_lines);
+ if(!s->hide_gauge&&s->have_turbo&&h->turbo_fill>=0&&h->turbo_lines>=0){
+  turbo_fill=image_texture(h,h->turbo_fill,skin,scale,&own_fill);
+  turbo_lines=image_texture(h,h->turbo_lines,skin,scale,&own_lines);
  }
  int turbo_visible=turbo_fill.id.id&&turbo_lines.id.id;
  int compact_angle=!turbo_visible&&node_texture(h,h->drift_angle_compact).id.id;
@@ -1035,9 +1038,9 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  int heat=!s->hide_gauge&&h->layout_mode==2&&s->have_rpm&&isfinite(s->engine_heat)&&r&&!strcmp(r,"Drag_HEAT_Fill.tga");
  int drift_angle=!s->hide_gauge&&(compact_angle?i==h->drift_angle_compact:
                  (i==h->drift_angle_left||i==h->drift_angle_right));
- int drift_turbo=turbo_visible&&(i==h->drift_turbo_fill||i==h->drift_turbo_lines||
-                  i==h->drift_turbo_red[0]||i==h->drift_turbo_red[1]);
- int extra=heat||drift_angle||drift_turbo||(bank>0&&i==h->bank_backing)||(wid.backing&&i==h->widget_backing)||(wid.dpad&&i==h->widget_dpad)||(wid.centre&&i==h->widget_centre)||(wid.mail&&i==h->widget_mail)||(wid.highlight_right&&i==h->widget_highlight)||(nos>=1&&i==h->nos_backing)||(nos==2&&i==h->nos_alpha)||(shift&&i==h->shift_icon)||(glow_on&&i==h->glow_node);
+ int turbo=turbo_visible&&(i==h->turbo_fill||i==h->turbo_lines||
+                  i==h->turbo_red[0]||i==h->turbo_red[1]||(i==h->turbo_needle&&s->have_boost));
+ int extra=heat||drift_angle||turbo||(bank>0&&i==h->bank_backing)||(wid.backing&&i==h->widget_backing)||(wid.dpad&&i==h->widget_dpad)||(wid.centre&&i==h->widget_centre)||(wid.mail&&i==h->widget_mail)||(wid.highlight_right&&i==h->widget_highlight)||(nos>=1&&i==h->nos_backing)||(nos==2&&i==h->nos_alpha)||(shift&&i==h->shift_icon)||(glow_on&&i==h->glow_node);
  int row=board?board_row(h,i):-1,race=s->racing&&race_image(h,i);if(row>=board)row=-1;
  if(race&&r&&((s->hide_laps&&!strcmp(r,"3rdperson_BoxLaps.tga"))||(s->hide_position&&!strcmp(r,"3rdperson_BoxCorner.tga"))))race=0;
  if(!gauge&&!map&&!extra&&!race&&row<0)continue;
@@ -1056,14 +1059,18 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  if(i==h->widget_centre){float full[4]={0,0,1,1},rect[]={-n->size[0]/2,-n->size[1]/2,n->size[0]/2,n->size[1]/2};quad(h,i,rect,full,h->centre_texture,0,w,height,0,0,NULL,0);continue;}
  int roads=i==h->mapnode,owned=0;
  Texture t;
- if(i==h->drift_turbo_fill)t=turbo_fill;
- else if(i==h->drift_turbo_lines)t=turbo_lines;
+ if(i==h->turbo_fill)t=turbo_fill;
+ else if(i==h->turbo_lines)t=turbo_lines;
  else if(roads&&authored_map)t=h->race_map;
  else if(roads&&city_map)t=h->city_map;
  else t=image_texture(h,i,skin,scale,&owned);
  float angle=0;
  if(i==h->needle)
   angle=h->layout_mode==2?hud_race_drag_angle(n,s->rpm):(float)(ha_rpm_angle(s->rpm,s->rpm_maximum,0)*M_PI/180);
+ if(i==h->turbo_needle){   /* the reading's place on the scale, less the pose it is authored in; the round dial's needle is drawn tip down */
+  double authored=2*atan2(n->quaternion[2],n->quaternion[3]);
+  angle=(float)((h->layout_mode==2?turbo_drag_degrees(s->boost):turbo_dial_degrees(s->boost)+180)*M_PI/180-authored);
+ }
  if(i==h->north)angle=(float)-heading;
  if(i==h->player)angle=(float)car_turn;
  if(roads){
