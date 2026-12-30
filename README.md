@@ -9,7 +9,7 @@ folder containing `CARS`, `TRACKS`, and `GLOBAL`.
 
 ## Get started
 
-**Download a preview** from [GitHub Releases](https://github.com/whoismept/OpenUG2/releases).
+**Download** the latest version from [GitHub Releases](https://github.com/whoismept/OpenUG2/releases).
 The [desktop setup guide](docs/TEST_BUILDS.md) covers Windows, Linux, and macOS.
 
 **Build from source** with the [build dependencies](docs/PLAYING.md#build-from-source)

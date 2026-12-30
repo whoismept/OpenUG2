@@ -4264,6 +4264,9 @@ static void pause_menu_say_where(PauseMenu *pm, int racing, int decided, int qui
     pause_menu_set_context(pm, &pc);
 }
 
+#ifndef OPENUG2_VERSION   /* a release names itself: make OPENUG2_VERSION=v0.1.0 (docs/RELEASING.md) */
+#define OPENUG2_VERSION "development"
+#endif
 int main(int argc, char **argv) {
     N2_IOS_STARTUP_OR_FAIL(&argc, &argv)
     N2_ANDROID_STARTUP_OR_FAIL(&argc, &argv)
@@ -4918,6 +4921,7 @@ int main(int argc, char **argv) {
             }
             world2_heading_set = 1;
         }
+        else if (!strcmp(argv[i], "--version")) { printf("OpenUG2 %s\n", OPENUG2_VERSION); return 0; }
         else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             printf("Usage: nfsu2 [DATA_DIR | --path DATA_DIR] [options]\n"
                    "DATA_DIR is your NFSU2 data folder (contains TRACKS/, CARS/, GLOBAL/).\n"

@@ -2,6 +2,7 @@
 """Bundle a single-architecture macOS test binary and its private dylibs."""
 import argparse
 from collections import deque
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -139,7 +140,7 @@ def package(binary, output, readme, revision=None, extra_libraries=()):
         shutil.copy2(project / 'LICENSE', bundle / 'LICENSE')
         shutil.copy2(project / 'third_party/imgui/LICENSE.txt', bundle / 'licenses/imgui.LICENSE.txt')
         shutil.copy2(readme, bundle / 'README.md')
-        (bundle / 'BUILD.txt').write_text(f'OpenUG2 macOS test build\nRevision: {revision}\nArchitecture: {arch}\n', encoding='utf-8')
+        (bundle / 'BUILD.txt').write_text(f'OpenUG2 macOS build\nVersion: {os.environ.get("OPENUG2_VERSION", "development")}\nRevision: {revision}\nArchitecture: {arch}\n', encoding='utf-8')
         for source, target in copies.items():
             for old, dependency in graph[source].items():
                 new = '@loader_path/' + ('lib/' if source == binary else '') + dependency.name

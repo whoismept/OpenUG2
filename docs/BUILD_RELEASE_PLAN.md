@@ -1,12 +1,8 @@
 # Six-platform build and release implementation plan
 
-> **Status: planned, inactive.** Repository Actions are disabled. Workflow
-> references are archived under `.github/workflows-disabled/`, outside the
-> executable workflow directory. This document does not enable builds or releases.
->
-> **For agentic workers:** Use `superpowers:executing-plans` when implementation
-> is explicitly requested. Do not restore workflows or enable Actions from this
-> plan alone. Preserve unrelated working-tree changes and work on `development`.
+> **Status, 30 December 2026:** superseded for releases by [RELEASING.md](RELEASING.md), which covers all six targets and starts only
+> from `main`. What stays open here is the acceptance on real devices. The workflows of the earlier previews remain archived under
+> `.github/workflows-disabled/`.
 
 **Goal:** Eventually produce downloadable OpenUG2 test packages for six native
 OS/CPU targets, then promote verified packages to stable releases.

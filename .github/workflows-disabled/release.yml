@@ -1,0 +1,165 @@
+# A release for every update of main that changes the game. How it works, and what to do when it fails: docs/RELEASING.md.
+# The steps live in tools/release.py and tools/release_build.sh, so this file rarely has to change.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:            # one at a time: the next one counts on from this one's version
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'whoismept/OpenUG2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the release tools
+        run: python3 -m unittest discover -s tools -p 'release_test.py'
+      - name: Choose the version and write its notes
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/release.py plan --out release-notes
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: release-notes
+          path: release-notes/
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:22.04       # glibc 2.35: runs on this and everything newer, whatever the runner is
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPENUG2_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Install git before the checkout
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: bash tools/release_build.sh deps
+      - run: bash tools/release_build.sh build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: build/OpenUG2-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      OPENUG2_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash tools/release_build.sh deps
+      - run: bash tools/release_build.sh build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-macos-${{ matrix.arch }}
+          path: build/OpenUG2-macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    strategy:
+      fail-fast: false            # ARM64 has not been tried yet and must not stop x86-64
+      matrix:
+        include:
+          - { runner: windows-latest, msystem: UCRT64, arch: x86_64, prefix: mingw-w64-ucrt-x86_64, compiler: gcc, experimental: false }
+          - { runner: windows-11-arm, msystem: CLANGARM64, arch: arm64, prefix: mingw-w64-clang-aarch64, compiler: toolchain, experimental: true }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      OPENUG2_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: true
+          install: >-
+            make git vim perl zip unzip
+            ${{ matrix.prefix }}-${{ matrix.compiler }}
+            ${{ matrix.prefix }}-pkgconf
+            ${{ matrix.prefix }}-SDL2
+            ${{ matrix.prefix }}-glew
+            ${{ matrix.prefix }}-libpng
+            ${{ matrix.prefix }}-openssl
+            ${{ matrix.prefix }}-zlib
+      - run: bash tools/release_build.sh build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-windows-${{ matrix.arch }}
+          path: build/OpenUG2-windows-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:                        # the only job that may write, and it builds and runs nothing
+    needs: [plan, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: downloaded
+      - name: Check the packages and publish them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python3 tools/release.py publish --notes downloaded/release-notes/notes.md \
+            --version "$VERSION" --packages downloaded

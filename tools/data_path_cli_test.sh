@@ -38,6 +38,8 @@ for file in L4RA.BUN STREAML4RA.BUN; do
         *) echo "missing startup file diagnostic: $file" >&2; exit 1 ;;
     esac
 done
+output=$("$exe" --version 2>&1) || { echo '--version failed' >&2; exit 1; }
+case $output in "OpenUG2 ${OPENUG2_VERSION:-}"*) ;; *) echo "wrong version: $output" >&2; exit 1 ;; esac
 for flag in --help -h; do
     code=0
     output=$("$exe" "$flag" 2>&1) || code=$?

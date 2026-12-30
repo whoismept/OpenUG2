@@ -17,6 +17,10 @@ CFLAGS  ?= -O2 -std=c99 -Wall -Wextra
 CFLAGS  += -Wno-unused-function
 # M_PI and scandir/alphasort are not declared by glibc under strict -std=c99.
 override CFLAGS += -D_DEFAULT_SOURCE
+# A release's own name, told by --version. Only a clean build is sure to carry it.
+ifdef OPENUG2_VERSION
+override CFLAGS += -DOPENUG2_VERSION='"$(OPENUG2_VERSION)"'
+endif
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS   := $(shell sdl2-config --libs)
 DATA    ?= .
