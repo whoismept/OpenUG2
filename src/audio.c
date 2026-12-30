@@ -12,6 +12,7 @@
 #include "sfx_fe.h"
 #include "gui_nav.h"
 #include <string.h>
+#include "engine_voice.h"
 #include "car_sounds_host.h"
 
 typedef struct { void (*fill)(void *, int16_t *, int); void *user; } AudioCallbackSlot;
@@ -86,7 +87,9 @@ void audio_race_start(SDL_AudioDeviceID device, const char *root) {
     SDL_UnlockAudioDevice(device);
 }
 
+static void rival_sounds_stop(SDL_AudioDeviceID device);
 void audio_race_stop(void) {
+    rival_sounds_stop(car_audio_device);
     car_audio_stop();
     if (!race_device) return;
     SDL_LockAudioDevice(race_device);
@@ -472,35 +475,30 @@ static float gin_pos_at(const GinsuSweep *s, float rpm) {
            ((float)s->rpm_pos[i+1] - (float)s->rpm_pos[i]);
 }
 
-int audio_load_ginsu_sweeps(const char *dataroot, const char *carname) {
-    Ginsu20State *g = &g_engine.gin;
+static void gin_close(Ginsu20State *g) {
     if (g->has_gin_data) {
         free_sweep(&g->accel_sweep);
         if (!g->decel_is_alias) free_sweep(&g->decel_sweep);
-        memset(g, 0, sizeof *g);
     }
-    char dirp[512], up_car[64], up_f[256];
+    memset(g, 0, sizeof *g);
+}
+/* A car's recordings on and off the throttle; of several the shortest name. Returns how many, 0 for none. */
+static int gin_open(const char *dataroot, const char *carname, Ginsu20State *g) {
+    char dirp[512];
+    memset(g, 0, sizeof *g);
     snprintf(dirp, sizeof dirp, "%s/SOUND/ENGINE", dataroot);
-    size_t cl = strlen(carname);
-    if (cl >= sizeof up_car) return 0;
-    for (size_t i = 0; i <= cl; i++) up_car[i] = (char)toupper((unsigned char)carname[i]);
     DIR *dir = opendir(dirp);
     if (!dir) return 0;
     char best[2][256] = { "", "" };            /* [0]=accel, [1]=decel */
     struct dirent *e;
-    while ((e = readdir(dir))) {
-        size_t fl = strlen(e->d_name);
-        if (fl < 5 || fl >= sizeof up_f) continue;
-        for (size_t i = 0; i <= fl; i++) up_f[i] = (char)toupper((unsigned char)e->d_name[i]);
-        if (strncmp(up_f, "GIN_", 4) != 0 || strcmp(up_f + fl - 4, ".GIN") != 0) continue;
-        if (!strstr(up_f, up_car)) continue;
-        int dcl = strstr(up_f, "DCL") || strstr(up_f, "DECEL") ? 1 : 0;
-        if (!best[dcl][0] || strlen(e->d_name) < strlen(best[dcl]))
-            snprintf(best[dcl], sizeof best[dcl], "%s", e->d_name);
-    }
+    while ((e = readdir(dir)))
+        for (int dcl = 0; dcl < 2; dcl++)
+            if (strlen(e->d_name) < sizeof best[0] && engine_voice_match(carname, e->d_name, dcl) &&
+                (!best[dcl][0] || strlen(e->d_name) < strlen(best[dcl])))
+                snprintf(best[dcl], sizeof best[dcl], "%s", e->d_name);
     closedir(dir);
     if (!best[0][0]) return 0;
-    char path[768];
+    char path[800];
     snprintf(path, sizeof path, "%s/%s", dirp, best[0]);
     if (!gin_load(path, &g->accel_sweep)) return 0;
     int n = 1;
@@ -518,6 +516,20 @@ int audio_load_ginsu_sweeps(const char *dataroot, const char *carname) {
     }
     g->has_gin_data = 1;
     return n;
+}
+int audio_load_ginsu_sweeps(const char *dataroot, const char *carname) {
+    gin_close(&g_engine.gin);
+    return gin_open(dataroot, carname, &g_engine.gin);
+}
+void audio_player_car(SDL_AudioDeviceID device, const char *dataroot, const char *carname) {
+    Ginsu20State fresh;
+    int n = gin_open(dataroot, carname, &fresh);
+    if (device) SDL_LockAudioDevice(device);
+    Ginsu20State old = g_engine.gin;
+    g_engine.gin = fresh;
+    if (!n) audio_load_engine_bank(dataroot, audio_bank_for_car(carname));
+    if (device) SDL_UnlockAudioDevice(device);
+    gin_close(&old);
 }
 
 #define ENG_NBANKS 41   /* SOUND/ENGINE/CAR_00..CAR_40 in the retail data */
@@ -592,6 +604,65 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     return g_engine.sample_mode ? loaded : 0;
 }
 
+/* One sample of an engine turning at `rpm` under `load` 0..1; `pitch` shifts it as a passing car's. */
+static float gin_sample(Ginsu20State *g, float rpm, float load, float pitch) {
+    float eng = 0;
+    /* native Gnsu20 path: loop the cycle-aligned grain matching the
+       current rpm, pitch-corrected by the grain's recorded rpm.
+       When rpm moves >6% off the playing grain, a secondary cursor
+       sprouts at the target grain and crossfades in over ~12ms
+       (dual-grain interpolation — no staircase on fast sweeps).
+       Accel/decel sweeps crossfade by load. */
+    for (int a = 0; a < 2; a++) {
+        GinsuSweep *sw = a ? &g->accel_sweep : &g->decel_sweep;
+        float rate = (float)sw->sample_rate / 44100.0f;
+        int j = g->grain_idx[a];
+        if (g->play_cursor[a] >= (float)sw->grain[j+1])   /* loop own grain */
+            g->play_cursor[a] -= (float)(sw->grain[j+1] - sw->grain[j]);
+        if (g->play_cursor[a] < (float)sw->grain[j])
+            g->play_cursor[a] = (float)sw->grain[j];
+        if (!g->xf_on[a] &&
+            fabsf(rpm - g->grain_rpm[a]) > 0.06f * g->grain_rpm[a]) {
+            float pos = gin_pos_at(sw, rpm);
+            int lo = 0, hi = sw->n_grain - 1;
+            while (lo < hi) {
+                int mid = (lo + hi) / 2;
+                if (pos >= (float)sw->grain[mid+1]) lo = mid + 1; else hi = mid;
+            }
+            if (lo != j) {
+                g->xf_on[a] = 1; g->xf_grain[a] = lo; g->xf_t[a] = 0.0f;
+                g->xf_cursor[a] = (float)sw->grain[lo];
+                g->xf_rpm[a] = gin_rpm_at(sw,
+                    0.5f*((float)sw->grain[lo] + (float)sw->grain[lo+1]));
+                if (g->xf_rpm[a] < 1.0f) g->xf_rpm[a] = sw->rpm_min;
+            }
+        }
+        uint32_t i0 = (uint32_t)g->play_cursor[a];
+        float fr = g->play_cursor[a] - (float)i0;
+        float s = (sw->samples[i0]*(1.0f-fr) + sw->samples[i0+1]*fr) / 32768.0f;
+        g->play_cursor[a] += (rpm / g->grain_rpm[a]) * rate * pitch;
+        if (g->xf_on[a]) {
+            int k = g->xf_grain[a];
+            if (g->xf_cursor[a] >= (float)sw->grain[k+1])
+                g->xf_cursor[a] -= (float)(sw->grain[k+1] - sw->grain[k]);
+            uint32_t i1 = (uint32_t)g->xf_cursor[a];
+            float f1 = g->xf_cursor[a] - (float)i1;
+            float s2 = (sw->samples[i1]*(1.0f-f1) + sw->samples[i1+1]*f1) / 32768.0f;
+            float t = g->xf_t[a];
+            s = s*(1.0f-t) + s2*t;
+            g->xf_cursor[a] += (rpm / g->xf_rpm[a]) * rate * pitch;
+            g->xf_t[a] += 1.0f / (0.012f * 44100.0f);
+            if (g->xf_t[a] >= 1.0f) {   /* promote secondary to primary */
+                g->grain_idx[a] = k; g->play_cursor[a] = g->xf_cursor[a];
+                g->grain_rpm[a] = g->xf_rpm[a]; g->xf_on[a] = 0;
+            }
+        }
+        eng += s * (a ? load : 1.0f - load);
+    }
+    return eng * 0.55f;   /* sweeps are recorded near full scale */
+}
+#include "rival_sounds_host.h"
+
 static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
     if (engine_paused) { memset(stream, 0, (size_t)len); return; }
     (void)ud;
@@ -622,60 +693,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         float w[3]; eng_band_weights(e->current_rpm, w);
         float eng = 0.0f;
         if (e->gin.has_gin_data) {
-            /* native Gnsu20 path: loop the cycle-aligned grain matching the
-               current rpm, pitch-corrected by the grain's recorded rpm.
-               When rpm moves >6% off the playing grain, a secondary cursor
-               sprouts at the target grain and crossfades in over ~12ms
-               (dual-grain interpolation — no staircase on fast sweeps).
-               Accel/decel sweeps crossfade by load. */
-            Ginsu20State *g = &e->gin;
-            for (int a = 0; a < 2; a++) {
-                GinsuSweep *sw = a ? &g->accel_sweep : &g->decel_sweep;
-                float rate = (float)sw->sample_rate / 44100.0f;
-                int j = g->grain_idx[a];
-                if (g->play_cursor[a] >= (float)sw->grain[j+1])   /* loop own grain */
-                    g->play_cursor[a] -= (float)(sw->grain[j+1] - sw->grain[j]);
-                if (g->play_cursor[a] < (float)sw->grain[j])
-                    g->play_cursor[a] = (float)sw->grain[j];
-                if (!g->xf_on[a] &&
-                    fabsf(e->current_rpm - g->grain_rpm[a]) > 0.06f * g->grain_rpm[a]) {
-                    float pos = gin_pos_at(sw, e->current_rpm);
-                    int lo = 0, hi = sw->n_grain - 1;
-                    while (lo < hi) {
-                        int mid = (lo + hi) / 2;
-                        if (pos >= (float)sw->grain[mid+1]) lo = mid + 1; else hi = mid;
-                    }
-                    if (lo != j) {
-                        g->xf_on[a] = 1; g->xf_grain[a] = lo; g->xf_t[a] = 0.0f;
-                        g->xf_cursor[a] = (float)sw->grain[lo];
-                        g->xf_rpm[a] = gin_rpm_at(sw,
-                            0.5f*((float)sw->grain[lo] + (float)sw->grain[lo+1]));
-                        if (g->xf_rpm[a] < 1.0f) g->xf_rpm[a] = sw->rpm_min;
-                    }
-                }
-                uint32_t i0 = (uint32_t)g->play_cursor[a];
-                float fr = g->play_cursor[a] - (float)i0;
-                float s = (sw->samples[i0]*(1.0f-fr) + sw->samples[i0+1]*fr) / 32768.0f;
-                g->play_cursor[a] += (e->current_rpm / g->grain_rpm[a]) * rate;
-                if (g->xf_on[a]) {
-                    int k = g->xf_grain[a];
-                    if (g->xf_cursor[a] >= (float)sw->grain[k+1])
-                        g->xf_cursor[a] -= (float)(sw->grain[k+1] - sw->grain[k]);
-                    uint32_t i1 = (uint32_t)g->xf_cursor[a];
-                    float f1 = g->xf_cursor[a] - (float)i1;
-                    float s2 = (sw->samples[i1]*(1.0f-f1) + sw->samples[i1+1]*f1) / 32768.0f;
-                    float t = g->xf_t[a];
-                    s = s*(1.0f-t) + s2*t;
-                    g->xf_cursor[a] += (e->current_rpm / g->xf_rpm[a]) * rate;
-                    g->xf_t[a] += 1.0f / (0.012f * 44100.0f);
-                    if (g->xf_t[a] >= 1.0f) {   /* promote secondary to primary */
-                        g->grain_idx[a] = k; g->play_cursor[a] = g->xf_cursor[a];
-                        g->grain_rpm[a] = g->xf_rpm[a]; g->xf_on[a] = 0;
-                    }
-                }
-                eng += s * (a ? e->current_load : 1.0f - e->current_load) * master;
-            }
-            eng *= 0.55f;   /* sweeps are recorded near full scale */
+            eng = gin_sample(&e->gin, e->current_rpm, e->current_load, 1) * master;
         } else if (e->sample_mode) {
             /* Ginsu path: idle loop below ~2200rpm, crossfading into the 3
                RPM-band loop pairs; accel vs decel crossfaded by load */
@@ -764,6 +782,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
                 x->pop_env *= 0.9992f;                    /* ~35ms transient */
             }
         }
+        eng += rival_engines_sample();
         /* road/wind: low-passed white noise scaled by speed */
         float nz = frand();
         lp += (nz - lp) * 0.25f;
@@ -782,6 +801,7 @@ static void driving_audio_cb(void *ud, Uint8 *stream, int len) {
         out[i] = (int16_t)v;
     }
     car_audio_render(out, n, vol * vol_sfx);
+    rival_nitro_render(out, n, vol * vol_sfx);
 #ifdef AUDIO_RACE_SOUNDS
     sfg_render(race_sounds, &effects, out, n);
 #endif

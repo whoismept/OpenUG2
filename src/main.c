@@ -80,6 +80,7 @@ static int ios_frame_hook(void *user) { (void)user; N2_IOS_FRAME_GATE(); return 
 #include "shop.h"
 #include "shop_performance.h"
 #include "rival_engine.h"
+#include "engine_voice.h"
 #include "nitrous.h"
 #include "drag_steer.h"
 #include "finish_roll.h"
@@ -13054,6 +13055,7 @@ int main(int argc, char **argv) {
         }
 
 #include "car_sounds_frame.h"
+#include "rival_sounds_frame.h"
 
         /* Inside a shop the car stands in the shop's own interior: the platform scene
            replaces the street, as the original moves the car into the shop. */
@@ -13061,7 +13063,7 @@ int main(int argc, char **argv) {
         int showroom = menu_room ? shop_platform_load(&shop_room, dataroot, SHOP_PLATFORM_SHOWROOM)
                                  : shop_ui_inside(shop_ui) && shop_platform_load(&shop_room, dataroot, shop_menu.kind);
         if (pose_snap || main_menu_is_open(main_menu) || shop_ui_is_open(shop_ui))
-            exhaust_flame_reset(&exhaust_flame);memset(rival_flame,0,sizeof rival_flame);
+            { exhaust_flame_reset(&exhaust_flame);memset(rival_flame,0,sizeof rival_flame); }
         if (showroom) {   /* the turntable is level: the slope and the springs of the street outside stay there */
             render_dynamic_body = 0;
             render_up[0] = render_up[1] = 0.0f; render_up[2] = 1.0f;

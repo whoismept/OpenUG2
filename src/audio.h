@@ -149,6 +149,15 @@ void audio_pause(SDL_AudioDeviceID device, int paused);
  * audio_init. Returns sweeps loaded (1-2), 0 = none (use the .abk bank). */
 int audio_load_ginsu_sweeps(const char *dataroot, const char *carname);
 
+/* Another car for the player while the device runs: its own recordings, or the bank picked for it. */
+void audio_player_car(SDL_AudioDeviceID device, const char *dataroot, const char *carname);
+
+/* The other cars. `gain` 0..1 by distance, `pitch` the way it comes or goes (1 at rest); a voice keeps its car. */
+#define AUDIO_RIVALS 7
+typedef struct AudioRival { float rpm, load, gain, pitch; int nitrous; } AudioRival;
+void audio_rival_car(SDL_AudioDeviceID device, const char *dataroot, int voice, const char *carname);
+void audio_rivals_input(SDL_AudioDeviceID device, const AudioRival *cars, int count, int blocked);
+
 /* Open + start the synth device. Returns 0 if unavailable (engine runs silent). */
 SDL_AudioDeviceID audio_init(void);
 void audio_selftest(void);   /* band crossfade, gearbox and wall sound controls */
