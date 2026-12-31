@@ -27,6 +27,7 @@
 #ifndef OPENUG2_DRIVETRAIN_H
 #define OPENUG2_DRIVETRAIN_H
 #include "braking.h"
+#include "turbo_boost.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -214,6 +215,7 @@ typedef struct Drivetrain {
     float throttle_mult;        /* mc */
     int   limiter;              /* Lambda */
     float feedback;             /* Phi */
+    TurboBoost turbo;           /* the pressure its dial shows; no effect on the torque */
     float throttle;             /* shaped t */
     float brake, handbrake;     /* shaped (S1-5), for later stages */
 

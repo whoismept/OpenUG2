@@ -1067,7 +1067,7 @@ void hud_draw(Hud*h,const RProg*rp,GpuMesh*unused,const HudState*s,int w,int hei
  float angle=0;
  if(i==h->needle)
   angle=h->layout_mode==2?hud_race_drag_angle(n,s->rpm):(float)(ha_rpm_angle(s->rpm,s->rpm_maximum,0)*M_PI/180);
- if(i==h->turbo_needle){   /* the reading's place on the scale, less the pose it is authored in; the round dial's needle is drawn tip down */
+ if(i==h->turbo_needle){   /* the pressure's place on the dial, less the pose it is authored in; the round dial's needle is drawn tip down */
   double authored=2*atan2(n->quaternion[2],n->quaternion[3]);
   angle=(float)((h->layout_mode==2?turbo_drag_degrees(s->boost):turbo_dial_degrees(s->boost)+180)*M_PI/180-authored);
  }

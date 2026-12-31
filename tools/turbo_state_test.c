@@ -1,7 +1,10 @@
-/* turbo-state-test: who has a turbo, which recording it gets, and when it blows off. */
+/* turbo-state-test: who has a turbo, which recording it gets, when it blows off, and what its dial reads. */
 #include <assert.h>
 #include <string.h>
+#include "turbo_boost.h"
 #include "turbo_state.h"
+#define NEAR(got, want) assert(fabsf((got) - (want)) < 1e-4f)
+static void tick(TurboBoost *b, float rpm, float throttle, int limiter) { turbo_tick(b, 1 / 60.f, rpm, throttle, limiter, 800, 7000); }
 int main(void) {
     const float none[9] = {0}, curve[9] = {0, 0, .02f, .05f, .08f, .10f, .09f, .085f, .08f};
     assert(!turbo_fitted(none, 9) && turbo_fitted(curve, 9));
@@ -19,11 +22,19 @@ int main(void) {
     for (int i = 0; i < 10; i++) off += turbo_step(&t, 1, 1, 1 / 60.f);
     for (int i = 0; i < 60; i++) off += turbo_step(&t, 0, 0, 1 / 60.f);
     assert(off == 1);                                                          /* a short stab does not fill the pipe */
-    assert(turbo_reading(0, 0, 1, 1) == -5 && turbo_reading(0, 0, 0, 1) == -9 && turbo_reading(0, 0, 0, 0) == -5);
-    assert(turbo_reading(1, 0, 1, 1) == 15 && turbo_reading(1, 3, 1, 1) == 30 && turbo_reading(2, 9, 1, 1) == 30);
-    assert(turbo_dial_degrees(0) == -75 && turbo_dial_degrees(30) == 15 && turbo_dial_degrees(-30) == -165 && turbo_dial_degrees(99) == 45);
-    /* the ticks measured in the drag gauge's art, from its needle's centre: degrees below level, that is 90 less from up */
-    const float tick[][2] = {{0, 36.6f}, {10, 25.5f}, {20, 15.2f}, {30, 5.5f}};
-    for (int i = 0; i < 4; i++) assert(fabsf(turbo_drag_degrees(tick[i][0]) - 90 - tick[i][1]) < .8f);
+    TurboBoost b; turbo_init(&b, 0); tick(&b, 5000, 1, 0); tick(&b, 5000, 1, 0); assert(b.boost == 0 && b.state == 0);
+    turbo_init(&b, .1f);
+    tick(&b, 2350, 0, 0); NEAR(b.boost, -.0657895f); tick(&b, 7000, 0, 0); NEAR(b.boost, -.1315789f);
+    tick(&b, 7000, 1, 0); assert(b.state == 1); NEAR(b.boost, -.1315789f);       /* the first step only opens it */
+    for (int i = 0; i < 60; i++) tick(&b, 7000, 1, 0);
+    NEAR(b.boost, .1f / .19f);
+    tick(&b, 7000, 0, 1); assert(b.state == 1); NEAR(b.boost, .1f / .19f);       /* the limiter holds it */
+    tick(&b, 5000, 0, 0); assert(b.state == 2); NEAR(b.lift, .1f / .19f);
+    tick(&b, 5000, 0, 0); NEAR(b.boost, -.263158f);                              /* it falls past the vacuum, then rings */
+    tick(&b, 5000, 0, 0); tick(&b, 5000, 0, 0); tick(&b, 5000, 0, 0); NEAR(b.boost, .063194f);
+    for (int i = 0; i < 12; i++) tick(&b, 5000, 0, 0);
+    assert(b.state == 0); tick(&b, 5000, 0, 0); NEAR(b.boost, -.1315789f);
+    assert(turbo_dial_degrees(0) == -76 && fabsf(turbo_dial_degrees(.447f) + 23) < .5f && fabsf(turbo_dial_degrees(-.112f) + 89) < .5f);
+    assert(turbo_drag_degrees(0) == 127 && turbo_drag_degrees(.5f) == 111.5f);
     puts("turbo-state-test: ok"); return 0;
 }

@@ -40,7 +40,6 @@
         load, (float)fmin(frame_seconds, .1)) && blown;
     air.spin = blower.spin;
     g_turbo_fitted = blown;
-    g_turbo_reading = turbo_reading(blower.spin, g_dbg.perf_level[SHOP_PERF_TURBO], load, (g_engine.target_rpm - own->idle_rpm) / fmaxf(1, own->max_rpm - own->idle_rpm));
     float close[2] = { 0, 0 };
     for (int k = 0; !quiet && !world.city.race.active && k < nai; k++) {
         if (ai_traffic_is_racer(k) || !traffic_routes[k].present) continue;
