@@ -12,7 +12,7 @@ rival-sounds-test: tools/rival_sounds_test.c src/audio.c src/audio.h src/rival_s
 	./build/scratch/rival_sounds_test "$(DATA)"
 .PHONY: rival-sounds-test
 
-turbo-state-test: tools/turbo_state_test.c src/turbo_state.h src/turbo_boost.h
+turbo-state-test: tools/turbo_state_test.c src/turbo_state.h
 	@mkdir -p build/scratch
 	$(CC) $(CFLAGS) -Isrc tools/turbo_state_test.c -o build/scratch/turbo_state_test -lm
 	./build/scratch/turbo_state_test

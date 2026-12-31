@@ -2896,7 +2896,7 @@ static float source_peak_kw(const N2PhysicsAttr *a,int level) {
 }
 
 static const char *g_place; static int g_place_serial;   /* the neighbourhood last driven into */
-static int g_turbo_fitted;   /* the player's turbo (rival_sounds_frame.h) */
+static int g_turbo_fitted; static float g_turbo_reading=-5;   /* the player's turbo (rival_sounds_frame.h) */
 static float g_shake_vmax=GAMECAM_SHAKE_VMAX;
 static void publish_performance_source(const N2PhysicsAttr *a,const unsigned char *data,long len,const char *name) {
     {   /* the camera shakes by how near the car is to its own top speed; an upgrade that lifts the limiter leaves that alone */
@@ -15756,7 +15756,8 @@ int main(int argc, char **argv) {
                 hs.have_nos = race_nos_allowed; hs.have_nitro_tank = race_nos_allowed; hs.nitro_tank = nitrous_level(&g_nitrous);
             } else
             hs.have_nitro_tank = 0;   /* no capacity/depletion system exists */
-            hs.have_boost = hs.have_turbo; hs.boost = stage1_active ? g_stage1.drivetrain.turbo.boost : 0;
+            hs.have_boost = hs.have_turbo; hs.boost_is_pressure = (unsigned char)stage1_active;
+            hs.boost = stage1_active ? g_stage1.drivetrain.turbo.boost : g_turbo_reading;
             hs.have_money = (unsigned char)career_on;   /* career.h bank balance */
             hs.money = (long)(career.money > LONG_MAX ? LONG_MAX : career.money);
 

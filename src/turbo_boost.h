@@ -1,5 +1,5 @@
 /* The pressure of a turbo, which the boost dial shows: vacuum off the throttle, a spool under it, and a ringing fall when it
-   shuts. Zero or less of second-curve torque means no turbo. Pure; tools/turbo_state_test.c drives it. PROVENANCE[HUD-23]. */
+   shuts. Zero or less of second-curve torque means no turbo. Pure; tools/turbo_boost_test.c drives it. PROVENANCE[HUD-23]. */
 #ifndef OPENUG2_TURBO_BOOST_H
 #define OPENUG2_TURBO_BOOST_H
 #include <math.h>
