@@ -1382,6 +1382,11 @@ static int batch_mesh_vertices(const N2Mesh *m,BatchedVertex *out) {
     free(nor);return 1;
 }
 
+/* Shutters can move on screen without becoming knockdown objects. */
+static int batch_movable(const N2Mesh *m) {
+    return m->prop_id || (m->placement_id && world_motion_panel(m->aname));
+}
+
 /* merge meshes [i0,i1) of the sort array into one uploaded batch */
 static int batch_emit(const N2Scene *s, const BSortEnt *ent, int i0, int i1,
                        RhiTexture tex, N2Batch *b, int bidx, const char *audit,
@@ -1413,7 +1418,7 @@ static int batch_emit(const N2Scene *s, const BSortEnt *ent, int i0, int i1,
         rhi_buffer_destroy(b->vbo); rhi_buffer_destroy(b->ibo);
         memset(b, 0, sizeof *b); free(bv); free(bi); return 0;
     }
-    for(int k=i0;k<i1;k++)b->nprops+=s->meshes[ent[k].idx].prop_id!=0;
+    for(int k=i0;k<i1;k++)b->nprops+=batch_movable(&s->meshes[ent[k].idx]);
     if(b->nprops) {
         b->props=calloc((size_t)b->nprops,sizeof *b->props);
         if(!b->props) {
@@ -1423,7 +1428,7 @@ static int batch_emit(const N2Scene *s, const BSortEnt *ent, int i0, int i1,
         int vertex=0,prop=0;
         for(int k=i0;k<i1;k++) {
             const N2Mesh *m=s->meshes+ent[k].idx;
-            if(m->prop_id)b->props[prop++]=(PropBatchRange){ent[k].idx,vertex,m->prop_revision};
+            if(batch_movable(m))b->props[prop++]=(PropBatchRange){ent[k].idx,vertex,m->prop_revision};
             vertex+=m->nverts;
         }
     }
@@ -1646,23 +1651,40 @@ void render_batch_array_free(N2Batch **batches, int *count) {
 
 int render_world_prop_updates(const N2Scene *scene,N2Batch *batches,int count,
                              int (*update_mesh)(N2Mesh *)) {
+    return render_world_updates(scene,batches,count,update_mesh,NULL,0);
+}
+
+int render_world_updates(const N2Scene *scene,N2Batch *batches,int count,
+                         int (*update_mesh)(N2Mesh *),const N2DrawPose *poses,int nposes) {
     int changed=0;
     for(int k=0;k<count;k++)for(int j=0;j<batches[k].nprops;j++) {
         N2Batch *b=batches+k;PropBatchRange *range=b->props+j;
         if(range->mesh<0 || range->mesh>=scene->count)return -1;
         N2Mesh *m=scene->meshes+range->mesh;
-        if(update_mesh)update_mesh(m);
-        if(range->revision==m->prop_revision)continue;
+        if(m->prop_id && update_mesh)update_mesh(m);
+        unsigned revision=m->prop_revision;
+        const float *x=NULL;
+        if(!m->prop_id)for(int p=0;p<nposes;p++)if(m->placement_id==poses[p].placement) {
+            revision=poses[p].revision; x=poses[p].matrix; break;
+        }
+        if(range->revision==revision)continue;
         BatchedVertex *v=malloc((size_t)m->nverts*sizeof *v);
         if(!v)return -1;
         if(!batch_mesh_vertices(m,v)){free(v);return -1;}
+        if(x)for(int q=0;q<m->nverts;q++) {
+            BatchedVertex src=v[q];
+            for(int a=0;a<3;a++) {
+                v[q].pos[a]=x[a]*src.pos[0]+x[4+a]*src.pos[1]+x[8+a]*src.pos[2]+x[12+a];
+                v[q].normal[a]=x[a]*src.normal[0]+x[4+a]*src.normal[1]+x[8+a]*src.normal[2];
+            }
+        }
         if(rhi_buffer_update(b->vbo,(size_t)range->vertex*sizeof *v,(size_t)m->nverts*sizeof *v,v)!=RHI_OK)
             {free(v);return -1;}
         for(int q=0;q<m->nverts;q++)for(int a=0;a<3;a++) {
             b->bbox_min[a]=fminf(b->bbox_min[a],v[q].pos[a]);
             b->bbox_max[a]=fmaxf(b->bbox_max[a],v[q].pos[a]);
         }
-        free(v);range->revision=m->prop_revision;changed++;
+        free(v);range->revision=revision;changed++;
     }
     return changed;
 }

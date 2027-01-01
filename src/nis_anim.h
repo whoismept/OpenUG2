@@ -16,6 +16,8 @@ typedef struct {
 
 /* Returns 1 when ZPM_Car<car>_t and _q decode from `bun`; 0 for missing or malformed data. */
 int nis_car_path_load(NisCarPath *path, const unsigned char *bun, size_t size, int car);
+/* Decodes named panel channels from one bank payload; X and frames remain zero. */
+int nis_panel_path_load(NisCarPath *out, const unsigned char *chunk, size_t size, const char *name);
 /* Samples at `tick` (60 Hz simulation ticks from the scene start): position and yaw (radians, CCW about +z). */
 void nis_car_path_sample(const NisCarPath *path, int tick, float pos[3], float *yaw);
 

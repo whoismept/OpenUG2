@@ -15,6 +15,7 @@
 #include "render_params.h"
 
 #include "nfsu2.h"
+#include "world_motion.h"
 
 /* Shader prologues. Desktop: GLSL 1.20, precision qualifiers compile away.
  * GLES: vertex shaders need highp (world coordinates are kilometres, mediump
@@ -316,7 +317,9 @@ void upload_world_batches_cancel(WorldBatchUpload **job);
 int  upload_cat_batches(const N2Scene *s, int cat, const RhiTexture *mtex, N2Batch **out,
                         const unsigned char *mtexmode);
 void render_batch_array_free(N2Batch **batches, int *count);
-/* Update only struck panels' existing VBO ranges; all passes share those buffers. */
+/* Updates share the original VBO ranges across passes. Poses apply only while supplied. */
+int render_world_updates(const N2Scene *scene,N2Batch *batches,int count,
+                         int (*update_mesh)(N2Mesh *),const N2DrawPose *poses,int nposes);
 int render_world_prop_updates(const N2Scene *scene,N2Batch *batches,int count,
                              int (*update_mesh)(N2Mesh *));
 /* Pipelines of the sky, vista and ordinary world passes (one RProg). Several
