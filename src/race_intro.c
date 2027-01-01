@@ -276,6 +276,8 @@ int race_intro_load(RaceIntro *ri, const char *root, const char *region, int eve
 void race_intro_start(RaceIntro *ri) {
     ri->tick = 0;
     ri->flash_tail = 0;
+    memset(ri->travel, 0, sizeof ri->travel);
+    memset(ri->step, 0, sizeof ri->step);
     ri->running = ri->ready;
 }
 void race_intro_skip(RaceIntro *ri) { ri->tick = 2*ri->c; ri->running = 0; ri->flash_tail = 0; }
@@ -284,9 +286,27 @@ int race_intro_step(RaceIntro *ri) {
         if (ri->flash_tail > 0) { ri->tick++; ri->flash_tail--; }
         return 0;
     }
+    /* The grid and gearbox stay still while the intro moves each car.
+     * Project signed displacement onto its forward axis once per 60 Hz
+     * tick. Local space cancels the scene's common rotation and offset. */
+    for (int i=0; i<ri->npath && i<RACE_INTRO_CARS; i++) {
+        float a[3], b[3], ha, hb;
+        nis_car_path_sample(&ri->path[i], ri->tick, a, &ha);
+        nis_car_path_sample(&ri->path[i], ri->tick+1, b, &hb);
+        float ds = (b[0]-a[0])*cosf(hb) + (b[1]-a[1])*sinf(hb);
+        ri->step[i] = isfinite(ds) && fabsf(ds)*60 >= .1f ? ds : 0;
+        ri->travel[i] += ri->step[i];
+    }
     if (++ri->tick >= 2*ri->c) { ri->running = 0; ri->flash_tail = 6; }
     return 1;
 }
+float race_intro_wheel_angle(const RaceIntro *ri, int slot, float alpha, float radius) {
+    if (!ri || !race_intro_cinematic(ri) || slot<0 || slot>=ri->npath || slot>=RACE_INTRO_CARS ||
+        ri->path[slot].nkeys<1 || !isfinite(alpha) || alpha<0 || alpha>1 || !isfinite(radius) || radius<=0) return 0;
+    float angle = (ri->travel[slot] - (1-alpha)*ri->step[slot]) / radius;
+    return isfinite(angle) ? fmodf(angle, 6.28318530718f) : 0;
+}
+
 int race_intro_cinematic(const RaceIntro *ri) {
     return ri->ready && ri->running && ri->tick < 2*ri->c;
 }
