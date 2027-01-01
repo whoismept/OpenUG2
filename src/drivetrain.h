@@ -76,6 +76,7 @@ typedef struct DrvCar {
     float torque_primary[DRV_TORQUE_SAMPLES];   /* Tp */
     float torque_secondary[DRV_TORQUE_SAMPLES]; /* Ts (zero when absent) */
     float engine_brake[DRV_BRAKE_SAMPLES];      /* Tb */
+    int   forced_class;               /* row+0x844: nonzero for the town's traffic, class 3 without a score (S1-12.1) */
 
     /* derived by drv_car_finalize() (S1-1.3, S1-1.4, S1-4.2) */
     float torque[DRV_TORQUE_SAMPLES]; /* Tq = Tp + Ts (binary32 sum) */

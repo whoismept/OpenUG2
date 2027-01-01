@@ -11856,12 +11856,10 @@ int main(int argc, char **argv) {
             if (nitro_active) g_phys_tune.top_kmh = saved_top * 1.18f;
             if(stage1_active) {
                 /* OM-2a independent host policy, refreshed on every advancing
-                 * tick. Reset/car changes initialize before the adapter resolves
-                 * active status; excluded routes retain established scheduling. */
-                int ordinary_session=!world.city.race.active ||
-                    world.city.race.kind==N2_RACE_CIRCUIT || world.city.race.kind==N2_RACE_SPRINT || world.city.race.kind==N2_RACE_DRAG;
-                g_stage1.session=drive_session_local(ordinary_session&&on_the_move,
-                    ordinary_session&&race_state==0&&!race_prepare_pending);
+                 * tick, whatever the kind of race (OM-1): a race left out keeps the
+                 * hold of a parked car on, and the weakest engine cannot pull away.
+                 * Reset/car changes initialize before the adapter resolves it. */
+                g_stage1.session=drive_session_local(on_the_move,race_state==0&&!race_prepare_pending);
                 dmag=stage1_drive_step(&g_stage1,carpos,vel,&heading,&speed,
                     throttle,steer_filtered,handbrake,&surf_now,&g_vehicle,g_ride_ready?&g_ride:NULL);
                 if(drag_active && on_the_move && g_vehicle_source_valid)

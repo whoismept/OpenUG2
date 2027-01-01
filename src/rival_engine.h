@@ -6,6 +6,22 @@
 #include "ai.h"
 #include "shop_performance.h"
 
+static CtGround rival_engine_road(void *user, const float point[3], int wheel) {
+    (void)user; (void)point; (void)wheel;
+    return (CtGround){ .found = 1, .surface = CT_SURFACE_ID_DEFAULT, .normal = {0, 0, 1} };
+}
+/* The player's whole model: brakes, tyres, springs and body, so that the weight goes back on the driven wheels; and a race
+ * under way, in which the hold that steadies a creeping car lets go on the throttle (OM-1). Without such data: thrust alone. */
+static void rival_engine_chassis(Stage1Drive *s, const ShopPerformanceCar *car) {
+    Stage1Drive plain = *s;
+    s->session = (DriveSession){ DRIVE_SESSION_ACTIVE, 0 };
+    if (!(car->lateral.dimensions[0] > 0) || stage3_drive_brakes(s, &car->brakes, 0, 0) ||
+        stage4_drive_lateral(s, &car->lateral, 1 / lat_inertia(car->drive.mass, car->lateral.dimensions), 0) ||
+        stage5_drive_contacts(s, &car->contacts, rival_engine_road, NULL) || stage5_drive_body(s, &car->body, 1, 0, 0)) {
+        *s = plain; s->disable_stabilize = 1;
+    }
+}
+
 /* The standing start on a level road, automatic shifts, to the speed it no longer passes. Returns 0 and leaves `out`
  * empty when the car's data does not drive. `nitrous`: with the bottle flowing all the way. */
 static int rival_engine_run(AiEngine *out, const ShopPerformanceCar *car, int nitrous) {
@@ -13,9 +29,12 @@ static int rival_engine_run(AiEngine *out, const ShopPerformanceCar *car, int ni
     memset(out, 0, sizeof *out);
     if (!car || stage1_drive_init(&s, &car->drive, &car->resistance, 0)) return 0;
     if (nitrous) { s.drivetrain.tune.nitrous_stage = car->nitrous_stage; s.drivetrain.tune.nitrous_scale = car->nitrous_scale; }
+    rival_engine_chassis(&s, car);
     float pos[3] = {0}, vel[2] = {0}, heading = 0, speed = 0, reached[AI_ENGINE_BINS + 1] = {0};
     PhysRideState ride; memset(&ride, 0, sizeof ride); ride.contact_mask = 15;
     int bin = 0, since = 0, tick = 0;
+    for (int still = 0; still < PHYS_TICKRATE / 2; still++)   /* settles on its springs */
+        stage1_drive_step(&s, pos, vel, &heading, &speed, 0, 0, 0, &PHYS_SURF_ROAD, NULL, &ride);
     for (; tick < 90 * PHYS_TICKRATE && bin < AI_ENGINE_BINS && since < 6 * PHYS_TICKRATE; tick++, since++) {
         stage1_drive_step(&s, pos, vel, &heading, &speed, 1, 0, 0, &PHYS_SURF_ROAD, NULL, &ride);
         float v = speed * PHYS_TICKRATE;

@@ -112,6 +112,11 @@ using their explicit creation/reset fixtures. Lower Stage1–4 standalone adapte
 remain available to preserve their approved supplied-input fixture boundaries;
 the application opt-in configures Stage5.
 
+The session status is 4 while the car may drive and 3 in the countdown, in every
+kind of race (OM-1). The performance class comes from the car's record with its
+fitted parts (`src/perf_class.h`, PHY-01). Rivals' engines are measured on this same
+model (`src/rival_engine.h`, RACE-04).
+
 ## Repeatable checks
 
 ```sh

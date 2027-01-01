@@ -1,6 +1,7 @@
 #include <math.h>
 #include <string.h>
 #include "drive_stage1.h"
+#include "perf_class.h"
 
 static int valid_car(const DrvCar *c) {
     if(!c || !isfinite(c->mass) || c->mass<=0 ||
@@ -48,6 +49,7 @@ int stage1_car_read(const unsigned char *data,long length,const char *name,DrvCa
     READ(c.ratio,0x2e0);READ(c.idle_rpm,0x300);READ(c.shift_rpm,0x304);
     READ(c.max_rpm,0x308);READ(c.engine_inertia,0x30c);
     READ(c.torque_primary,0x310);READ(c.torque_secondary,0x334);READ(c.engine_brake,0x358);
+    READ(c.forced_class,0x844);
 #undef READ
     if(!valid_car(&c) || drv_car_finalize(&c))return 0;
     *out=c;return 1;
@@ -137,6 +139,7 @@ int stage1_drive_init(Stage1Drive *s,const DrvCar *car,const ResCar *resistance,
     for(unsigned k=0;k<sizeof fields/sizeof *fields;k++)if(!isfinite(fields[k])||fields[k]<0)return -1;
     Stage1Drive fresh={0};DrvTune tune;drv_tune_default(&tune);
     tune.is_player=1;
+    tune.perf_class=(signed char)perf_class_of(car,resistance); /* S1-12, with the fitted parts; PROVENANCE[PHY-01] */
     if(drv_init(&fresh.drivetrain,car,&tune))return -1;
     fresh.resistance_car=*resistance;
     fresh.resistance_input=(ResInput){.scale=1,.reduction=reduction,.enable=1,.surface=1,.stabilize=1};

@@ -88,6 +88,24 @@ int main(int argc, char **argv) {
                 assert(tier ? fabsf(fit.nitrous_capacity - 6) < .01f && fit.nitrous_stage == 3 : fit.nitrous_capacity == 0);
             }
         }
+        /* A rival leaves the line as the player does in the same car. The Corolla's weak engine once stalled in this run. */
+        static const char *const both[] = { "COROLLA", "MIATA", "SUPRA", "350Z", "HUMMER" };
+        for (int i = 0; i < 5; i++) {
+            static ShopPerformanceSource src; static Stage1Drive s; ShopPerformanceCar fit; int stock[SHOP_PERF_CATS] = {0}; AiEngine r;
+            assert(shop_performance_source(&src, d, n, both[i]) && shop_performance_read(&src, &b, stock, 1, &fit) && rival_engine_build(&r, &fit));
+            assert(!stage1_drive_init(&s, &fit.drive, &fit.resistance, 0) && !stage3_drive_brakes(&s, &fit.brakes, 0, 0) &&
+                !stage4_drive_lateral(&s, &fit.lateral, 1 / lat_inertia(fit.drive.mass, fit.lateral.dimensions), 0) &&
+                !stage5_drive_contacts(&s, &fit.contacts, rival_engine_road, NULL) && !stage5_drive_body(&s, &fit.body, 1, 0, 0));
+            float pos[3] = {0}, vel[2] = {0}, heading = 0, speed = 0, rival = 0, player = 0; PhysRideState ride; memset(&ride, 0, sizeof ride);
+            s.session.phase = DRIVE_SESSION_ACTIVE; ride.contact_mask = 15;
+            for (int k = -PHYS_TICKRATE; k < 30 * PHYS_TICKRATE && !(player > 0); k++) {
+                stage1_drive_step(&s, pos, vel, &heading, &speed, k < 0 ? 0 : 1, 0, 0, &PHYS_SURF_ROAD, NULL, &ride);
+                if (speed * PHYS_TICKRATE >= 11 * AI_ENGINE_STEP) player = (float)(k + 1) / PHYS_TICKRATE;
+            }
+            for (int k = 0; k < 11; k++) rival += AI_ENGINE_STEP / r.accel[k];
+            printf("  %s to 99 km/h: player %.2f s, rival %.2f s\n", both[i], player, rival);
+            assert(player > 0 && fabsf(rival - player) < .08f * player);
+        }
         free(d);
     }
     puts("rival-engine-test: ok");
