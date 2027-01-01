@@ -3891,7 +3891,7 @@ static void shop_performance_refresh(const float velocity[2], float heading) {
  * collision polygon selected at the same query point supplies the contact's
  * surface ID (attribute byte, identity over 0..28). The collision view follows
  * world.neighborhood across resident/track switches; no-pack and no-polygon
- * paths keep the fixed default ID. */
+ * paths keep the fixed default ID. PROVENANCE[PHY-13] */
 typedef struct {
     const N2Scene *scene; const UG2TrackCollision *collision;
     const Stage1Drive *drive; const PhysRideState *ride; const int *ride_ready;

@@ -3,7 +3,7 @@
  * Reads the bank balance and the bought cars. Everything else in the save stays untouched: race
  * results (the meaning of their state values is not known), stage, installed parts and paint.
  * The save is only read. Its container and checksums are checked by st_container_parse.
- * Places in the 54 930-byte profile payload and their sources: docs/PROVENANCE.md, CAR-06. */
+ * Places in the 54 930-byte profile payload and their sources: docs/PROVENANCE.md, CAR-14. */
 #ifndef OPENUG2_SAVE_IMPORT_H
 #define OPENUG2_SAVE_IMPORT_H
 
