@@ -40,4 +40,9 @@ static inline float turbo_reading(float spin, int level, float throttle, float r
  * are 30 degrees; on the arc of the drag gauge 0 lies at 126.2 and ten units are 10.3 back. */
 static inline float turbo_dial_degrees(float reading) { return -75 + 3 * fmaxf(-30, fminf(40, reading)); }
 static inline float turbo_drag_degrees(float reading) { return 126.2f - 1.03f * fmaxf(-6, fminf(33, reading)); }
+/* Pressure is supplied by the active drivetrain. Legacy readings keep their original scale. */
+static inline float turbo_needle_degrees(float reading, int pressure, int drag) {
+    if (!pressure) return drag ? turbo_drag_degrees(reading) : turbo_dial_degrees(reading);
+    return drag ? 127.f - 31.f * reading : -76.f + 118.f * reading;
+}
 #endif

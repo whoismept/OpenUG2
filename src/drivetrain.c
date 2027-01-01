@@ -265,6 +265,8 @@ int drv_init(Drivetrain *d, const DrvCar *car, const DrvTune *tune) {
         d->wheel[i].dir = DRV_DIR_STOPPED;
     }
     drv_env_default(&d->env);
+    { float m = 0.0f; for (int i = 0; i < DRV_TORQUE_SAMPLES; i++) m = fmaxf(m, d->car.torque_secondary[i]);
+      turbo_init(&d->turbo, m); }
 
     float rpm0 = d->tune.initial_rpm > 0.0f ? d->tune.initial_rpm : d->car.idle_rpm;       /* U-15 */
     d->omega_e = (float)clampd((double)rpm0 * DRV_KW, (double)d->car.idle_rpm * DRV_KW, (double)d->car.max_rpm * DRV_KW);
@@ -514,6 +516,8 @@ void drv_integrate(Drivetrain *d, float h) {
         w->omega = (float)((double)w->omega + dh * w_dot[i]);
     }
     drv_post(d);
+    turbo_tick(&d->turbo, h, (float)(d->omega_e * DRV_KR), d->throttle_mult * d->throttle, d->limiter,
+               d->car.idle_rpm, d->car.max_rpm);
 }
 
 void drv_post(Drivetrain *d) {

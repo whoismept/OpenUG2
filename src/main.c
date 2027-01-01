@@ -15895,7 +15895,8 @@ int main(int argc, char **argv) {
                 hs.have_nos = race_nos_allowed; hs.have_nitro_tank = race_nos_allowed; hs.nitro_tank = nitrous_level(&g_nitrous);
             } else
             hs.have_nitro_tank = 0;   /* no capacity/depletion system exists */
-            hs.have_boost = hs.have_turbo; hs.boost = g_turbo_reading;
+            hs.have_boost = hs.have_turbo; hs.boost_is_pressure = (unsigned char)stage1_active;
+            hs.boost = stage1_active ? g_stage1.drivetrain.turbo.boost : g_turbo_reading;
             hs.have_money = (unsigned char)career_on;   /* career.h bank balance */
             hs.money = (long)(career.money > LONG_MAX ? LONG_MAX : career.money);
 

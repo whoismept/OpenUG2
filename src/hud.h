@@ -41,9 +41,10 @@ typedef struct {
                                     dial entirely (not a greyed-out dial). */
     unsigned char have_nitro_tank;
     unsigned char have_boost;
+    unsigned char boost_is_pressure;
     unsigned char have_money;
     float nitro_tank;         /* 0..1, meaningful only if have_nitro_tank */
-    float boost;              /* on the dial's own scale, -30..40; meaningful only if have_boost */
+    float boost;              /* pressure if boost_is_pressure, otherwise the legacy dial scale */
     long  money;              /* meaningful only if have_money */
 
     /* --- world placement --- */
