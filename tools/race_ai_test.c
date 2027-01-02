@@ -584,6 +584,46 @@ static void rising_deck_course_test(const char *root) {
     free(path.xy);phys_wall_index_build(NULL,NULL,0);world_ground_grid_activate(NULL);world_ground_grid_free(&grid);
 }
 
+/* A shorter lane runs `deck` metres below the edge of the road. Without a rail in between, as where the region is not
+   loaded yet, the course still stays on its own lane instead of going over the edge. Distances may also be
+   authored against the driving direction. With `join`, both lanes start at the grid and never meet again, so
+   only the way from the grid to the course tells them apart. */
+static void sheer_drop_course_test(const char *root,float deck,float edge,int reverse,int join) {
+    parallel_lane_file(root);
+    char file[512];snprintf(file,sizeof file,"%s/ROUTESTEST/Routes1F.bin",root);
+    FILE *f=fopen(file,"r+b");assert(f);
+    for(int lane=0;lane<2;lane++)for(int k=0;k<5;k++) {
+        /* without `join` the lower lane starts a little later, so the course can only reach it over the edge */
+        float along=lane && !join?10+17.5f*k:20*k,point[]={-20+along,lane?12:k==2 || k==3 || (join && k==4)?-40:0,reverse?80-along:along};
+        int16_t h=lane?0:(int16_t)(deck*8);
+        unsigned char z[2]={(unsigned char)h,(unsigned char)((uint16_t)h>>8)};
+        long record=24+lane*(140+5*56)+128+k*56;
+        assert(!fseek(f,record+4,SEEK_SET));assert(fwrite(point,4,3,f)==3);
+        assert(!fseek(f,record+22,SEEK_SET));assert(fwrite(z,1,2,f)==2);
+    }
+    assert(!fclose(f));
+    float upper[]={-50,-60,deck,0,0,110,-60,deck,0,0,110,edge,deck,0,0,-50,edge,deck,0,0};
+    float lower[]={-50,edge,0,0,0,110,edge,0,0,0,110,40,0,0,0,-50,40,0,0,0};
+    uint16_t ix[]={0,1,2,0,2,3};
+    N2Mesh meshes[]={{.verts=upper,.nverts=4,.idx=ix,.nidx=6,.cat=N2_ROAD},{.verts=lower,.nverts=4,.idx=ix,.nidx=6,.cat=N2_ROAD}};
+    N2Scene scene={meshes,2,2};float bounds[][4]={{-50,-60,110,edge},{-50,edge,110,40}};
+    WGroundGrid grid={0};assert(world_ground_grid_build(&grid,&scene,bounds));world_ground_grid_activate(&grid);
+    phys_wall_index_build(NULL,NULL,0);
+    AiTrafficWorld world={.scene=&scene,.race_pace=50};
+    AiCar player={.pos={-30,0,deck},.half_length=2,.half_width=.85f,.height=1.5f},cars[N_RACE_AI]={0};
+    for(int k=0;k<N_RACE_AI;k++)cars[k]=player;
+    AiRace drivers[N_RACE_AI]={0};N2Path path={0};
+    WEvent event={.id=1,.reg="TEST",.npoly=2,.poly={{-20,0},{60,0}},.info={.kind=N2_RACE_SPRINT}};
+    WRace race={.active=1,.maxlaps=1,.ngate=3,.ngrid=3,.gate={{.x=-20,.dx=1,.half=60},{.x=20,.dx=1,.half=60},{.x=60,.dx=1,.half=60}},
+        .grid={{-16,0,deck},{-10,0,deck},{-4,0,deck}}};
+    int count=ai_race_prepare(root,&event,&race,&world,&path,cars,drivers,&player);
+    float highest=-INFINITY;for(int j=0;j<path.n;j++)highest=fmaxf(highest,path.xy[2*j+1]);
+    fprintf(stderr,"sheer drop course deck%.1f edge%.0f reverse%d join%d: %d cars, %d nodes, up to y%.1f\n",deck,edge,reverse,join,count,path.n,highest);
+    assert(count==3 && path.n>10);
+    assert((highest<edge)==(deck>2*player.half_length)); /* a lower step is no obstacle */
+    free(path.xy);world_ground_grid_activate(NULL);world_ground_grid_free(&grid);
+}
+
 /* Prefer the physically supported route whose authored height matches the
    grid's deck over a closer XY chain authored for an unreachable upper road. */
 static void authored_layer_test(const char *root) {
@@ -2562,6 +2602,11 @@ int main(void) {
     branch_terrain_test(root);
     gore_entrance_test(root);
     sidestep_course_test(root);
+    for(int reverse=0;reverse<2;reverse++)sheer_drop_course_test(root,10,6,reverse,0);
+    sheer_drop_course_test(root,5.5f,6,0,0);
+    sheer_drop_course_test(root,3,6,0,0);
+    sheer_drop_course_test(root,10,11,0,0); /* the edge lies within the last step of the sweep */
+    sheer_drop_course_test(root,10,6,0,1);
     connection_layer_test(root,0);connection_layer_test(root,1);
     grid_layer_loop_test(root);
     snprintf(dir,sizeof dir,"%s/ROUTESTEST/Paths1.bin",root);assert(!unlink(dir));
