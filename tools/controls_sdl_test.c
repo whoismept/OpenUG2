@@ -57,6 +57,74 @@ static void mapped_frame(CxInput *c, int pad, int axis, Sint16 value, uint32_t e
           !!(sample.buttons & (1u << 15)) == right, "mapped right trigger held/sample = %d", right);
 }
 
+/* A device whose axes rest at one end, like a wireless keyboard receiver that reports ten unused axes at their
+ * minimum: nothing may drive until an axis really moves. */
+#if SDL_VERSION_ATLEAST(2, 24, 0)                               /* SDL_JoystickAttachVirtualEx */
+static void SDLCALL rest_at_minimum(void *user) {
+    SDL_Joystick *j = SDL_JoystickFromInstanceID(*(SDL_JoystickID *)user);
+    for (int a = 0; j && a < 10; a++) if (SDL_JoystickGetAxis(j, a) == 0) SDL_JoystickSetVirtualAxis(j, a, -32768);
+}
+static void resting_axis_tests(CxInput *c) {
+    SDL_VirtualJoystickDesc desc;
+    memset(&desc, 0, sizeof desc);
+    desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    desc.type = SDL_JOYSTICK_TYPE_UNKNOWN;
+    desc.naxes = 10; desc.nbuttons = 21; desc.nhats = 1;
+    static SDL_JoystickID id = -1;
+    desc.userdata = &id; desc.Update = rest_at_minimum;         /* so that SDL's very first reading is the minimum */
+    int vi = SDL_JoystickAttachVirtualEx(&desc);
+    CHECK(vi >= 0, "resting device attached");
+    if (vi < 0) return;
+    id = SDL_JoystickGetDeviceInstanceID(vi);
+    SDL_Joystick *held = SDL_JoystickOpen(vi);
+    Sint16 first = 0;
+    CHECK(SDL_JoystickGetAxisInitialState(held, 0, &first) && first == -32768, "its axes start at the minimum (%d)", first);
+    cx_init(c);
+    int p = find_virtual(c);
+    CHECK(p >= 0 && !c->gc[p], "it is opened as a plain joystick");
+    if (p >= 0) {
+        uint32_t src = CX_SRC_PAD(p);
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) cx_joy_edges(c, &e);
+        memset(&e, 0, sizeof e);                                /* SDL may also announce the first position */
+        e.type = SDL_JOYAXISMOTION; e.jaxis.which = id; e.jaxis.value = -32768;
+        for (int a = 0; a < 10; a++) { e.jaxis.axis = (Uint8)a; cx_joy_edges(c, &e); }
+        CHECK(cx_throttle_src(c, NULL, src) == 0 && cx_steer_src(c, NULL, src) == 0, "untouched axes do not drive (%f, %f)",
+              cx_throttle_src(c, NULL, src), cx_steer_src(c, NULL, src));
+        CHECK(!cx_pad_playable(c, p), "it is not offered as player two's controller");
+        /* The steering axis moves and comes back to the same end: now it is a real full lock. */
+        int steer = c->b.pad[p].dev.axis[CB_ROLE_STEER] / 4;
+        SDL_JoystickSetVirtualAxis(held, steer, 32767);
+        SDL_JoystickUpdate();
+        while (SDL_PollEvent(&e)) cx_joy_edges(c, &e);
+        CHECK(cx_steer_src(c, NULL, src) < -0.99f, "the axis counts as soon as it moves");
+        CHECK(cx_pad_playable(c, p), "once used it is a controller");
+        SDL_JoystickSetVirtualAxis(held, steer, -32768);
+        SDL_JoystickUpdate();
+        while (SDL_PollEvent(&e)) cx_joy_edges(c, &e);
+        CHECK(cx_steer_src(c, NULL, src) == 1, "a moved axis reaches full lock");
+        CHECK(cx_throttle_src(c, NULL, src) == 0, "the other axes still do not drive");
+    }
+    cx_shutdown(c);
+    cx_init(c);
+    p = find_virtual(c);
+    CHECK(p >= 0, "opened again");
+    if (p >= 0) {
+        SDL_Event e;
+        memset(&e, 0, sizeof e);
+        e.type = SDL_JOYBUTTONDOWN; e.jbutton.which = id; e.jbutton.button = 20;
+        cx_joy_edges(c, &e);
+        CHECK(!cx_pad_playable(c, p), "a button beyond the sixteen that can be bound does not count");
+        e.jbutton.button = 3;
+        cx_joy_edges(c, &e);
+        CHECK(cx_pad_playable(c, p), "a button press counts as use too");
+    }
+    cx_shutdown(c);
+    SDL_JoystickClose(held);
+    SDL_JoystickDetachVirtual(vi);
+}
+#endif
+
 static void mapped_tests(CxInput *c) {
     static const char *maps[] = {
         "leftx:a0~,righty:a3~,lefttrigger:a4~,righttrigger:a5~",
@@ -222,7 +290,9 @@ int main(void) {
     SDL_JoystickSetVirtualAxis(j, 0, 1000);
     SDL_JoystickUpdate();
     CHECK(cx_steer(c, NULL) == 0.0f, "inside the dead zone");
-    /* combined pedals on Rz, direction +1: negative output = throttle */
+    /* combined pedals on Rz, direction +1: negative output = throttle. Rz was moved above; the game sees every event. */
+    SDL_Event moved;
+    while (SDL_PollEvent(&moved)) cx_joy_edges(c, &moved);
     SDL_JoystickSetVirtualAxis(j, 5, -32768);
     SDL_JoystickUpdate();
     CHECK(cx_throttle(c, NULL) > 0.99f, "combined axis pushed negative: throttle");
@@ -418,6 +488,9 @@ int main(void) {
         cx_shutdown(c);
         SDL_JoystickDetachVirtual(wi);
     }
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    resting_axis_tests(c);
+#endif
     mapped_tests(c);
     free(c);
     SDL_Quit();

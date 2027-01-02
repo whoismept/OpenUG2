@@ -90,6 +90,8 @@ static void open_pad(CxInput *c, int device_index, int slot) {
     if (!j) return;
     CbPad *p = &c->b.pad[slot];
     memset(p, 0, sizeof *p);
+    c->axis_moved[slot] = 0;
+    c->pressed[slot] = 0;
     c->joy[slot] = j;
     if (SDL_IsGameController(device_index)) c->gc[slot] = SDL_GameControllerOpen(device_index);
     SDL_JoystickGUID g = SDL_JoystickGetGUID(j);
@@ -363,7 +365,14 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
         for (int i = 0; i < CB_MAX_PADS; i++) {
             if (!c->joy[i] || SDL_JoystickInstanceID(c->joy[i]) != e->jbutton.which) continue;
             int b = e->jbutton.button;
-            if (b >= 0 && b < CB_BIND_BUTTONS) { int a = c->b.pad[i].dev.binding[b]; if (a > 0 && a < 32) out |= 1u << a; }
+            if (b >= 0 && b < CB_BIND_BUTTONS) { c->pressed[i] = 1; int a = c->b.pad[i].dev.binding[b]; if (a > 0 && a < 32) out |= 1u << a; }
+        }
+    } else if (e->type == SDL_JOYAXISMOTION) {          /* SDL may announce the first position itself: no movement yet */
+        for (int i = 0; i < CB_MAX_PADS; i++) {
+            Sint16 first;
+            if (c->joy[i] && SDL_JoystickInstanceID(c->joy[i]) == e->jaxis.which && e->jaxis.axis < CB_AXIS_COUNT &&
+                SDL_JoystickGetAxisInitialState(c->joy[i], e->jaxis.axis, &first) && e->jaxis.value != first)
+                c->axis_moved[i] |= 1u << e->jaxis.axis;
         }
     } else if (e->type == SDL_CONTROLLERAXISMOTION) {
         for (int i = 0; i < CB_MAX_PADS; i++) {
@@ -384,6 +393,7 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
             if (!c->joy[i] || SDL_JoystickInstanceID(c->joy[i]) != e->jhat.which) continue;
             int h = e->jhat.hat;
             if (h < 0 || h >= CB_BIND_POVS) continue;
+            if (e->jhat.value != SDL_HAT_CENTERED) c->pressed[i] = 1;
             Uint8 now = e->jhat.value, fresh = (Uint8)(now & ~c->hat_prev[i][h]);
             c->hat_prev[i][h] = now;
             for (int d = 0; d < 4; d++) {
@@ -421,9 +431,16 @@ int cx_joy_button_is(const CxInput *c, SDL_JoystickID instance, int button, int 
     return 0;
 }
 
+/* An axis nobody has touched yet says nothing. Some devices that are no controllers at all, such as wireless
+ * keyboard receivers, list unused axes that rest at one end and would be full throttle and full lock. */
+static int axis_untouched(const CxInput *c, int pad, int slot) {
+    Sint16 first;
+    return !(c->axis_moved[pad] & (1u << slot)) && SDL_JoystickGetAxisInitialState(c->joy[pad], slot, &first) &&
+           SDL_JoystickGetAxis(c->joy[pad], slot) == first;
+}
 static float axis_unit(const CxInput *c, int pad, int offset) {      /* -1..1 */
     int slot = offset / 4;
-    if (!c->joy[pad] || slot >= SDL_JoystickNumAxes(c->joy[pad])) return 0.0f;
+    if (!c->joy[pad] || slot >= SDL_JoystickNumAxes(c->joy[pad]) || axis_untouched(c, pad, slot)) return 0.0f;
     float v = (float)axis_value(c, pad, slot) / 32768.0f;
     return v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
 }
@@ -503,6 +520,11 @@ int cx_split_key(int key, int right) {
     case SDL_SCANCODE_ESCAPE: return CB_ACT_PAUSE;
     default: return 0;
     }
+}
+
+int cx_pad_playable(const CxInput *c, int i) {
+    return c->joy[i] && SDL_JoystickGetAttached(c->joy[i]) &&
+           (c->gc[i] || c->b.pad[i].info.wheel || c->axis_moved[i] || c->pressed[i]);
 }
 
 uint32_t cx_event_source(const CxInput *c, const SDL_Event *e) {

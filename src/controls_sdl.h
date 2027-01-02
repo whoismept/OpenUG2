@@ -29,6 +29,8 @@ typedef struct CxInput {
     int keyboard_writable;
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
     Uint8 vbtn_prev[CB_MAX_PADS][CB_VBTN_COUNT];
+    uint32_t axis_moved[CB_MAX_PADS];  /* bit a: raw axis a has moved since the pad was opened */
+    Uint8 pressed[CB_MAX_PADS];        /* a button or hat that can be bound has been used since then */
     int ready;
     uint32_t drive_sources;            /* session-only routing; zero keeps all existing sources */
 } CxInput;
@@ -55,6 +57,8 @@ void cx_sample(const CxInput *c, int i, CbPadSample *out);
 #define CX_SRC_LEFT_KEYS (1u << 30)
 #define CX_SRC_RIGHT_KEYS (1u << 31)
 int cx_split_key(int scancode, int right);
+/* Somebody can play with pad `i`: a recognised controller, a wheel, or a plain joystick that has given input. */
+int cx_pad_playable(const CxInput *c, int i);
 uint32_t cx_event_source(const CxInput *c, const SDL_Event *event);
 int cx_action_down_src(const CxInput *c, const Uint8 *keys, int action, uint32_t mask);
 float cx_throttle_src(const CxInput *c, const Uint8 *keys, uint32_t mask);
