@@ -80,9 +80,22 @@ int main(void) {
         d = *rhi_sampler_desc(rhi_texture_sampler(texture));
         assert(d.max_anisotropy == 2 && d.mip_filter == RHI_MIP_NONE && d.wrap_u == RHI_WRAP_CLAMP);
     }
+    {   /* the Texture Filtering option on a texture with a mip chain: bilinear, anisotropic, trilinear */
+        static const struct { int level; RhiMipFilter mip; } want[] = { { 0, RHI_MIP_NEAREST }, { 2, RHI_MIP_LINEAR }, { 1, RHI_MIP_LINEAR } };
+        RhiTexture mipped = upload_tex(&image);
+        assert(mipped.id && rhi_sampler_desc(rhi_texture_sampler(mipped))->mip_filter == RHI_MIP_LINEAR);
+        for (int i = 0; i < 3; i++) {
+            render_texture_filtering(want[i].level);
+            d = *rhi_sampler_desc(rhi_texture_sampler(mipped));
+            assert(d.mip_filter == want[i].mip && d.min_filter == RHI_FILTER_LINEAR);
+            assert(d.max_anisotropy == (want[i].level == 2 ? (float)g_tex_aniso_max : 1.0f));
+            assert(rhi_sampler_desc(rhi_texture_sampler(texture))->mip_filter == RHI_MIP_NONE);
+        }
+        rhi_texture_destroy(mipped);
+    }
     rhi_texture_destroy(texture); rhi_texture_destroy(guard);
     render_texture_detail(1); /* Tracking skips dead handles. */
     assert(glGetError() == GL_NO_ERROR);
     rhi_device_destroy(); SDL_DestroyWindow(window); SDL_Quit();
-    puts("rhi_sampler_test: PASS (allocation rollback, descriptors, filters, clamp, live detail, binding, dead handles)");
+    puts("rhi_sampler_test: PASS (allocation rollback, descriptors, filters, clamp, live detail, filtering option, binding, dead handles)");
 }

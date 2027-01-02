@@ -25,24 +25,26 @@ static LightingPolicy lighting_policy(const StGraphics *g) {
     return p;
 }
 
-/* Car Reflection, Car Shadow and Road Reflection Detail. apply is 0 when there is
+/* Car Reflection, Car Shadow, Road Reflection Detail and Texture Filtering. apply is 0 when there is
  * no saved setting, so the built-in defaults stay. Reflection Update Rate 0 skips
  * the scene capture (the preset for Level Of Detail 1 and 2), 1..3 refresh a face
  * every third frame, every other frame or every frame; Car Reflection Detail picks
  * 64 or 128 px faces. Car Shadow 0 draws the square footprint and 1..2 the
  * projected body and wheel shadows. Road Reflection Detail 0..1 keeps the
  * surface highlights only; 2 adds the wet-road scene reflections and 3 traces
- * them with twice the steps. */
+ * them with twice the steps. Texture Filtering is 0 bilinear, 1 trilinear,
+ * 2 anisotropic. */
 typedef struct {
     int apply;
     int car_reflection_rate, car_reflection_detail;
     int car_shadow;
     int road_reflections, road_reflection_quality;
     int room_reflections;        /* shop floors mirror the room: Road Reflection Detail 1 and up */
+    int texture_filtering;
 } DetailPolicy;
 
 static DetailPolicy detail_policy(const StGraphics *g) {
-    DetailPolicy p = { 0, 2, 0, 1, 0, 1, 1 };
+    DetailPolicy p = { 0, 2, 0, 1, 0, 1, 1, 2 };
     int level = g ? g->v[ST_GFX_PERF_LEVEL] : 0;
     if (level <= 0) return p;
     int rate = g->v[ST_GFX_CAR_ENV_MAP], road = g->v[ST_GFX_ROAD_REFLECTION];
@@ -53,6 +55,8 @@ static DetailPolicy detail_policy(const StGraphics *g) {
     p.road_reflections = road >= 2;
     p.road_reflection_quality = road >= 3 ? 2 : 1;
     p.room_reflections = road >= 1;
+    int filter = g->v[ST_GFX_TEXTURE_FILTERING];
+    p.texture_filtering = filter < 0 ? 0 : filter > 2 ? 2 : filter;
     return p;
 }
 

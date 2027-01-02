@@ -400,6 +400,8 @@ void render_texture_clamp_edges(RhiTexture tex);   /* clamp only: mipmaps stay *
 extern int   g_tex_aniso_max;   /* 1 = extension absent; else the GL maximum */
 extern float g_tex_aniso;       /* current setting, clamped to [1, max] */
 void render_texture_detail(float aniso);
+/* The Texture Filtering option: 0 bilinear, 1 trilinear, 2 anisotropic at the card's maximum (trilinear without it). */
+void render_texture_filtering(int level);
 extern int g_tex_s3tc;   /* 1 = GL_EXT_texture_compression_s3tc present; set once at GL init */
 
 /* ---- 3x5 bitmap font (uppercase, digits, _ - /) ---- */

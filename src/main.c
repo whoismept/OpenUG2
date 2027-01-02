@@ -4032,11 +4032,16 @@ static int event_has_authored_barriers(const char *troot, const char *track, int
 
 /* The saved graphics settings. The pause menu loads its own copy lazily, so
  * startup reads the store here. */
+#define FILTER_CHOSEN "OpenUG2_TextureFiltering"   /* as FSAA_CHOSEN: earlier files hold a preset's value nobody saw work */
 static StGraphics graphics_from_store(void) {
     StRegStore store; StGraphics gfx;
     st_gfx_defaults(&gfx);
     gfx.v[ST_GFX_MOTION_BLUR] = 1;   /* on until the menu's own detection or a saved choice says otherwise */
-    if (st_reg_open_default(&store) == ST_OK) { st_gfx_load(&store, &gfx); st_reg_close(&store); }
+    if (st_reg_open_default(&store) == ST_OK) {
+        st_gfx_load(&store, &gfx);
+        if (!st_reg_exists(&store, FILTER_CHOSEN)) gfx.v[ST_GFX_TEXTURE_FILTERING] = 2;
+        st_reg_close(&store);
+    }
     return gfx;
 }
 
@@ -4105,8 +4110,9 @@ static void quick_car_flags(MmCar *c, int n, const Career *career, int career_on
     }
 }
 
-/* Car reflection, car shadow and road reflection from the settings. A command-line
- * --vehicle-quality or --[no-]road-reflections keeps its value. */
+/* Car reflection, car shadow, road reflection and texture filtering from the settings. A command-line
+ * --vehicle-quality, --[no-]road-reflections or --texture-detail keeps its value. */
+static int g_tex_detail_explicit;
 static void apply_detail_policy(DetailPolicy p, int vehicle_explicit, int road_explicit) {
     if (!p.apply) return;
     if (!vehicle_explicit) {
@@ -4117,6 +4123,7 @@ static void apply_detail_policy(DetailPolicy p, int vehicle_explicit, int road_e
     if (!road_explicit) g_dbg.road_reflections = p.road_reflections;
     g_dbg.road_reflection_quality = p.road_reflection_quality;
     g_dbg.room_reflections = p.room_reflections;
+    if (!g_tex_detail_explicit) { render_texture_filtering(p.texture_filtering); g_dbg.tex_detail = g_tex_aniso; }
 }
 
 /* The installed region scene ("STREAM<region>") whose routes hold race event `id`; 0 when none does. */
@@ -4215,6 +4222,7 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
     st_gfx_defaults(gfx);
     const RhiCaps *rc = rhi_caps();
     st_gfx_caps_full(caps, 1 + (rc->max_samples >= 4) + (rc->max_samples >= 8));   /* off, 4x, 8x */
+    if (rc->max_anisotropy <= 1) caps->cap[ST_GFX_TEXTURE_FILTERING] = 1;
     *store_open = st_reg_open_default(store) == ST_OK;
     if (*store_open && st_reg_exists(store, "g_PerformanceLevel")) st_gfx_load(store, gfx);
     else {   /* nothing saved: the first run's detected values (settings SPEC 4.5), not zeros that switch effects off */
@@ -4226,6 +4234,12 @@ static PauseMenu *pause_menu_build(const char *dataroot, StGraphics *gfx, StGfxC
         gfx->v[ST_GFX_FSAA] = 1;
         if (st_reg_exists(store, "g_PerformanceLevel")) st_reg_set_dword(store, "g_FSAALevel", 1);
         st_reg_set_dword(store, FSAA_CHOSEN, 1);
+    }
+    const int filter_saved = *store_open && st_reg_exists(store, "g_PerformanceLevel");
+    if (!filter_saved || !st_reg_exists(store, FILTER_CHOSEN)) {
+        gfx->v[ST_GFX_TEXTURE_FILTERING] = 2;
+        if (filter_saved) st_reg_set_dword(store, "g_TextureFiltering", 2);
+        if (*store_open) st_reg_set_dword(store, FILTER_CHOSEN, 1);
     }
     st_gfx_clamp(gfx, caps);
     pause_menu_set_options(pm, gfx, caps, *store_open ? store : NULL);
@@ -4554,7 +4568,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--rendermode") && i+1 < argc) rendermode = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--vinyl") && i+1 < argc) vinyl_want = argv[++i];
         else if (!strcmp(argv[i], "--texture-detail") && i+1 < argc)
-            g_dbg.tex_detail = (float)atof(argv[++i]);
+            { g_dbg.tex_detail = (float)atof(argv[++i]); g_tex_detail_explicit = 1; }
         else if (!strcmp(argv[i], "--vehicle-quality")) {
             if(i+1>=argc){fprintf(stderr,"--vehicle-quality expects low, medium or high\n");return 2;}
             const char *q=argv[++i];
@@ -9523,7 +9537,7 @@ int main(int argc, char **argv) {
         if (pause_menu) {
             /* Apply / re-init hook (SPEC_GUI 5.4). Changes in opt_gfx are requested immediately and
              * serviced here, at the start of the frame after the change. Lighting, car reflection and
-             * shadow, road reflection, the minimap, the window size, vsync and anti-aliasing follow the settings;
+             * shadow, road reflection, texture filtering, the minimap, the window size, vsync and anti-aliasing follow the settings;
              * the remaining values are not wired yet. */
             OptionsMenu *om = pause_menu_options(pause_menu);
             if (pause_action == FE_ACTION_QUIT && !main_menu_is_open(main_menu) && menu_opt && !menu_failed) lp_stop(&g_cx);

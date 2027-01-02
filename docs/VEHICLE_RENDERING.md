@@ -323,7 +323,8 @@ Verified on the conservatory camera (`--cam-at 200 860 --shot-yaw 215
 ## Texture detail setting (2026-09-20)
 
 `Lighting & Environment > Texture detail` in the developer menu, `--texture-detail N`
-on the command line, `g_dbg.tex_detail` in code. It is anisotropic filtering,
+on the command line, `g_dbg.tex_detail` in code; the options menu's Texture Filtering row
+sets it too (bilinear, trilinear or the maximum, `render_texture_filtering`). It is anisotropic filtering,
 1x (plain trilinear) up to the GL maximum, defaulting to the maximum.
 
 Trilinear samples a square footprint, so a surface seen at a grazing angle drops

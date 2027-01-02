@@ -915,6 +915,11 @@ static void test_detail_policy(void) {
     st_gfx_set_level(&g, &caps, 5, 1.0);
     p = detail_policy(&g);
     CHECK(p.car_reflection_rate == 3 && p.road_reflection_quality == 2, "level 5: every frame, fine trace");
+    CHECK(p.texture_filtering == 2, "level 5: anisotropic textures");
+    st_gfx_set_level(&g, &caps, 4, 1.0);
+    CHECK(detail_policy(&g).texture_filtering == 1, "level 4: trilinear textures");
+    g.v[ST_GFX_TEXTURE_FILTERING] = 7;
+    CHECK(detail_policy(&g).texture_filtering == 2, "texture filtering is clamped");
     g.v[ST_GFX_CAR_ENV_MAP] = 9; g.v[ST_GFX_CAR_ENV_MAP_UPDATE] = 0; g.v[ST_GFX_CAR_SHADOW] = 0;
     g.v[ST_GFX_ROAD_REFLECTION] = 1;
     p = detail_policy(&g);

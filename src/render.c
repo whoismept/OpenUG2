@@ -2052,6 +2052,7 @@ int render_car_glass_order(const N2Scene *scene,const float mvp[16],int *order) 
 int g_tex_s3tc = 0;
 int   g_tex_aniso_max = 1;
 float g_tex_aniso     = 1.0f;
+static RhiMipFilter g_tex_mip = RHI_MIP_LINEAR;   /* between mip levels: blended, or the nearer one */
 
 /* Every texture this renderer owns, so a detail change can re-apply to all of
  * them. Handles are recorded on upload and checked with rhi_texture_is_live
@@ -2068,11 +2069,11 @@ static void tex_track(RhiTexture id) {
     }
     g_tex_all[g_tex_all_n++] = id;
 }
-/* Sampler of an uploaded texture: trilinear with the current anisotropy when
+/* Sampler of an uploaded texture: the current mip filter and anisotropy when
  * it has a full mip chain, bilinear on level 0 when it has not. */
 static RhiSampler tex_sampler(int mipped) {
     RhiSamplerDesc d = { RHI_FILTER_LINEAR, RHI_FILTER_LINEAR,
-                         mipped ? RHI_MIP_LINEAR : RHI_MIP_NONE,
+                         mipped ? g_tex_mip : RHI_MIP_NONE,
                          RHI_WRAP_REPEAT, RHI_WRAP_REPEAT, mipped ? g_tex_aniso : 1.0f };
     return rhi_sampler_create(&d);
 }
@@ -2103,12 +2104,12 @@ void render_texture_clamp_edges(RhiTexture tex) {
     d.wrap_u = d.wrap_v = RHI_WRAP_CLAMP;
     tex_change_sampler(tex, &d);
 }
-void render_texture_detail(float aniso) {
-    if (g_tex_aniso_max <= 1) { g_tex_aniso = 1.0f; return; }
-    if (aniso < 1.0f) aniso = 1.0f;
+static void tex_refilter(float aniso, RhiMipFilter mip) {
     if (aniso > (float)g_tex_aniso_max) aniso = (float)g_tex_aniso_max;
-    if (aniso == g_tex_aniso) return;
+    if (!(aniso >= 1.0f)) aniso = 1.0f;
+    if (aniso == g_tex_aniso && mip == g_tex_mip) return;
     g_tex_aniso = aniso;
+    g_tex_mip = mip;
     RhiStateSnapshot saved; rhi_cmd_save_state(&saved);   /* sampler changes bind */
     int live = 0;
     for (int i = 0; i < g_tex_all_n; i++) {
@@ -2116,10 +2117,15 @@ void render_texture_detail(float aniso) {
         g_tex_all[live++] = g_tex_all[i];
         RhiSamplerDesc d = *rhi_sampler_desc(rhi_texture_sampler(g_tex_all[i]));
         d.max_anisotropy = g_tex_aniso;
+        if (d.mip_filter != RHI_MIP_NONE) d.mip_filter = g_tex_mip;
         tex_change_sampler(g_tex_all[i], &d);
     }
     g_tex_all_n = live;                                 /* compact away dead ids */
     rhi_cmd_restore_state(&saved);
+}
+void render_texture_detail(float aniso) { tex_refilter(aniso, g_tex_mip); }
+void render_texture_filtering(int level) {
+    tex_refilter(level >= 2 ? (float)g_tex_aniso_max : 1.0f, level <= 0 ? RHI_MIP_NEAREST : RHI_MIP_LINEAR);
 }
 
 /* tex_override.c: sampler + tracking for an override it has just uploaded. */

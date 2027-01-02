@@ -101,6 +101,7 @@ Spec refs: camera `docs/cleanroom-camera/SPEC.md` s13; HUD `docs/cleanroom-hud/S
 | SET-04 | Preset level outside 0..5 clamped | choice | `src/settings.c` | impl 4 |
 | SET-05 | Safe-mode `/s` matched case-insensitively | choice | `src/settings.c` | impl 5, SPEC 11.7 |
 | SET-06 | Container trailing slack accepted; block B size must be 54930 | choice | — | impl 6-7 |
+| SET-08 | Texture Filtering: 0 takes the nearer mip level, 1 blends the two, 2 adds anisotropy. The level of anisotropy is the card's maximum, as OpenUG2 already had it (`--texture-detail` keeps its value); the original's level is not known | spec / choice | `src/render.c`, `src/graphics_policy.h` | SPEC 2.3 |
 | SET-07 | EA TRAX masks indexed by track id; auto-detect stores performance level; autosave non-zero = set | choice | — | impl 2, 3, 8 |
 
 ## Options GUI
