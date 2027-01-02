@@ -338,6 +338,7 @@ HudBaseline *hud_baseline_init(const char *dataroot) {
               h->art[a].arc.a0 = fit.a0; h->art[a].arc.a1 = fit.a1; }
             free(t.rgb); free(t.alpha); free(t.dxt);
         }
+        free(tpk.blk);
         free(d);
     }
     for (int a = 0; a < ART_COUNT; a++)

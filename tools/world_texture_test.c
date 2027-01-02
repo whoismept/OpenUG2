@@ -515,9 +515,12 @@ static void test_incremental_retirement(void) {
             r->resources.ordinary[i].vbo=rhi_buffer_create(
                 &(RhiBufferDesc){RHI_BUFFER_VERTEX,RHI_UPDATE_STATIC,4,ids});
             ids[i]=rhi_gl_buffer_name(r->resources.ordinary[i].vbo);
+            r->resources.ordinary[i].props=calloc(1,sizeof *r->resources.ordinary[i].props);
             r->world.scene.meshes[i].verts=malloc(4);
             r->world.scene.meshes[i].idx=malloc(2);
             r->world.scene.meshes[i].vcol=malloc(4);
+            r->world.scene.meshes[i].wall_verts=malloc(4);
+            r->world.scene.meshes[i].wall_idx=malloc(2);
         }
         r->world.vista.meshes[0].verts=malloc(4);
         assert(!world_resident_retire_step(&r,0));
