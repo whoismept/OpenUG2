@@ -28,6 +28,148 @@ static int find_virtual(const CxInput *c) {
     return -1;
 }
 
+/* A layout with pedals on the right stick and shifting on the triggers, as an older profile can hold. */
+static void stick_pedals(CbPad *p) {
+    StInputDevice *d = &p->dev;
+    d->assigned[CB_ROLE_THROTTLE] = d->assigned[CB_ROLE_BRAKE] = 0;
+    d->axis[CB_ROLE_COMBINED] = 4 * p->info.std_pedal_axis;
+    d->dir[CB_ROLE_COMBINED] = 1;
+    d->assigned[CB_ROLE_COMBINED] = d->combined_mode = 1;
+    d->binding[CB_VBTN_FIRST] = CB_ACT_SHIFT_DOWN;
+    d->binding[CB_VBTN_FIRST + 1] = CB_ACT_SHIFT_UP;
+}
+
+static float pulled(CxInput *c, int pad, int axis, int value) {
+    SDL_JoystickSetVirtualAxis(c->joy[pad], axis, (Sint16)value);
+    SDL_GameControllerUpdate();
+    for (SDL_Event e; SDL_PollEvent(&e);) (void)cx_joy_edges(c, &e);
+    return cx_throttle(c, NULL);
+}
+
+/* Binds an action in the Controls menu by moving one raw axis from `rest` to `value` within a frame. */
+static void capture(CxInput *c, int pad, int action, int axis, int rest, int value) {
+    CbPadCapture pc;
+    CbPadSample s;
+    CbPad *p = &c->b.pad[pad];
+    (void)pulled(c, pad, axis, rest);
+    cb_pad_capture_begin(&pc);
+    cx_sample(c, pad, &s);
+    (void)cb_pad_capture_mapped(&p->dev, &p->info, &pc, action, 0, &s);
+    (void)pulled(c, pad, axis, value);
+    cx_sample(c, pad, &s);
+    CHECK(cb_pad_capture_mapped(&p->dev, &p->info, &pc, action, 0, &s) == 1, "action %d captured", action);
+    (void)pulled(c, pad, axis, rest);
+}
+
+/* Triggers as pedals: lt/rt are the raw axes, pulled at lfull/rfull, and released at rest. */
+static void trigger_tests(CxInput *c, int p, int lt, int lfull, int rt, int rfull, int rest) {
+    StInputDevice *d = &c->b.pad[p].dev;
+    CHECK(cx_throttle(c, NULL) == 0.0f, "released triggers do not drive");
+    float half = pulled(c, p, rt, rest + (rfull - rest) / 2);
+    CHECK(half > 0.3f && half < 0.5f, "half the right trigger: %.2f", half);
+    CHECK(pulled(c, p, rt, rfull) > 0.99f, "right trigger accelerates");
+    if (lt != rt) CHECK(pulled(c, p, lt, lfull) == 0.0f, "both triggers cancel out");
+    (void)pulled(c, p, rt, rest);
+    CHECK(pulled(c, p, lt, lfull) < -0.99f, "left trigger brakes");
+    CHECK(pulled(c, p, lt, rest) == 0.0f, "released again");
+
+    capture(c, p, CB_ACT_NITROUS, lt, rest, lfull);
+    CHECK(pulled(c, p, lt, lfull) == 0.0f && cx_action_down(c, NULL, CB_ACT_NITROUS), "a trigger bound to nitrous no longer brakes");
+    (void)pulled(c, p, lt, rest);
+    CHECK(pulled(c, p, rt, rfull) > 0.99f, "the other trigger still accelerates");
+    (void)pulled(c, p, rt, rest);
+    capture(c, p, CB_ACT_THROTTLE, rt, rest, rfull);
+    CHECK(pulled(c, p, lt, lfull) == 0.0f, "binding the throttle again does not bring the brake back");
+    (void)pulled(c, p, lt, rest);
+    capture(c, p, CB_ACT_BRAKE, lt, rest, lfull);
+    CHECK(pulled(c, p, lt, lfull) < -0.99f && !cx_action_down(c, NULL, CB_ACT_NITROUS), "and back to the brake, by its travel");
+    (void)pulled(c, p, lt, rest);
+    CHECK(pulled(c, p, rt, rfull) > 0.99f && !d->binding[CB_VBTN_FIRST] && !d->binding[CB_VBTN_FIRST + 1], "both pedals again");
+    (void)pulled(c, p, rt, rest);
+}
+
+/* One capture from a list of frames; returns the frame that bound something, -1 = none. */
+static int capture_frames(StInputDevice *d, const CbPadInfo *info, int action, const CbPadSample *f, int n) {
+    CbPadCapture pc;
+    cb_pad_capture_begin(&pc);
+    for (int i = 0; i < n; i++) if (cb_pad_capture_mapped(d, info, &pc, action, 0, &f[i])) return i;
+    return -1;
+}
+
+/* Rebinding in the Controls menu on the default layout; rt is slot 7. Button 7 is a raw button some pads press with it. */
+static void rebind_tests(const CbPad *pad) {
+    CbPadInfo unnamed = pad->info, *info = &unnamed;
+    for (int e = 0; e < CB_STD_COUNT; e++) if (unnamed.std_ctl[e] == 7) unnamed.std_ctl[e] = -1;   /* not in the mapping */
+    StInputDevice d = {0};
+    CbPadSample rest = {0}, a = {0}, light = {0}, full = {0}, stick = {0}, slow[60];
+    for (int p = 0; p < CB_BIND_POVS; p++) rest.pov[p] = -1;
+    a = light = full = stick = rest;
+    a.buttons = 1;
+    light.axis[7] = 600; light.buttons = 1u << 7;
+    full.axis[7] = 32767; full.buttons = (1u << 7) | (1u << 15);
+    stick.axis[info->std_pedal_axis] = -32768;
+    CbPadSample press_a[] = { rest, a }, pull[] = { rest, light, full }, push[] = { rest, stick };
+
+    cb_pad_defaults(&d, info);
+    CHECK(capture_frames(&d, info, CB_ACT_NITROUS, pull, 3) == 1 && d.binding[7] == CB_ACT_NITROUS && !d.assigned[CB_ROLE_THROTTLE] &&
+          d.assigned[CB_ROLE_BRAKE], "the trigger's raw button takes nitrous and ends the pedal");
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, press_a, 2) == 1 && d.binding[7] == CB_ACT_NITROUS && d.binding[0] == CB_ACT_THROTTLE,
+          "the throttle on a button leaves the trigger's nitrous alone");
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, pull, 3) == 2 && !d.binding[7] && d.assigned[CB_ROLE_THROTTLE] &&
+          d.axis[CB_ROLE_THROTTLE] == 28, "the throttle back on the trigger is the axis, not its button");
+
+    cb_pad_defaults(&d, info);
+    CbPadSample both = full, touch = light;         /* X together with the trigger */
+    both.buttons |= 1u << info->std_ctl[CB_STD_WEST];
+    touch.buttons = 1u << info->std_ctl[CB_STD_WEST];
+    CbPadSample pull_x[] = { rest, both }, x_touch[] = { rest, touch };
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, pull_x, 2) == 1 && d.binding[info->std_ctl[CB_STD_WEST]] == CB_ACT_ENTER_RACE,
+          "a button pressed by chance keeps its action");
+    CHECK(capture_frames(&d, info, CB_ACT_NITROUS, x_touch, 2) == 1 && d.assigned[CB_ROLE_THROTTLE], "a touched trigger keeps its pedal");
+
+    cb_pad_defaults(&d, info);
+    cb_pad_assign_axis(&d, CB_ACT_THROTTLE, info->std_trigger_axis[1], 1);
+    CHECK(capture_frames(&d, info, CB_ACT_NITROUS, pull, 3) == 1 && !d.assigned[CB_ROLE_THROTTLE], "a raw trigger pedal of an older profile ends too");
+    cb_pad_defaults(&d, info);
+    cb_pad_assign_axis(&d, CB_ACT_BRAKE, info->std_trigger_axis[1], 1);
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, pull, 3) == 2 && d.assigned[CB_ROLE_THROTTLE] && !d.assigned[CB_ROLE_BRAKE],
+          "an older brake on the same trigger makes way");
+
+    cb_pad_defaults(&d, info);
+    for (int i = 0; i < 60; i++) { slow[i] = rest; slow[i].axis[7] = i < 41 ? i * 799 : 0; }
+    d.assigned[CB_ROLE_THROTTLE] = 0;
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, slow, 60) == 11 && d.dir[CB_ROLE_THROTTLE] == 1, "a slow pull is bound by its travel");
+
+    cb_pad_defaults(&d, info);
+    CHECK(capture_frames(&d, info, CB_ACT_THROTTLE, push, 2) == 1 && d.axis[CB_ROLE_THROTTLE] == 4 * info->std_pedal_axis &&
+          d.assigned[CB_ROLE_BRAKE] && d.axis[CB_ROLE_BRAKE] == 24, "the throttle on a stick leaves the brake on its trigger");
+    CbPad old = *pad;
+    stick_pedals(&old);
+    CHECK(capture_frames(&old.dev, info, CB_ACT_THROTTLE, pull, 3) == 2 && old.dev.assigned[CB_ROLE_BRAKE] &&
+          old.dev.axis[CB_ROLE_BRAKE] == 4 * info->std_pedal_axis && old.dev.dir[CB_ROLE_BRAKE] == 1, "the brake stays on the shared stick");
+}
+
+/* A mapping whose triggers name axes the pad does not have. */
+static void missing_axis_test(CxInput *c) {
+    int vi = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 11, 1);
+    char guid[33], mapping[512];
+    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(vi), guid, sizeof guid);
+    snprintf(mapping, sizeof mapping, "%s,Missing axes,a:b0,b:b1,leftx:a0,righty:a3,lefttrigger:a20,righttrigger:a21,", guid);
+    CHECK(SDL_GameControllerAddMapping(mapping) >= 0, "install mapping: %s", SDL_GetError());
+    cx_init(c);
+    int p = find_virtual(c);
+    CHECK(p >= 0, "pad with missing axes opened");
+    if (p >= 0) {
+        CbPadSample s;
+        cb_pad_defaults(&c->b.pad[p].dev, &c->b.pad[p].info);
+        cx_sample(c, p, &s);
+        CHECK(cx_throttle_src(c, NULL, CX_SRC_PAD(p)) == 0 && !s.buttons, "missing triggers are not held");
+        CHECK(c->b.pad[p].dev.binding[1] == CB_ACT_THROTTLE, "and leave the gas on a button");
+    }
+    cx_shutdown(c);
+    SDL_JoystickDetachVirtual(vi);
+}
+
 /* Real SDL mapping and event translation, including paired joystick/controller events. */
 static void mapped_frame(CxInput *c, int pad, int axis, Sint16 value, uint32_t expected,
                          int left, int right) {
@@ -58,6 +200,7 @@ static void mapped_frame(CxInput *c, int pad, int axis, Sint16 value, uint32_t e
 }
 
 static void mapped_tests(CxInput *c) {
+    missing_axis_test(c);
     static const char *maps[] = {
         "leftx:a0~,righty:a3~,lefttrigger:a4~,righttrigger:a5~",
         "leftx:+a0,righty:-a3,lefttrigger:-a2,righttrigger:+a2"
@@ -81,7 +224,22 @@ static void mapped_tests(CxInput *c) {
         SDL_JoystickSetVirtualAxis(c->joy[p], 5, m ? 0 : 32767);
         SDL_GameControllerUpdate();
         SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+        /* Trigger pedals saved by an older version hold raw axes and directions. */
+        StInputDevice now = c->b.pad[p].dev, *dev = &c->b.pad[p].dev;
+        if (!m) { cb_pad_assign_axis(dev, CB_ACT_THROTTLE, 5, -1); cb_pad_assign_axis(dev, CB_ACT_BRAKE, 4, -1); }
+        else { cb_pad_assign_axis(dev, CB_ACT_THROTTLE, 2, 1); cb_pad_assign_axis(dev, CB_ACT_BRAKE, 2, -1); }
+        for (int k = 4; k < 6; k++) (void)pulled(c, p, k, 0);      /* the rest position above was set unseen */
+        for (int k = 4; k < 6; k++) (void)pulled(c, p, k, m ? 0 : 32767);
+        CHECK(pulled(c, p, m ? 2 : 5, m ? 32767 : -32768) > 0.99f, "an older profile accelerates as before");
+        (void)pulled(c, p, m ? 2 : 5, m ? 0 : 32767);
+        CHECK(pulled(c, p, m ? 2 : 4, -32768) < -0.99f, "and brakes");
+        (void)pulled(c, p, m ? 2 : 4, m ? 0 : 32767);
+        *dev = now;
+        if (!m) trigger_tests(c, p, 4, -32768, 5, -32768, 32767);
+        else trigger_tests(c, p, 2, -32768, 2, 32767, 0);
+        SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
         memset(c->vbtn_prev, 0, sizeof c->vbtn_prev);
+        stick_pedals(&c->b.pad[p]);
         if (!m) {
             mapped_frame(c, p, 5, 32767, 0, 0, 0);
             mapped_frame(c, p, 5, -32768, 1u << CB_ACT_SHIFT_UP, 0, 1);
@@ -147,8 +305,22 @@ int main(void) {
     const StInputDevice *d = &c->b.pad[vp].dev;
 
     /* Mapped trigger and stick controls must follow the controller mapping. */
-    CHECK(d->axis[CB_ROLE_COMBINED] == 12, "mapped right stick Y is the pedal axis");
-    CHECK(d->binding[15] == CB_ACT_SHIFT_UP, "mapped right trigger shifts up");
+    const int8_t *ctl = c->b.pad[vp].info.std_ctl;
+    CHECK(!d->combined_mode && d->assigned[CB_ROLE_THROTTLE] && d->axis[CB_ROLE_THROTTLE] == 28 && d->assigned[CB_ROLE_BRAKE] &&
+          d->axis[CB_ROLE_BRAKE] == 24 && !d->binding[14] && !d->binding[15], "the triggers are the pedals");
+    CHECK(d->binding[ctl[CB_STD_SOUTH]] == CB_ACT_NITROUS && d->binding[ctl[CB_STD_EAST]] == CB_ACT_HANDBRAKE &&
+          d->binding[ctl[CB_STD_WEST]] == CB_ACT_ENTER_RACE && d->binding[ctl[CB_STD_NORTH]] == CB_ACT_CAMERA &&
+          d->binding[ctl[CB_STD_L1]] == CB_ACT_SHIFT_DOWN && d->binding[ctl[CB_STD_R1]] == CB_ACT_SHIFT_UP &&
+          d->binding[ctl[CB_STD_BACK]] == CB_ACT_READ_SMS, "button defaults of a mapped pad");
+    CbPadInfo plain = c->b.pad[vp].info;            /* a pad without triggers still needs a gas button */
+    StInputDevice plain_defaults = {0};
+    plain.std_ctl[CB_STD_L2] = plain.std_ctl[CB_STD_R2] = plain.std_trigger_axis[0] = plain.std_trigger_axis[1] = -1;
+    plain.vbtn_axis[0] = plain.vbtn_axis[1] = -1;
+    cb_pad_defaults(&plain_defaults, &plain);
+    CHECK(plain_defaults.binding[ctl[CB_STD_EAST]] == CB_ACT_THROTTLE && plain_defaults.binding[ctl[CB_STD_SOUTH]] == CB_ACT_BRAKE &&
+          plain_defaults.binding[ctl[CB_STD_WEST]] == CB_ACT_ENTER_RACE && plain_defaults.assigned[CB_ROLE_COMBINED], "defaults without triggers");
+    rebind_tests(&c->b.pad[vp]);
+    stick_pedals(&c->b.pad[vp]);
     SDL_Event trigger;
     memset(&trigger, 0, sizeof trigger);
     trigger.type = SDL_CONTROLLERAXISMOTION;
@@ -164,8 +336,6 @@ int main(void) {
     trigger.caxis.axis = 3; trigger.caxis.value = 30000;
     CHECK(cx_joy_edges(c, &trigger) == 0, "stick movement produces no trigger edge");
 
-    CHECK(c->b.pad[vp].info.std && d->binding[c->b.pad[vp].info.std_ctl[CB_STD_SOUTH]] == CB_ACT_BRAKE,
-          "mapped south button is brake");
     SDL_JoystickSetVirtualAxis(c->joy[vp], 5, 32767);
     SDL_JoystickUpdate();
     CbPadSample mapped_sample;
