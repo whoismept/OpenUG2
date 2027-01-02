@@ -26,10 +26,11 @@ static void lp_stop(CxInput *input) {
     memset(&g_p2,0,sizeof g_p2);
 }
 /* Pads are assigned once at the grid. With two pads, the second is player two;
- * with one, it is player two and player one keeps the left keyboard. */
+ * with one, it is player two and player one keeps the left keyboard. A device
+ * that only looks like a joystick, such as a keyboard receiver, is no pad. */
 static uint32_t lp_source(const CxInput *input) {
     uint32_t found=0;
-    for (int i=0,n=0;i<CB_MAX_PADS;i++) if (input->joy[i] && SDL_JoystickGetAttached(input->joy[i])) {
+    for (int i=0,n=0;i<CB_MAX_PADS;i++) if (cx_pad_playable(input,i)) {
         found=CX_SRC_PAD(i);
         if (++n==2) break;
     }

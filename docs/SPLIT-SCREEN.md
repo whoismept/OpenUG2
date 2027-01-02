@@ -11,7 +11,8 @@ stay for five seconds after both finish. Escape opens the shared pause menu;
 quitting restores the ordinary one-player input routing.
 
 With two controllers, player two gets the second opened controller. With one,
-player two gets that controller. Player one keeps other controllers and WASD,
+player two gets that controller. A joystick the game does not recognise counts
+once it has been used. Player one keeps other controllers and WASD,
 Space for handbrake, C for camera and B for look back. With no controller,
 player two uses the arrows, Right Shift for handbrake, Insert for camera and
 Delete for look back. The two keyboard sets are temporary and do not edit the
