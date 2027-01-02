@@ -588,6 +588,7 @@ int world_resident_retire_step(WorldResident **slot, int max_items) {
             N2Batch *b = &batches[g][--*counts[g]];
             rhi_buffer_destroy(b->vbo);
             rhi_buffer_destroy(b->ibo);
+            free(b->props);
             max_items--;
         }
     }
@@ -599,6 +600,7 @@ int world_resident_retire_step(WorldResident **slot, int max_items) {
             if (!max_items) return 0;
             N2Mesh *m = &s->meshes[--s->count];
             free(m->verts); free(m->idx); free(m->vcol);
+            free(m->wall_verts); free(m->wall_idx);
             max_items--;
         }
     }

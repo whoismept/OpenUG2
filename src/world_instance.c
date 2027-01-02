@@ -1294,6 +1294,7 @@ int world_instance_build_for_event(N2Scene *scene, N2Scene *vista,
     if (!keys) goto cleanup;
     N2Tpk tpk = n2_tpk_open(bundle_data, bundle_len);
     int nkeys = n2_tpk_keys(bundle_data, tpk, keys, 16384);
+    free(tpk.blk);
     if (shared && nkeys < 16384)
         nkeys += n2_car_tex_keys(shared, shared_len, keys + nkeys, 16384 - nkeys);
     /* Instance prototypes can reference shared gameplay textures that are
