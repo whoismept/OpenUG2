@@ -127,6 +127,129 @@ static void mapped_tests(CxInput *c) {
     }
 }
 
+/* Hands every queued event to the game's event query, as the main loop does. */
+static uint32_t pump(CxInput *c) {
+    SDL_Event e;
+    uint32_t edges = 0;
+    while (SDL_PollEvent(&e)) edges |= cx_joy_edges(c, &e);
+    return edges;
+}
+
+/* Device indices shift when others come and go: look the current one up. */
+static int find_device(SDL_Joystick *j) {
+    for (int di = 0; di < SDL_NumJoysticks(); di++)
+        if (SDL_JoystickGetDeviceInstanceID(di) == SDL_JoystickInstanceID(j)) return di;
+    return -1;
+}
+
+/* A controller that appears, goes away and comes back after cx_init, as a wireless one does when it sleeps. */
+static void hotplug_tests(CxInput *c) {
+    cx_init(c);
+    CHECK(find_virtual(c) < 0, "no virtual pad before it is connected");
+    int kept_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+    pump(c);
+    int kept = find_virtual(c);
+    CHECK(kept_id >= 0 && kept >= 0 && c->b.pad[kept].present, "pad connected after launch is opened");
+    if (kept < 0) { cx_shutdown(c); SDL_JoystickDetachVirtual(kept_id); return; }
+    c->b.pad[kept].dev.binding[1] = CB_ACT_THROTTLE;      /* whatever the defaults are */
+    SDL_JoystickSetVirtualButton(c->joy[kept], 1, 1);
+    CHECK(pump(c) == (1u << CB_ACT_THROTTLE) && cx_throttle_src(c, NULL, CX_SRC_PAD(kept)) == 1, "its button drives");
+    SDL_JoystickSetVirtualButton(c->joy[kept], 1, 0);
+    pump(c);
+
+    /* A second pad comes and goes; an edit on the first that has not been saved yet must survive both. */
+    cb_pad_assign_control(&c->b.pad[kept].dev, CB_ACT_CAMERA, 0, 6);
+    CbPad before = c->b.pad[kept];
+    int second_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_WHEEL, 2, 8, 1);
+    pump(c);
+    int second = -1;
+    for (int i = 0; i < CB_MAX_PADS; i++) if (i != kept && c->joy[i] && c->b.pad[i].info.wheel) second = i;
+    CHECK(second_id >= 0 && second >= 0, "second pad opened in its own slot");
+    CHECK(!memcmp(&before, &c->b.pad[kept], sizeof before), "connecting another pad keeps unsaved bindings");
+    SDL_JoystickDetachVirtual(second_id);
+    pump(c);
+    CHECK(second < 0 || (!c->joy[second] && !c->b.pad[second].present), "disconnected pad is closed");
+    CHECK(c->joy[kept] && !memcmp(&before, &c->b.pad[kept], sizeof before), "the other pad stays as it was");
+
+    /* Disconnected with the trigger held: after reconnecting, the first pull counts again. */
+    c->vbtn_prev[kept][1] = 1;
+    CHECK(SDL_JoystickDetachVirtual(kept_id) == 0, "detach the first pad");
+    pump(c);
+    CHECK(!c->joy[kept] && !c->gc[kept] && !c->b.pad[kept].present, "first pad closed");
+    uint32_t slot = CX_SRC_PAD(kept);                 /* real devices on this machine do not count */
+    CHECK(cx_throttle_src(c, NULL, slot) == 0 && cx_steer_src(c, NULL, slot) == 0, "no input is left behind");
+    kept_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+    pump(c);
+    int again = find_virtual(c);
+    CHECK(again == kept, "reconnected pad takes the free slot (%d, was %d)", again, kept);
+    if (again < 0) { cx_shutdown(c); SDL_JoystickDetachVirtual(kept_id); return; }
+    {
+        SDL_Event e;
+        c->b.pad[again].dev.binding[CB_VBTN_FIRST + 1] = CB_ACT_SHIFT_UP;
+        memset(&e, 0, sizeof e);
+        e.type = SDL_CONTROLLERAXISMOTION;
+        e.caxis.which = SDL_JoystickInstanceID(c->joy[again]);
+        e.caxis.axis = SDL_CONTROLLER_AXIS_TRIGGERRIGHT; e.caxis.value = 30000;
+        CHECK(cx_joy_edges(c, &e) == (1u << CB_ACT_SHIFT_UP), "first trigger pull after reconnecting shifts up");
+    }
+    /* Two of the same model, each with its own Camera button. The first drops out with an edit that is not saved
+     * yet, the bindings are saved without it, and the second goes too: each gets its own slot and buttons back. */
+    int twin_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+    pump(c);
+    int twin = -1;
+    for (int i = 0; i < CB_MAX_PADS; i++)
+        if (i != again && c->joy[i] && !memcmp(c->b.pad[i].guid, c->b.pad[again].guid, 16)) twin = i;
+    CHECK(twin >= 0, "identical second pad opened");
+    if (twin >= 0) {
+        cb_pad_assign_control(&c->b.pad[again].dev, CB_ACT_CAMERA, 0, 5);
+        cb_pad_assign_control(&c->b.pad[twin].dev, CB_ACT_CAMERA, 0, 7);
+        SDL_JoystickDetachVirtual(find_device(c->joy[again]));
+        pump(c);
+        CHECK(cx_save(c) == 0, "save while the first pad is away");
+        kept_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+        pump(c);
+        CHECK(c->joy[again] && c->b.pad[again].dev.binding[5] == CB_ACT_CAMERA && c->b.pad[again].dev.binding[7] != CB_ACT_CAMERA,
+              "the first pad has its own buttons again");
+        CHECK(c->b.pad[twin].dev.binding[7] == CB_ACT_CAMERA, "the second pad keeps its own");
+        twin_id = find_device(c->joy[twin]);
+        SDL_JoystickDetachVirtual(twin_id);
+        pump(c);
+        int other_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_FLIGHT_STICK, 2, 8, 1);
+        pump(c);
+        CHECK(!c->joy[twin], "a new model leaves the slot for the pad that left it");
+        SDL_JoystickDetachVirtual(other_id);
+        pump(c);
+        twin_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+        pump(c);
+        CHECK(c->joy[twin] && c->b.pad[twin].dev.binding[7] == CB_ACT_CAMERA, "the second pad returns to its slot and buttons");
+        /* Two play, the second with the twin. The first pad was lost earlier; the twin must come back to its player. */
+        SDL_JoystickDetachVirtual(find_device(c->joy[again]));
+        pump(c);
+        c->drive_sources = CX_SRC_LEFT_KEYS | CX_SRC_PAD(again);
+        SDL_JoystickDetachVirtual(find_device(c->joy[twin]));
+        pump(c);
+        twin_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+        pump(c);
+        CHECK(c->joy[twin] && !c->joy[again] && c->b.pad[twin].dev.binding[7] == CB_ACT_CAMERA, "of two lost twins the last one returns");
+        SDL_JoystickDetachVirtual(find_device(c->joy[twin]));
+        pump(c);
+        other_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_ARCADE_STICK, 2, 8, 1);
+        pump(c);
+        CHECK(c->joy[twin] != NULL, "a new model replaces player two's lost pad");
+        SDL_JoystickDetachVirtual(other_id);
+        pump(c);
+        twin_id = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 12, 1);
+        pump(c);
+        CHECK(c->joy[twin] && !c->joy[again], "a pad known from player one's slot still goes to player two");
+        SDL_JoystickDetachVirtual(twin_id);
+        pump(c);
+        cx_shutdown(c);
+        return;
+    }
+    cx_shutdown(c);
+    SDL_JoystickDetachVirtual(kept_id);
+}
+
 int main(void) {
     setenv("HOME", "build/controls_sdl_tmp", 1);
     unsetenv("XDG_CONFIG_HOME");
@@ -419,6 +542,7 @@ int main(void) {
         SDL_JoystickDetachVirtual(wi);
     }
     mapped_tests(c);
+    hotplug_tests(c);
     free(c);
     SDL_Quit();
     printf("controls_sdl_test: %d checks, %d failed\n", g_checks, g_fail);

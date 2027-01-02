@@ -38,6 +38,7 @@ typedef enum {
 typedef struct CmDevice {
     CbClass cls;
     int pad;                           /* index into CbBindings.pad, -1 for the keyboard */
+    uint8_t guid[16];                  /* the pad's, to notice that another one took its place */
 } CmDevice;
 
 /* Names are platform data (decision D2); the host supplies them. NULL/empty text shows "---". */

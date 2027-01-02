@@ -140,6 +140,8 @@ right mouse button to look around.
 In the pause menu, use the arrow keys and Enter. On a controller, Start
 pauses or resumes, the D-pad navigates, A selects, and B goes back. Where
 available, open **Options → Controls** to change bindings.
+Controllers can be connected or removed while the game runs. If **Controls** is
+already open, leave and reopen it to see a new one.
 
 ## Developer menu (ImGui)
 

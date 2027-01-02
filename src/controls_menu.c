@@ -55,6 +55,7 @@ void cm_open(ControlsMenu *m, CbBindings *b, const CmPlatform *plat) {
         if (b->pad[i].present) {
             m->dev[m->ndev].cls = cb_pad_class(&b->pad[i]);
             m->dev[m->ndev].pad = i;
+            memcpy(m->dev[m->ndev].guid, b->pad[i].guid, 16);
             m->ndev++;
         }
     m->cur = 0;
@@ -69,6 +70,11 @@ int cm_is_open(const ControlsMenu *m) { return m->open; }
 /* ---- capture ---------------------------------------------------------------------------------------- */
 
 static int cur_pad(const ControlsMenu *m) { return m->dev[m->cur].pad; }
+/* The selected pad was disconnected, or another model has its place now: it must not be edited by this list. */
+static int pad_gone(const ControlsMenu *m) {
+    const CbPad *p = &m->b->pad[cur_pad(m)];
+    return !p->present || memcmp(p->guid, m->dev[m->cur].guid, 16);
+}
 
 static void begin_capture(ControlsMenu *m, int pulse) {
     gui_nav_notify(GUI_NAV_ACCEPT);
@@ -100,6 +106,7 @@ void cm_key_down(ControlsMenu *m, int scancode) {
 
 void cm_pad_frame(ControlsMenu *m, const CbPadSample *s) {
     if (!m->open || !m->capturing || cur_pad(m) < 0) return;
+    if (pad_gone(m)) { end_capture(m, 0); return; }
     CbPad *p = &m->b->pad[cur_pad(m)];
     if (cb_pad_capture_frame(&p->dev, &m->padcap, m->rows[m->cap_row].action, m->cap_col, s, p->info.wheel))
         end_capture(m, 1);
@@ -207,6 +214,7 @@ void cm_pointer_click(ControlsMenu *m, float x, float y) {
 void cm_reset_device(ControlsMenu *m) {
     int p = cur_pad(m);
     if (p < 0) cb_kb_reset(&m->b->kb);
+    else if (pad_gone(m)) return;
     else cb_pad_defaults(&m->b->pad[p].dev, &m->b->pad[p].info);
     m->modified = 1;
 }
@@ -240,7 +248,7 @@ void cm_cell_text(const ControlsMenu *m, int row, int col, char out[CB_NAME_MAX]
     if (r && !joystick) {
         int sc = cb_kb_display(&m->b->kb, r->action, col);
         if (sc && m->plat.key_name) name = m->plat.key_name(m->plat.user, sc);
-    } else if (r) {
+    } else if (r && !pad_gone(m)) {
         CbCtl c = cb_pad_display(&m->b->pad[cur_pad(m)].dev, r->action, col);
         if (c.kind == CB_CTL_BUTTON) { snprintf(raw, sizeof raw, "Button %d", c.index); name = raw; }
         else if (c.kind != CB_CTL_NONE && m->plat.ctl_name) name = m->plat.ctl_name(m->plat.user, cur_pad(m), c);

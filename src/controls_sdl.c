@@ -326,21 +326,40 @@ int cx_action_down(const CxInput *c, const Uint8 *keys, int action) {
     return cx_action_down_src(c,keys,action,c->drive_sources?c->drive_sources:CX_SRC_ALL);
 }
 
-#if defined(N2_IOS) || defined(N2_ANDROID)
 /* Controllers connected or removed after launch (SDL also sends ADDED for pads
- * present at startup, which are skipped because a slot already holds them). */
+ * present at startup, which are skipped because a slot already holds them).
+ * A closed slot keeps its GUID: a returning pad gets its old slot back, and with
+ * it its own record among identical pads; of several such slots the one closed
+ * last. Other pads use a slot nobody had. But while player two's is the slot
+ * closed last, the next pad goes there, whichever it is: player one hears all
+ * others. */
+static int free_slot(const CxInput *c, int device_index) {
+    SDL_JoystickGUID g = SDL_JoystickGetDeviceGUID(device_index);
+    int same = -1, last = -1, unused = -1;
+    for (int i = CB_MAX_PADS - 1; i >= 0; i--) {
+        if (c->joy[i]) continue;
+        if (!c->closed[i]) { unused = i; continue; }
+        if (last < 0 || c->closed[i] > c->closed[last]) last = i;
+        if (!memcmp(c->b.pad[i].guid, g.data, 16) && (same < 0 || c->closed[i] > c->closed[same])) same = i;
+    }
+    if (c->drive_sources && last >= 0 && !(c->drive_sources & CX_SRC_PAD(last))) return last;
+    if (same >= 0) return same;
+    return unused >= 0 ? unused : last;
+}
+
 static void cx_hotplug(CxInput *c, const SDL_Event *e) {
     if (e->type == SDL_JOYDEVICEADDED) {
         SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(e->jdevice.which);
         for (int i = 0; i < CB_MAX_PADS; i++)
             if (c->joy[i] && SDL_JoystickInstanceID(c->joy[i]) == id) return;
-        for (int i = 0; i < CB_MAX_PADS; i++) {
-            if (c->joy[i]) continue;
-            open_pad(c, e->jdevice.which, i);
-            if (!c->b.pad[i].present) return;
-            memset(c->hat_prev[i], 0, sizeof c->hat_prev[i]);
-            if (c->profile) cs_pads_load(c->profile, &c->b);
-            return;
+        int i = free_slot(c, e->jdevice.which);
+        if (i < 0) return;
+        open_pad(c, e->jdevice.which, i);
+        if (c->b.pad[i].present && c->profile) {
+            /* Load into a copy: the other pads may hold edits that are not saved yet. */
+            CbBindings saved = c->b;
+            cs_pads_load(c->profile, &saved);
+            c->b.pad[i].dev = saved.pad[i].dev;
         }
     } else if (e->type == SDL_JOYDEVICEREMOVED) {
         for (int i = 0; i < CB_MAX_PADS; i++) {
@@ -348,13 +367,17 @@ static void cx_hotplug(CxInput *c, const SDL_Event *e) {
             if (c->gc[i]) SDL_GameControllerClose(c->gc[i]);
             SDL_JoystickClose(c->joy[i]);
             c->gc[i] = NULL; c->joy[i] = NULL;
+            if (c->profile) cs_pads_store(c->profile, &c->b);   /* in memory: edits made just before survive */
+            uint8_t guid[16];
+            memcpy(guid, c->b.pad[i].guid, 16);
             memset(&c->b.pad[i], 0, sizeof c->b.pad[i]);
+            memcpy(c->b.pad[i].guid, guid, 16);
+            c->closed[i] = ++c->closed_count;
             memset(c->hat_prev[i], 0, sizeof c->hat_prev[i]);
+            memset(c->vbtn_prev[i], 0, sizeof c->vbtn_prev[i]);
         }
     }
 }
-#endif
-
 
 uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
     uint32_t out = c->virt_edge;
@@ -393,9 +416,7 @@ uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e) {
             }
         }
     }
-#if defined(N2_IOS) || defined(N2_ANDROID)
     cx_hotplug(c, e);
-#endif
     return out;
 }
 
