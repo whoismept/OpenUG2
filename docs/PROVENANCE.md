@@ -128,7 +128,7 @@ races have their own model.
 
 | ID | Item | Status | Code | Ref |
 |---|---|---|---|---|
-| PHY-01 | Performance class `C` (S1-12) from the car's own record with its fitted parts, at each new start of the drive. The spec leaves the making of the 64-sample curve open; here: full throttle, each gear to its own shift speed, the limiter in the last one. Against the spec's 31 stock scores 0.8% off on average and 2.2% at most, all classes the same, and the 15 cars of the traffic by their flag. Until 1 Jan 2027 the class was never set, which gave the first-gear rule of S1-7.7 the wrong sign | data / inferred (the curve) | `src/perf_class.h`, `src/drive_stage1.c` | S1-12, U-11; `make perf-class-test` |
+| PHY-01 | Performance class `C` (S1-12) from the car's record and fitted parts at drive creation. Acceleration is sampled on a fixed speed grid and resampled at 64 points before summing the surplus over drag. At a shift the new ratio acts on the torque at the previous gear's rpm. The test compares 31 stock scores and 11 scaled 350Z cases to the emulated results within 0.001 and checks the 15 traffic overrides. Class controls first-gear clutch response (S1-7.7). | data / program | `src/perf_class.h`, `src/drive_stage1.c` | S1-12, U-11, `make perf-class-test` |
 | PHY-02 | Torque scale `G` = 1 and bonus flag off | fixture | `src/drivetrain.h` | U-6, U-7 |
 | PHY-03 | Grip factor `q` = 1, location factor `X` = 0 | fixture | `src/drivetrain.h` | U-4, U4-4 |
 | PHY-04 | Initial engine speed = idle | fixture | `src/drivetrain.h` | U-15 |

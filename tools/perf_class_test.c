@@ -41,23 +41,43 @@ int main(int argc, char **argv) {
     if (argc > 2) { snprintf(path, sizeof path, "%s/GLOBAL/GLOBALB.BUN", argv[2]); data = n2_read_file(path, &n); }
     if (!data) { puts("perf-class-test: ok (no game data: stock cars not compared)"); return 0; }
     FILE *f = fopen(argv[1], "r"); assert(f);
-    int cars = 0, forced = 0; double worst = 0, sum = 0;
+    int cars = 0, forced = 0, synthetic = 0; double worst = 0, sum = 0, max_abs = 0;
     while (fgets(line, sizeof line, f)) {
         char name[64], source[64]; int flag, want; float score = 0;   /* the traffic's rows give no score */
         if (sscanf(line, "%63[^,],%63[^,],%d,%f,%d", name, source, &flag, &score, &want) != 5 &&
             sscanf(line, "%63[^,],%63[^,],%d,%*[^0-9],%d", name, source, &flag, &want) != 4 &&
             sscanf(line, "%63[^,],%63[^,],%d,,%d", name, source, &flag, &want) != 4) continue;
+        if (!strcmp(source, "synthetic")) {
+            float scale; int used = 0;
+            assert(sscanf(name, "350Z_scale_%f%n", &scale, &used) == 1 && name[used] == '\0');
+            assert(isfinite(scale) && scale >= 0 && !flag);
+            DrvCar car; ResCar res;
+            assert(stage1_car_read(data, n, "350Z", &car) && stage2_car_read(data, n, "350Z", &res));
+            for (int i = 0; i < DRV_TORQUE_SAMPLES; i++) {
+                car.torque_primary[i] *= scale;
+                car.torque_secondary[i] *= scale;
+            }
+            assert(!drv_car_finalize(&car));
+            double error = fabs((double)perf_class_score(&car, &res) - score);
+            max_abs = fmax(max_abs, error);
+            assert(error <= .001 && perf_class_of(&car, &res) == want);
+            synthetic++;
+            continue;
+        }
         if (strcmp(source, "retail_stock")) continue;
         DrvCar car; ResCar res;
         if (!stage1_car_read(data, n, name, &car) || !stage2_car_read(data, n, name, &res)) { printf("no record: %s\n", name); continue; }
         assert((car.forced_class != 0) == (flag != 0) && perf_class_of(&car, &res) == want);
         if (flag) { forced++; continue; }
-        double off = fabs(perf_class_score(&car, &res) / score - 1);
-        cars++; sum += off; worst = fmax(worst, off);
+        double actual = perf_class_score(&car, &res);
+        double error = fabs(actual - score);
+        assert(isfinite(actual) && score > 0 && error <= .001);
+        double off = error / score;
+        cars++; sum += off; worst = fmax(worst, off); max_abs = fmax(max_abs, error);
     }
     fclose(f); free(data);
-    printf("perf-class-test: ok, %d cars and %d of the traffic as the spec has them; score %.2f%% off on average, %.2f%% at most\n",
-        cars, forced, 100 * sum / cars, 100 * worst);
-    assert(cars == 31 && forced == 15 && worst < .025);
+    assert(cars == 31 && forced == 15 && synthetic == 11);
+    printf("perf-class-test: ok, %d cars, %d traffic and %d synthetic; mean %.5f%%, worst %.5f%%, max absolute %.6f\n",
+        cars, forced, synthetic, 100 * sum / cars, 100 * worst, max_abs);
     return 0;
 }

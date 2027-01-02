@@ -1,8 +1,5 @@
-/* A car's performance class from its own record (S1-12): how much acceleration its engine has to spare over the air from
- * rest to top speed, summed, and sorted into four classes. In first gear the class decides how hard the clutch drags a
- * falling engine down (S1-7.7). The spec leaves open how the 64 samples of the curve are made. Here: full throttle, each
- * gear held to its own shift speed, up to the limiter in the last one; checked against the spec's scores of the 31 stock
- * cars, 1% off on average, 2.2 at most, every class the same. PROVENANCE[PHY-01]. Pure; tools/perf_class_test.c drives it. */
+/* S1-12. The acceleration left after drag determines the first-gear clutch
+ * response (S1-7.7). See PROVENANCE[PHY-01] and tools/perf_class_test.c. */
 #ifndef OPENUG2_PERF_CLASS_H
 #define OPENUG2_PERF_CLASS_H
 #include <math.h>
@@ -10,36 +7,58 @@
 #include "resistance.h"
 
 #define PERF_CLASS_SAMPLES 64
-/* rpm of the engine per m/s of the car in this gear, by the driven wheels */
-static inline double perf_class_rpm(const DrvCar *c, int gear) {
-    double s = c->rear_share, r = (1 - s) * c->wheel_radius[0] + s * c->wheel_radius[3];
-    double f = (1 - s) * c->final_front + s * c->final_rear;
-    return c->ratio[gear] * f / r * 60 / (2 * 3.14159265358979323846);
+static inline float perf_class_sample(const float *values, int count, float at) {
+    if (!(at > 0)) return values[0];
+    if (at >= count - 1) return values[count - 1];
+    int i = (int)at;
+    float t = at - i;
+    return (1 - t) * values[i] + t * values[i + 1];
 }
+
 static inline float perf_class_score(const DrvCar *c, const ResCar *air) {
-    const double step = 1.3410818576812744;
-    int gear = 2, last = c->gear_count + 1;
-    double top = perf_class_rpm(c, last), a[PERF_CLASS_SAMPLES], score = 0;
-    if (!(top > 0) || !(c->mass > 0)) return 0;
-    top = c->max_rpm / top;
-    for (int i = 0; i < PERF_CLASS_SAMPLES; i++) {
-        double v = top * i / (PERF_CLASS_SAMPLES - 1);
-        while (gear < last && v * perf_class_rpm(c, gear) > c->up_rpm[gear]) gear++;
-        double k = perf_class_rpm(c, gear), at = (v * k - c->idle_rpm) / (c->max_rpm - c->idle_rpm) * (DRV_TORQUE_SAMPLES - 1);
-        at = fmax(0, fmin(DRV_TORQUE_SAMPLES - 1, at));
-        int j = (int)fmin(at, DRV_TORQUE_SAMPLES - 2);
-        double torque = c->torque[j] + (c->torque[j + 1] - c->torque[j]) * (at - j);
-        a[i] = torque * k * (2 * 3.14159265358979323846) / 60 / c->mass;
+    const float step = 1.3410818576812744f;
+    if (c->gear_count < 1 || c->gear_count > DRV_MAX_FORWARD ||
+        !(c->mass > 0) || !(c->max_rpm > c->idle_rpm)) return 0;
+    double rear = c->rear_share;
+    float radius = (float)((1 - rear) * c->wheel_radius[0] + rear * c->wheel_radius[2]);
+    float final = (float)((1 - rear) * c->final_front + rear * c->final_rear);
+    if (!(radius > 0) || !(final > 0)) return 0;
+    float inv_radius = 1 / radius;
+    float torque_scale = (DRV_TORQUE_SAMPLES - 1) / (c->max_rpm - c->idle_rpm);
+
+    /* Walk speed in equal steps. At a shift the new ratio acts on the
+     * torque sampled at the old gear's rpm. The last point is zero. */
+    float grid[92], end = 0;
+    int n = 0, gear = 2, last = c->gear_count + 1;
+    while (n < (int)(sizeof grid / sizeof grid[0])) {
+        float rpm = (float)((double)end * inv_radius * c->ratio[gear] * final * 9.549304008483887);
+        float shift = gear == last ? c->max_rpm + 500 : c->shift_rpm - 100;
+        if (rpm >= shift) {
+            if (gear == last) break;
+            gear++;
+        }
+        float torque = perf_class_sample(c->torque, DRV_TORQUE_SAMPLES, (rpm - c->idle_rpm) * torque_scale);
+        grid[n++] = (float)((double)torque * c->ratio[gear] * final * inv_radius / c->mass);
+        end += step;
     }
-    for (double v = 0; v <= top; v += step) {
-        double at = v / top * (PERF_CLASS_SAMPLES - 1);
-        int j = (int)fmin(at, PERF_CLASS_SAMPLES - 2);
-        double own = a[j] + (a[j + 1] - a[j]) * (at - j), drag = v * air->drag * v / c->mass;
-        if (own < drag) break;
-        score += (own - drag) * step;
+    if (!n) return 0;
+    grid[n - 1] = 0;
+
+    /* The score integrates a resampled curve. Even the intermediate
+     * values on the original speed grid can change at this stage. */
+    float curve[PERF_CLASS_SAMPLES], scale = (n - 1) / end;
+    for (int i = 0; i < PERF_CLASS_SAMPLES; i++)
+        curve[i] = perf_class_sample(grid, n, (i * end / (PERF_CLASS_SAMPLES - 1)) * scale);
+    float score = 0;
+    for (float v = 0; v <= end; v += step) {
+        float accel = perf_class_sample(curve, PERF_CLASS_SAMPLES, v * ((PERF_CLASS_SAMPLES - 1) / end));
+        float drag = v * air->drag * v / c->mass;
+        if (accel < drag) break;
+        score += (accel - drag) * step;
     }
-    return (float)score;
+    return score;
 }
+
 static inline int perf_class_of(const DrvCar *c, const ResCar *air) {
     return drv_perf_class_resolve(c->forced_class, perf_class_score(c, air));
 }
