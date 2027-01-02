@@ -47,10 +47,11 @@ static int nth_record(const StProfile *p, const uint8_t guid[16], int n) {
         if (!memcmp(p->input[i].guid, guid, 16) && n-- == 0) return i;
     return -1;
 }
+/* How many pads of the same kind come before this one. A disconnected one still counts: its record is its own. */
 static int dup_index(const CbBindings *b, int pad) {
     int n = 0;
     for (int i = 0; i < pad; i++)
-        if (b->pad[i].present && !memcmp(b->pad[i].guid, b->pad[pad].guid, 16)) n++;
+        if (!memcmp(b->pad[i].guid, b->pad[pad].guid, 16)) n++;
     return n;
 }
 

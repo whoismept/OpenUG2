@@ -15,8 +15,9 @@ player two gets that controller. Player one keeps other controllers and WASD,
 Space for handbrake, C for camera and B for look back. With no controller,
 player two uses the arrows, Right Shift for handbrake, Insert for camera and
 Delete for look back. The two keyboard sets are temporary and do not edit the
-saved bindings. A disconnected player-two controller opens pause. Reconnecting during the
-race is not implemented; quit and start again to assign a replacement.
+saved bindings. A disconnected player-two controller opens pause. Reconnect it
+or connect another one to go on. If both players lost theirs, connect the one
+lost last first.
 
 This first part supports Street X courses whose complete validated route fits
 inside its guarded interior, with 100 metres of route margin. A course outside

@@ -30,6 +30,7 @@ typedef struct CxInput {
     Uint8 hat_prev[CB_MAX_PADS][CB_BIND_POVS];   /* last hat state per pad, for press edges */
     Uint8 vbtn_prev[CB_MAX_PADS][CB_VBTN_COUNT];
     int ready;
+    unsigned closed[CB_MAX_PADS], closed_count;   /* when the slot's pad was removed, counting up; 0 never */
     uint32_t drive_sources;            /* session-only routing; zero keeps all existing sources */
 } CxInput;
 
@@ -71,7 +72,8 @@ int cx_key_bound(const CxInput *c, int scancode);
 int cx_joy_button_is(const CxInput *c, SDL_JoystickID instance, int button, int action);
 /* Bit `a` (actions are < 32) is set when this joystick event newly pressed a control bound to action `a`: a
  * button-down, a new hat direction, or a mapped controller trigger press. Raw joystick axis events,
- * releases and held controls give 0. Use it for actions the host performs once per press; call it once per event. */
+ * releases and held controls give 0. Use it for actions the host performs once per press; call it once per event.
+ * It also opens controllers connected while the game runs and closes removed ones. */
 uint32_t cx_joy_edges(CxInput *c, const SDL_Event *e);
 /* Throttle +1 .. brake -1, steering +1 left .. -1 right; the digital actions win, the pad axes fill in. */
 float cx_throttle(const CxInput *c, const Uint8 *keys);
