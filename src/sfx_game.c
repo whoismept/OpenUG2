@@ -1,5 +1,6 @@
 /* See sfx_game.h. Sample scheduling and levels are choices of this module. */
 #include "sfx_game.h"
+#include "data_path.h"
 #include "sfx_play.h"
 #include "mix_levels.h"
 #include <stdio.h>
@@ -170,7 +171,7 @@ static int load_scrape_mix(SfxGame *g, const char *root)
 {
     char path[1024];
     if (snprintf(path,sizeof path,"%s/SOUND/MIXMAPS/MAPOUTPUT.mxb",root)>=(int)sizeof path) return 0;
-    FILE *f=fopen(path,"rb");if (!f) return 0;
+    FILE *f=n2_data_fopen(path,"rb");if (!f) return 0;
     if (fseek(f,0,SEEK_END)) { fclose(f);return 0; }
     long len=ftell(f);
     if (len<64 || len>1024*1024 || fseek(f,0,SEEK_SET)) { fclose(f);return 0; }
@@ -188,7 +189,7 @@ static int load_events(SfxGame *g, const char *root)
 {
     char path[1024]; unsigned char header[8], event[20], layer[16];
     if (snprintf(path, sizeof path, "%s/GLOBAL/InGameCommon.bun", root) >= (int)sizeof path) return 0;
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) return 0;
     if (fseek(f,0,SEEK_END)) { fclose(f); return 0; }
     long end=ftell(f);

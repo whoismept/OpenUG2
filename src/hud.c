@@ -1,5 +1,6 @@
 /* Independent native asset-driven HUD. All placement comes from package data. */
 #include "hud.h"
+#include "data_path.h"
 #include "gps_signal_hud_types.h"
 #include "hud_asset.h"
 #include "hud_texture.h"
@@ -105,7 +106,7 @@ struct Hud {
  double *group_cx;
 };
 static void diagnostic(Hud*h,const char*s){if(!h)return;if(!strstr(h->missing,s)){size_t n=strlen(h->missing);if(n+strlen(s)+2<sizeof h->missing)snprintf(h->missing+n,sizeof h->missing-n,"%s%s",n?"; ":"",s);fprintf(stderr,"HUD: %s\n",s);}}
-static unsigned char *readfile(const char*root,const char*relative,size_t*n){char path[4096];if(snprintf(path,sizeof path,"%s/%s",root,relative)>=(int)sizeof path)return NULL;FILE*f=fopen(path,"rb");if(!f)return NULL;if(fseek(f,0,SEEK_END)){fclose(f);return NULL;}long z=ftell(f);if(z<0||z>256*1024*1024||fseek(f,0,SEEK_SET)){fclose(f);return NULL;}unsigned char*d=malloc(z?(size_t)z:1);if(!d){fclose(f);return NULL;}if(fread(d,1,(size_t)z,f)!=(size_t)z){free(d);fclose(f);return NULL;}fclose(f);*n=(size_t)z;return d;}
+static unsigned char *readfile(const char*root,const char*relative,size_t*n){char path[4096];if(snprintf(path,sizeof path,"%s/%s",root,relative)>=(int)sizeof path)return NULL;FILE*f=n2_data_fopen(path,"rb");if(!f)return NULL;if(fseek(f,0,SEEK_END)){fclose(f);return NULL;}long z=ftell(f);if(z<0||z>256*1024*1024||fseek(f,0,SEEK_SET)){fclose(f);return NULL;}unsigned char*d=malloc(z?(size_t)z:1);if(!d){fclose(f);return NULL;}if(fread(d,1,(size_t)z,f)!=(size_t)z){free(d);fclose(f);return NULL;}fclose(f);*n=(size_t)z;return d;}
 static RhiTexture upload(N2Tex*t){RhiTexture id=upload_tex(t);render_texture_clamp_linear(id);return id;}
 static void catalog(Pack*p,const unsigned char*d,size_t n,unsigned depth){
  if(depth>HA_DEPTH)return;

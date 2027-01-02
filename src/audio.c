@@ -1,5 +1,6 @@
 /* audio.c — OpenUG2 Audio module implementation. */
 #include "audio.h"
+#include "data_path.h"
 #include <assert.h>
 #include <math.h>
 #include "music_player.h"
@@ -59,7 +60,7 @@ static MixLevels audio_read_mix_levels(const char *root) {
     if (!root) return levels;
     int len = snprintf(path, sizeof path, "%s/SOUND/MIXMAPS/MAPOUTPUT.mxb", root);
     if (len < 0 || len >= (int)sizeof path) return levels;
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (f) {
         unsigned char data[65536];
         size_t n = fread(data, 1, sizeof data, f);
@@ -424,7 +425,7 @@ static void free_sweep(GinsuSweep *s) {
 }
 
 static int gin_load(const char *path, GinsuSweep *s) {
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *d = (unsigned char *)malloc((size_t)len);
@@ -485,7 +486,7 @@ static int gin_open(const char *dataroot, const char *carname, Ginsu20State *g) 
     char dirp[512];
     memset(g, 0, sizeof *g);
     snprintf(dirp, sizeof dirp, "%s/SOUND/ENGINE", dataroot);
-    DIR *dir = opendir(dirp);
+    DIR *dir = n2_data_opendir(dirp);
     if (!dir) return 0;
     char best[2][256] = { "", "" };            /* [0]=accel, [1]=decel */
     struct dirent *e;
@@ -548,7 +549,7 @@ int audio_load_engine_bank(const char *dataroot, int carbank) {
     g_engine.sample_mode = 0;
     char path[512];
     snprintf(path, sizeof path, "%s/SOUND/ENGINE/CAR_%02d_ENG_MB_SPU.abk", dataroot, carbank);
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
     unsigned char *d = (unsigned char *)malloc((size_t)len);

@@ -31,8 +31,9 @@ int main(void) {
     assert(selected == 0 && !strcmp(tracks[0], "STREAMA"));
     snprintf(path, sizeof path, "%s/MiXeD/streamA.bun", root); assert(!unlink(path));
     snprintf(path, sizeof path, "%s/mixed", root);
+    selected = -1;
     assert(res_list_cars(path, tracks, 2, "Car", &selected) == 1);
-    assert(!strcmp(tracks[0], "Car"));
+    assert(selected == 0 && !strcmp(tracks[0], "CAR"));   /* as in the game's own tables */
     snprintf(path, sizeof path, "%s/MiXeD/Cars/Car/geometry.bin", root); assert(!unlink(path));
     snprintf(path, sizeof path, "%s/MiXeD/Cars/Car", root); assert(!rmdir(path));
     snprintf(path, sizeof path, "%s/MiXeD/Cars", root); assert(!rmdir(path));

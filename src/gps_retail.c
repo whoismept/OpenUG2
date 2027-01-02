@@ -1,4 +1,5 @@
 #include "gps_retail.h"
+#include "data_path.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +19,7 @@ int gps_retail_load(GpsRetailNetwork *n, const char *path) {
     GpsRetailNetwork tmp={0}; unsigned char *buf=NULL; FILE *f=NULL; long len; size_t pos=0; int have_roads=0, have_conn=0;
     if (!n || !path || n->roads.sectors || n->roads.segments || n->connections ||
         n->roads.sector_count || n->roads.segment_count || n->connection_count) return 0;
-    f=fopen(path,"rb"); if (!f) return 0;
+    f=n2_data_fopen(path,"rb"); if (!f) return 0;
     if (fseek(f,0,SEEK_END) || (len=ftell(f))<0 || len>64L*1024*1024 || fseek(f,0,SEEK_SET)) goto fail;
     buf=malloc((size_t)len); if (!buf || fread(buf,1,(size_t)len,f)!=(size_t)len) goto fail;
     fclose(f); f=NULL;

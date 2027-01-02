@@ -83,6 +83,15 @@ int main(void) {
     Career c; assert(career_load(&c, file) == 1 && c.money == 101); /* downgrade path */
     Garage g; snprintf(path, sizeof path, "%s/garage.sav", root);
     assert(garage_load(&g, path) == 1 && !strcmp(g.current, "SYNTH_A"));
+    /* older files have car names as their folders were spelled, perhaps in two ways */
+    Garage cases = {0}; garage_fit_clear(&cases.fit[0], "synth_c"); garage_fit_clear(&cases.fit[1], "SYNTH_C");
+    cases.n = 2; cases.fit[0].kit = 1; cases.fit[1].kit = 2;
+    snprintf(path, sizeof path, "%s/cases.sav", root);
+    assert(garage_save(&cases, path) && garage_load(&g, path) == 1 && g.n == 2);
+    assert(garage_find(&g, "SYNTH_C")->kit == 2 && garage_find(&g, "synth_c")->kit == 1);
+    assert(garage_find(&g, "Synth_C") && !garage_find(&g, "SYNTH_D"));
+    assert(garage_remove(&g, "SYNTH_C") && g.n == 0);
+    remove(path);
     LapRecords laps; snprintf(path, sizeof path, "%s/laps.sav", root);
     assert(lap_records_load(&laps, path) == 1 && lap_record(&laps, 7123) == 71.25);
 

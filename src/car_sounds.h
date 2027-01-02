@@ -2,6 +2,7 @@
 #ifndef OPENUG2_CAR_SOUNDS_H
 #define OPENUG2_CAR_SOUNDS_H
 #include "sfx_play.h"
+#include "data_path.h"
 #include "mix_levels.h"
 #include <math.h>
 #include <stdio.h>
@@ -99,7 +100,7 @@ static int car_load_nitrous_mix(CarSounds *g,const char *root)
 {
     char path[1024];
     if (snprintf(path,sizeof path,"%s/SOUND/MIXMAPS/MAPOUTPUT.mxb",root)>=(int)sizeof path) return 0;
-    FILE *f=fopen(path,"rb");if (!f) return 0;
+    FILE *f=n2_data_fopen(path,"rb");if (!f) return 0;
     if (fseek(f,0,SEEK_END)) { fclose(f);return 0; }
     long len=ftell(f);
     if (len<64 || len>1024*1024 || fseek(f,0,SEEK_SET)) { fclose(f);return 0; }

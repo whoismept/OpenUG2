@@ -3,6 +3,7 @@
 #define MINIMP3_NO_SIMD
 #include "../third_party/minimp3/minimp3.h"
 #include "music.h"
+#include "data_path.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -123,7 +124,7 @@ int music_open(MusicFile *m, const char *dataroot)
     uint8_t h[16];
     memset(m, 0, sizeof *m);
     if (!dataroot || snprintf(path, sizeof path, "%s/SDATA/sdat.viv", dataroot) >= (int)sizeof path) return 0;
-    if (!(m->f = fopen(path, "rb")) || fread(h, 1, 16, m->f) != 16 || memcmp(h, "BIG", 3)) {
+    if (!(m->f = n2_data_fopen(path, "rb")) || fread(h, 1, 16, m->f) != 16 || memcmp(h, "BIG", 3)) {
         snprintf(m->error, sizeof m->error, "cannot read SDATA/sdat.viv"); music_close(m); return 0;
     }
     if (fseek(m->f, 0, SEEK_END)) { music_close(m); return 0; }
