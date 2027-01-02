@@ -1262,7 +1262,7 @@ static void shop_remember_car(const ShopItem *it, const char *car, int custom) {
     default: return;
     }
     int setup = custom ? SETUP_CUSTOM : SETUP_CAREER;
-    if (g_fit_pending && setup == g_fit_setup && !strcmp(g_fit_restore.car, car))
+    if (g_fit_pending && setup == g_fit_setup && n2_path_equal(g_fit_restore.car, car))
         g_fit_restore = *f;
     if (!strcmp(g_dbg.car_name, car)) {
         if (g_fit_pending && setup != g_fit_setup) g_fit_pending = 0;
@@ -3582,7 +3582,7 @@ static int er_find_paths(const char *troot, const char *stem, int skip, char *ou
     for (int fi = 0; fi < 4000; fi++) {
         char p[1024];
         snprintf(p, sizeof p, "%s/ROUTES%s/Paths%04d.bin", troot, stem, 4000 + fi);
-        FILE *f = fopen(p, "rb");
+        FILE *f = n2_data_fopen(p, "rb");
         if (!f) continue;
         fclose(f);
         if (seen++ < skip) continue;
@@ -4131,7 +4131,7 @@ static int event_region(const char *troot, char (*tracks)[64], int ntrack, int i
     for (int k = 0; k < ntrack; k++) {
         if (strncmp(tracks[k], "STREAM", 6)) continue;
         char path[1200]; snprintf(path, sizeof path, "%s/ROUTES%s/Paths%d.bin", troot, tracks[k] + 6, id);
-        FILE *f = fopen(path, "rb");
+        FILE *f = n2_data_fopen(path, "rb");
         if (!f) continue;
         fclose(f); snprintf(out, cap, "%s", tracks[k]);
         return 1;
@@ -4554,7 +4554,10 @@ int main(int argc, char **argv) {
             }
             i++; resolution_set = 1;
         }
-        else if (!strcmp(argv[i], "--car")     && i+1 < argc) { carname = argv[++i]; car_opt_set = 1; }
+        else if (!strcmp(argv[i], "--car")     && i+1 < argc) {
+            for (char *p = argv[++i]; *p; p++) *p = (char)toupper((unsigned char)*p);   /* as the game's tables and the car list have it */
+            carname = argv[i]; car_opt_set = 1;
+        }
         else if (!strcmp(argv[i], "--reverse")) want_backward = 1;
         else if (!strcmp(argv[i], "--event")   && i+1 < argc) want_event_id = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--frames")  && i+1 < argc) { shotframes = atoi(argv[++i]); shotframes_set = 1; }
@@ -5649,7 +5652,7 @@ int main(int argc, char **argv) {
                           if (e->id > idhi[r]) idhi[r] = e->id; }
             char pth[1024], bun[128];
             snprintf(pth, sizeof pth, "%s/ROUTES%s/Paths%04d.bin", troot, e->reg, e->id);
-            FILE *f = fopen(pth, "rb"); int ok = f != NULL; if (f) fclose(f);
+            FILE *f = n2_data_fopen(pth, "rb"); int ok = f != NULL; if (f) fclose(f);
             ok ? idpaths_ok++ : idpaths_bad++;
             snprintf(bun, sizeof bun, "STREAM%s.BUN", e->reg);
             printf("  %4d %6d %-8s %-26s %5d %5d %6u %6u %8s %-20s %s\n",
@@ -5665,7 +5668,7 @@ int main(int argc, char **argv) {
         for (int r = 0; r < nr; r++) {
             if (!per_stem[r]) continue;
             char pth[1024]; snprintf(pth, sizeof pth, "%s/STREAM%s.BUN", troot, er[r].stem);
-            FILE *f = fopen(pth, "rb"); int ex = f != NULL; if (f) fclose(f);
+            FILE *f = n2_data_fopen(pth, "rb"); int ex = f != NULL; if (f) fclose(f);
             printf("  {STREAM%s.BUN}  %d event(s)   bundle file %s\n",
                    er[r].stem, per_stem[r], ex ? "exists" : "MISSING");
             one += per_stem[r];
@@ -7483,7 +7486,7 @@ int main(int argc, char **argv) {
     for(int i=0;i<ncars;i++) {
         char path[1024];
         snprintf(path,sizeof path,"%s/CARS/%s/TEXTURES.BIN",dataroot,carlist[i]);
-        FILE *f=fopen(path,"rb");
+        FILE *f=n2_data_fopen(path,"rb");
         if(!f)continue;
         int empty=fseek(f,0,SEEK_END)==0 && ftell(f)==0;
         fclose(f);
@@ -10811,7 +10814,7 @@ int main(int argc, char **argv) {
             if (!start_done && g_dbg.car_list && g_dbg.n_cars > 0) {
                 start_done = 1;
                 for (int i = 0; !car_opt_set && g_garage.current[0] && i < g_dbg.n_cars; i++)
-                    if (!strcmp(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
+                    if (n2_path_equal(g_dbg.car_list[i], g_garage.current) && i != g_dbg.sel_car) { g_shop_want_car = i; break; }
             }
             front_car |= frame_policy.front_car;
             int filter = !front_car ? MM_CARS_CAREER : g_customizing ? MM_CARS_MINE : main_menu_car_filter(main_menu);
@@ -11254,7 +11257,7 @@ int main(int argc, char **argv) {
                     speed = vel[0] = vel[1] = 0; sim_reset = 1;
                     pending_car = selcar; g_shop_want_car = -1;
                     for (int k = 0; k < ncars; k++)
-                        if (!strcmp(carlist[k], g_garage.current)) pending_car = k;
+                        if (n2_path_equal(carlist[k], g_garage.current)) pending_car = k;
                     g_shop_txn = g_shop_txn_buy = g_shop_txn_result = g_shop_car_chosen = 0;
                     g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                     g_offer_dirty = 1; g_career_race_ev = g_career_switch_ev = -1; g_career_return_pending = g_career_away = 0;

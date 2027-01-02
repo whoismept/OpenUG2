@@ -1,4 +1,5 @@
 #include "save_notice.h"
+#include "data_path.h"
 #include "gui_view.h"
 #include "pause_menu_layout.h"
 #include "ugui/ugui_gl.h"
@@ -58,7 +59,7 @@ static int locale_text(const unsigned char *b, size_t n, unsigned id, char *out,
 static int load_locale(const char *root, const char *profile) {
     char path[1024]; unsigned char data[8192];
     if (snprintf(path, sizeof path, "%s/memcard/LOCALE_ENGLISH.loc", root) >= (int)sizeof path) return 0;
-    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    FILE *f = n2_data_fopen(path, "rb"); if (!f) return 0;
     size_t n = fread(data, 1, sizeof data, f); int complete = !ferror(f) && feof(f); fclose(f);
     return complete && locale_text(data, n, 8, notice.success, sizeof notice.success, profile) &&
         locale_text(data, n, 9, notice.failure, sizeof notice.failure, profile) &&

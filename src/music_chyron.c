@@ -1,4 +1,5 @@
 #include "music_chyron.h"
+#include "data_path.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -59,7 +60,7 @@ int chyron_load_songs(ChyronSong songs[CHYRON_SONGS], const char *root)
 {
     char path[1024];
     if (!root || snprintf(path, sizeof path, "%s/speed2.exe", root) >= (int)sizeof path) return 0;
-    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    FILE *f = n2_data_fopen(path, "rb"); if (!f) return 0;
     long size = 0;
     if (!fseek(f, 0, SEEK_END)) size = ftell(f);
     if (size <= 0 || size > 64*1024*1024 || fseek(f, 0, SEEK_SET)) { fclose(f); return 0; }

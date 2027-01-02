@@ -573,6 +573,10 @@ static void traffic_source_connections(void) {
     snprintf(legacy_dir,sizeof legacy_dir,"%s/ROUTESLEGACY",root);assert(!mkdir(legacy_dir,0700));
     snprintf(legacy_file,sizeof legacy_file,"%s/RoutesFreeRoam.bin",legacy_dir);
     f=fopen(legacy_file,"wb");assert(f);assert(fwrite(bytes,1,820,f)==820);assert(!fclose(f));
+    char lower_dir[256];snprintf(lower_dir,sizeof lower_dir,"%s/routeslegacy",root);
+    assert(!rename(legacy_dir,lower_dir));
+    AiRoadNet lower={0};assert(ai_roads_load(&lower,root)==14); /* folder names count in any case */
+    ai_roads_free(&lower);assert(!rename(lower_dir,legacy_dir));
     AiRoadNet mixed={0};assert(ai_roads_load(&mixed,root)==14);
     assert(ai_road_next(&mixed,NULL,NULL,1,0,0)==6); /* legacy geometric continuation */
     assert(ai_road_next(&mixed,NULL,NULL,8,7,0)==9); /* explicit source continuation */

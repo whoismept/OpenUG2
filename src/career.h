@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "data_path.h"
 #include "save_replace.h"
 #include "save_text.h"
 
@@ -96,9 +97,10 @@ static int career_key_valid(const char *key) {
     return 1;
 }
 
+/* In any case: older files have car names as their folders were spelled. */
 static int career_owns(const Career *c, const char *key) {
     for (int i = 0; c && key && i < c->nowned; i++)
-        if (!strcmp(c->owned[i], key)) return 1;
+        if (n2_path_equal(c->owned[i], key)) return 1;
     return 0;
 }
 
@@ -113,13 +115,13 @@ static int career_grant(Career *c, const char *key) {
 
 /* Forget an owned key. 1 when it was there. */
 static int career_revoke(Career *c, const char *key) {
+    int found = 0;
     for (int i = 0; c && key && i < c->nowned; i++) {
-        if (strcmp(c->owned[i], key)) continue;
+        if (!n2_path_equal(c->owned[i], key)) continue;
         memmove(c->owned[i], c->owned[i + 1], (size_t)(c->nowned - i - 1) * sizeof c->owned[0]);
-        c->nowned--;
-        return 1;
+        c->nowned--; i--; found = 1;   /* an older file may have it in two spellings */
     }
-    return 0;
+    return found;
 }
 
 /* The opening of a new career (CAR-05): Rachel's 350Z is borrowed until the player has chosen a first car
@@ -216,7 +218,9 @@ static int career_load(Career *c, const char *path) {
         } else if (save_word(&p, "own")) {
             char key[CAREER_KEY + 1];
             if (!save_name(&p, key, sizeof key) || !save_end(p) || !career_key_valid(key) ||
-                career_owns(c, key) || !career_grant(c, key)) ok = 0;
+                c->nowned >= CAREER_MAX_OWNED) ok = 0;
+            for (int i = 0; ok && i < c->nowned; i++) if (!strcmp(c->owned[i], key)) ok = 0;   /* listed twice */
+            if (ok) memcpy(c->owned[c->nowned++], key, strlen(key) + 1);
         } else ok = 0;
     }
     if (rc < 0) ok = 0;

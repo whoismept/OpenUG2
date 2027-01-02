@@ -214,7 +214,7 @@ static int gps_marker_geom_load(const char *dataroot, GpsMarkerGeom *g,
     snprintf(path, sizeof path, "%s/%s", dataroot ? dataroot : ".", GPS_MARKER_BUNDLE);
     long len = 0;
     unsigned char *data = NULL;
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (f) {
         if (!fseek(f,0,SEEK_END) && (len=ftell(f))>0 && len<=64L*1024*1024 &&
             !fseek(f,0,SEEK_SET)) {

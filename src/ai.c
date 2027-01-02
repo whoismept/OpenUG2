@@ -509,17 +509,19 @@ static int ai_roads_joins(AiRoadNet *roads,const unsigned char *data,long len,in
 int ai_roads_load(AiRoadNet *roads,const char *troot) {
     if(!roads || !troot)return 0;
     ai_roads_free(roads);
+    char root[4096];if(!n2_resolve_path(troot,root,sizeof root))return 0;
     struct dirent **files=NULL;
 #ifdef _WIN32
-    int nf=n2_dir_scan(troot,&files),cap=0,nfiles=0;
+    int nf=n2_dir_scan(root,&files),cap=0,nfiles=0;
 #else
-    int nf=scandir(troot,&files,NULL,alphasort),cap=0,nfiles=0;
+    int nf=scandir(root,&files,NULL,alphasort),cap=0,nfiles=0;
 #endif
     if(nf<0)return 0;
     for(int f=0;f<nf;f++) {
-        if(strncmp(files[f]->d_name,"ROUTES",6))continue;
-        char path[1024];
-        snprintf(path,sizeof path,"%s/%s/RoutesFreeRoam.bin",troot,files[f]->d_name);
+        char prefix[7];snprintf(prefix,sizeof prefix,"%.6s",files[f]->d_name);
+        if(!n2_path_equal(prefix,"ROUTES"))continue;
+        char path[4400];
+        snprintf(path,sizeof path,"%s/%s/RoutesFreeRoam.bin",root,files[f]->d_name);
         long len=0;unsigned char *data=n2_read_file(path,&len);
         if(!data)continue;
         int oldn=roads->n;

@@ -1,5 +1,6 @@
 /* ugui_bundle.c -- chunk walking and package extraction (SPEC 3.2, 14). */
 #include "ugui_bundle.h"
+#include "../data_path.h"
 #include "ugui_codec.h"
 #include "ugui_fng.h"
 #include <stdio.h>
@@ -18,7 +19,7 @@ void ug_buf_free(UgBuf *b) { free(b->data); b->data = NULL; b->len = 0; }
 
 int ug_file_read(const char *path, UgBuf *out, char *err, size_t errlen) {
     memset(out, 0, sizeof *out);
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) { if (err && errlen) snprintf(err, errlen, "cannot open %s", path); return 0; }
     fseek(f, 0, SEEK_END);
     long n = ftell(f);

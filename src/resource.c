@@ -77,7 +77,7 @@ void res_unmap_file(unsigned char *data, long len) {
 static int res_by_name(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 static void res_sort64(char (*list)[64], int n, const char *cur, int *sel) {
     qsort(list, (size_t)n, sizeof list[0], res_by_name);
-    for (int i = 0; i < n; i++) if (!strcmp(list[i], cur)) *sel = i;
+    for (int i = 0; i < n; i++) if (n2_path_equal(list[i], cur)) *sel = i;
 }
 
 int res_list_tracks(const char *troot, char (*list)[64], int max,
@@ -92,7 +92,7 @@ int res_list_tracks(const char *troot, char (*list)[64], int max,
         int L = (int)(len - 4); if (L > 63) L = 63;
         for (int i = 0; i < L; i++) list[n][i] = (char)toupper((unsigned char)de->d_name[i]);
         list[n][L] = 0;
-        if (!strcmp(list[n], cur)) *sel = n;
+        if (n2_path_equal(list[n], cur)) *sel = n;
         n++;
     }
     if (td) closedir(td);
@@ -117,8 +117,12 @@ int res_list_cars(const char *dataroot, char (*list)[64], int max,
         char gp[1200]; snprintf(gp, sizeof gp, "%s/%s/GEOMETRY.BIN", croot, de->d_name);
         FILE *f = n2_data_fopen(gp, "rb"); if (!f) continue; fclose(f);
         int L = (int)strlen(de->d_name); if (L > 63) L = 63;
-        memcpy(list[n], de->d_name, L); list[n][L] = 0;
-        if (!strcmp(list[n], cur)) *sel = n;
+        /* upper case like the names in the game's own tables, which they are compared with */
+        for (int i = 0; i < L; i++) list[n][i] = (char)toupper((unsigned char)de->d_name[i]);
+        list[n][L] = 0;
+        int dup = 0; for (int i = 0; i < n; i++) if (!strcmp(list[i], list[n])) dup = 1;
+        if (dup) continue;   /* two folders differing in case: one car, as file lookups see it */
+        if (n2_path_equal(list[n], cur)) *sel = n;
         n++;
     }
     if (cd) closedir(cd);

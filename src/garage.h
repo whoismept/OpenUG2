@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "data_path.h"
 #include "save_replace.h"
 #include "save_text.h"
 
@@ -66,9 +67,15 @@ static int garage_name_ok(const char *s) {
     return 1;
 }
 
-static GarageFit *garage_find(Garage *g, const char *car) {
+static GarageFit *garage_find_exact(Garage *g, const char *car) {
     for (int i = 0; g && car && i < g->n; i++) if (!strcmp(g->fit[i].car, car)) return &g->fit[i];
     return NULL;
+}
+/* Else in any case: older files have car names as their folders were spelled. */
+static GarageFit *garage_find(Garage *g, const char *car) {
+    GarageFit *f = garage_find_exact(g, car);
+    for (int i = 0; !f && g && car && i < g->n; i++) if (n2_path_equal(g->fit[i].car, car)) f = &g->fit[i];
+    return f;
 }
 /* The car's record, created when missing; NULL for a bad name or a full garage. */
 static GarageFit *garage_fit(Garage *g, const char *car) {
@@ -80,10 +87,9 @@ static GarageFit *garage_fit(Garage *g, const char *car) {
 }
 
 static int garage_remove(Garage *g, const char *car) {   /* 1 when the car had a record */
-    GarageFit *f = garage_find(g, car);
-    if (!f) return 0;
-    *f = g->fit[--g->n];
-    return 1;
+    int found = 0;
+    for (GarageFit *f; (f = garage_find(g, car)) != NULL; found = 1) *f = g->fit[--g->n];
+    return found;
 }
 
 /* A body kit replaces the slots it covers, as the engine does. */
@@ -143,7 +149,7 @@ static int garage_load(Garage *g, const char *path) {
             continue;
         }
         if (!save_word(&p, "car") || !save_name(&p, name, sizeof name) || !garage_name_ok(name) ||
-            garage_find(g, name) || g->n >= GARAGE_MAX_CARS) { ok = 0; break; }
+            garage_find_exact(g, name) || g->n >= GARAGE_MAX_CARS) { ok = 0; break; }
         GarageFit x; garage_fit_clear(&x, name);
         ok = save_word(&p, "kit") && save_int(&p, &x.kit) && save_word(&p, "parts");
         for (int k = 0; k < GARAGE_PARTS_LISTED && ok; k++) ok = save_int(&p, &x.parts[k]) && x.parts[k] >= -1;

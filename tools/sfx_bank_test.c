@@ -382,6 +382,10 @@ static void test_open_file(void) {
     CHECK(fwrite(good, 1, len, f) == len);
     fclose(f);
     SfxBank b;
+    char upper[128];
+    snprintf(upper, sizeof upper, "%s/SFX-Bank-Test-%s", test_dir, strrchr(path, '-') + 1);
+    CHECK(sfx_bank_open_file(&b, upper) == 1);   /* game files are found in any case */
+    sfx_bank_close(&b);
     CHECK(sfx_bank_open_file(&b, path) == 1);
     CHECK(b.count == 2);
     int16_t out[64];

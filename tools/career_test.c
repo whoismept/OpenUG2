@@ -21,10 +21,16 @@ static void test_first_car(void) {
     CHECK(career_choose_first_car(&c, "CAR/MIATA") && !career_on_loan(&c), "choosing ends the loan");
     CHECK(career_owns(&c, "CAR/MIATA") && career_owns(&c, "FOUND/4/1") && c.nowned == 2 && c.money == 0, "the car is owned and free");
     CHECK(!career_choose_first_car(&c, "CAR/CIVIC") && !career_owns(&c, "CAR/CIVIC"), "only one free car");
+    CHECK(career_owns(&c, "CAR/miata") && !career_owns(&c, "CAR/MIAT"), "a car is owned however its name is spelled");
     CHECK(!career_revoke(&c, "CAR/CIVIC") && c.nowned == 2, "revoking an unknown key changes nothing");
     career_new(&c); career_grant(&c, CAREER_LOAN_KEY);
     const char *path = "build/career_loan_test.sav";
     CHECK(career_save(&c, path) && career_load(&back, path) == 1 && career_on_loan(&back), "the loan survives a save");
+    write_file(path, CAREER_FILE_MAGIC "\nmoney 5\nown CAR/miata\nown CAR/MIATA\n");
+    CHECK(career_load(&back, path) == 1 && back.nowned == 2, "an older file may name a car in two spellings");
+    CHECK(career_revoke(&back, "CAR/MIATA") && back.nowned == 0 && !career_owns(&back, "CAR/miata"), "both go together");
+    write_file(path, CAREER_FILE_MAGIC "\nmoney 5\nown CAR/MIATA\nown CAR/MIATA\n");
+    CHECK(career_load(&back, path) == -1, "the same key twice is a damaged file");
     remove(path);
 }
 

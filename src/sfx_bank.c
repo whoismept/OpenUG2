@@ -1,5 +1,6 @@
 /* Bounded reader for ABKC / BNKl banks and mono EA-XA streams. */
 #include "sfx_bank.h"
+#include "data_path.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -224,7 +225,7 @@ int sfx_bank_open_file(SfxBank *b, const char *path) {
     memset(b, 0, sizeof *b);
     if (!path || !path[0]) { set_error(b, "no path"); return 0; }
 
-    FILE *f = fopen(path, "rb");
+    FILE *f = n2_data_fopen(path, "rb");
     if (!f) { set_error(b, "cannot open file"); return 0; }
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); set_error(b, "unseekable file"); return 0; }
     long len = ftell(f);
