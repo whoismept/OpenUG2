@@ -1766,14 +1766,21 @@ static float race_lane_span(const AiRoadNet *lanes,const float *distance,int at,
     return step>=.01f && step<=120 && fabsf(span)<=3*step+3 ? span : 0;
 }
 
+/* Whether the ground falls away between two steps of a sweep (at most 2 m apart), further than race_drop_clear
+   lets a rival fall. Finding ground below is not enough: the rail at an edge may not be loaded yet, as only the
+   region near the grid is. */
+static int race_sheer_drop(const AiCar *body,float from,float to) {
+    return from-to>2*body->half_length;
+}
+
 /* Straight body sweep from a grid pose onto the course, on one road layer. */
 static int race_join_clear(const AiTrafficWorld *world,const AiCar *body,const float from[3],
                            const float to[2],float heading,int terrain) {
     float z=from[2];int steps=fmaxf(1,ceilf(hypotf(to[0]-from[0],to[1]-from[1])));
     for(int s=1;s<=steps;s++) {
         float t=(float)s/steps,x=from[0]+(to[0]-from[0])*t,y=from[1]+(to[1]-from[1])*t;
-        int cat=world_ground_at(world->scene,x,y,z,&z);
-        if(cat==WSURF_NONE || (!terrain && cat!=WSURF_ROAD) ||
+        float before=z;int cat=world_ground_at(world->scene,x,y,z,&z);
+        if(cat==WSURF_NONE || (!terrain && cat!=WSURF_ROAD) || race_sheer_drop(body,before,z) ||
            !traffic_body_clear(world,body,x,y,z,heading))return 0;
     }
     return 1;
@@ -2204,11 +2211,13 @@ static int race_course_read_mode(const char *root,const WEvent *event,N2Path *ou
                                        the driver checks its curved approach too. */
                                     h=atan2f(row[q].y-prev[r].y,row[q].x-prev[r].x);
                                     int steps=fmaxf(1,ceilf(step/2));float midz=prev[r].z;
+                                    /* Reversed distances put the finish first: a drop to drive is a rise here. */
                                     for(int s=1;s<steps;s++) {
                                         float t=(float)s/steps,x=prev[r].x+(row[q].x-prev[r].x)*t;
                                         float y=prev[r].y+(row[q].y-prev[r].y)*t;
-                                        int cat=race_ground_at(world->scene,x,y,midz,&midz);
+                                        float before=midz;int cat=race_ground_at(world->scene,x,y,midz,&midz);
                                         if(cat==WSURF_NONE || (!along_lane && cat!=WSURF_ROAD) ||
+                                           race_sheer_drop(body,reverse?midz:before,reverse?before:midz) ||
                                            !traffic_body_clear(world,body,x,y,midz,h)) {
                                             penalty=1e8f;break;
                                         }
@@ -2218,7 +2227,7 @@ static int race_course_read_mode(const char *root,const WEvent *event,N2Path *ou
                                     if(!penalty) {
                                         float end=midz;
                                         race_ground_at(world->scene,row[q].x,row[q].y,end,&end);
-                                        if(fabsf(end-z)>.01f)penalty=1e8f;
+                                        if(fabsf(end-z)>.01f || race_sheer_drop(body,reverse?end:midz,reverse?midz:end))penalty=1e8f;
                                     }
                                 }
                                 if(check)*check=(RoadCheck){.from_z=prev[r].z,.z=z,.penalty=penalty,.valid=1};
