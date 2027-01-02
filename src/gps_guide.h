@@ -8,6 +8,9 @@ typedef struct GpsGuide GpsGuide;
 /* Captures resolve the request before drawing, preserving deterministic shots. */
 GpsGuide *gps_guide_create(const char *tracks_root, int capture);
 void gps_guide_free(GpsGuide *g);
+/* The place nearest by open roads, on the roads the arrow follows; the nearest as the crow
+ * flies when none can be reached. -1 without places. Solved at once, a few milliseconds. */
+int gps_guide_nearest(const GpsGuide *g, const World *w, const float from[2], const float (*to)[2], int n);
 void gps_guide_cancel(GpsGuide *g, DbgState *d);
 /* Consume the existing destination mailbox, update/retry the route, then sample
  * the arrow. The worker only reads its own road network, never World or DbgState. */

@@ -7,6 +7,7 @@
 #define OPENUG2_GPS_MARKER_H
 
 #include "nfsu2.h"
+#include "career_roads.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@ typedef struct {
     int segment;
     float fraction, solve_x, solve_y;
     float speed;   /* m/s */
+    const CareerRoads *closures;   /* parts of the route on the far side of one are not where the car is; may be NULL */
 } GpsRouteState;
 
 typedef struct { float x, y, distance, remaining; int segment; } GpsRouteSample;
@@ -44,7 +46,7 @@ static int gps_route_sample(GpsRouteState *s,const float *xy,int nn,const int *p
         size_t k=(size_t)path[i]*2;
         if(!isfinite(xy[k]) || !isfinite(xy[k+1])) return 0;
     }
-    float best=1e30f,bt=0; int bi=s->segment;
+    float best=1e30f,bt=0; int bi=s->segment,found=0;
     if(bi<0 || bi>=count-1) { bi=0; s->segment=0; s->fraction=0; }
     for(int i=0;i<count-1;i++) {
         size_t a=(size_t)path[i]*2,b=(size_t)path[i+1]*2;
@@ -55,8 +57,9 @@ static int gps_route_sample(GpsRouteState *s,const float *xy,int nn,const int *p
         if(i<s->segment) continue;
         if(i==s->segment && t<s->fraction) t=s->fraction;
         ex=x-(xy[a]+t*dx);ey=y-(xy[a+1]+t*dy);d=ex*ex+ey*ey;
-        if(d<best) {best=d;bi=i;bt=t;}
+        if(d<best && !career_roads_cross(s->closures,(float[2]){x,y},(float[2]){xy[a]+t*dx,xy[a+1]+t*dy})) {best=d;bi=i;bt=t;found=1;}
     }
+    if(!found) return 0;
     s->segment=bi;s->fraction=bt;
     size_t a=(size_t)path[bi]*2,b=(size_t)path[bi+1]*2;
     float px=xy[a]+bt*(xy[b]-xy[a]),py=xy[a+1]+bt*(xy[b+1]-xy[a+1]);
@@ -64,8 +67,13 @@ static int gps_route_sample(GpsRouteState *s,const float *xy,int nn,const int *p
     for(int i=bi;i<count-1;i++) {
         size_t end=(size_t)path[i+1]*2; float dx=xy[end]-px,dy=xy[end+1]-py,len=sqrtf(dx*dx+dy*dy);
         remaining+=len;
-        if(!picked && len>1e-6f && left<=len) {tx=px+dx*left/len;ty=py+dy*left/len;picked=1;}
-        if(!picked) {left-=len;tx=xy[end];ty=xy[end+1];}
+        if(!picked) {
+            int last=len>1e-6f && left<=len; float f=last?left/len:1,ax=px+dx*f,ay=py+dy*f;
+            /* On the way round a closure, aim at the last place before the line there crosses it. */
+            int behind=career_roads_cross(s->closures,(float[2]){x,y},(float[2]){ax,ay});
+            if(!behind) {tx=ax;ty=ay;}
+            picked=last || behind; left-=len;
+        }
         px=xy[end];py=xy[end+1];
     }
     *out=(GpsRouteSample){tx,ty,sqrtf(best),remaining,bi}; return 1;

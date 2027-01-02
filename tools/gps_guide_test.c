@@ -141,6 +141,28 @@ int main(void) {
     car[1]=0;
     for (int i=0;i<30;i++) tick(g,&w,&d,car);
     tick(g,&w,&d,car); assert(hud(g).nav_active);
+    /* The worker knows the closed roads: one between the car and the destination leaves no
+       way, which still gives the old route. */
+    w.city.career_roads=(CareerRoads){.lines={{{325,-5,325,5},1}},.count=1,.selection=-2};
+    car[0]=324; choose(g,&w,&d,car,900,0); assert(d.gps_n>2 && d.gps_xy[0]==320);
+    /* Just in front of it, with the destination on this side, the route starts on this side. */
+    w.city.career_roads.lines[0].xy[0]=w.city.career_roads.lines[0].xy[2]=328;
+    car[0]=327; choose(g,&w,&d,car,100,0); assert(d.gps_xy[0]==320);
+    /* No way round, right in front of it: the arrow still shows, straight on. */
+    choose(g,&w,&d,car,900,0); assert(d.gps_n>2 && hud(g).nav_active && fabsf(hud(g).nav_bearing)<.01f);
+    choose(g,&w,&d,car,100,0); assert(hud(g).nav_active && fabsf(hud(g).nav_bearing)>3);
+    /* Of two places the one with an open road to it, though the other is nearer; with both closed, the nearer. */
+    const float places[][2]={{400,0},{100,0}},closed[][2]={{800,0},{400,0}};
+    assert(gps_guide_nearest(g,&w,car,places,2)==1 && gps_guide_nearest(g,&w,car,closed,2)==1);
+    assert(gps_guide_nearest(g,&w,car,places,0)==-1);
+    /* Another stage's closures while the worker is busy, or later, ask for the route again. */
+    d.gps_want_x=100; d.gps_request=1; d.gps_ms=-1; tick(g,&w,&d,car);
+    career_roads_select(&w.city.career_roads,-3); tick(g,&w,&d,car);
+    await_reply(g,&w,&d,car); assert(d.gps_xy[0]==330);
+    career_roads_select(&w.city.career_roads,-2); d.gps_ms=-1; tick(g,&w,&d,car);
+    await_reply(g,&w,&d,car); assert(d.gps_xy[0]==320);
+    w.city.career_roads=(CareerRoads){0}; car[0]=300;
+    choose(g,&w,&d,car,800,0);
     /* Replace an in-flight request, then cancel another in-flight request. */
     d.gps_request=1; d.gps_want_x=800; tick(g,&w,&d,car);
     choose(g,&w,&d,car,50,0); assert(hud(g).nav_target_x==50);
@@ -182,6 +204,14 @@ int main(void) {
     choose(g,&w,&d,car,100,100);
     assert(d.gps_n==3 && !d.gps_xy && hud(g).nav_active);
     assert(hud(g).gps_satellite_state==GPS_SAT_CONNECTED);
+    /* Without the road file the race graph answers. */
+    w.city.career_roads=(CareerRoads){.lines={{{50,-5,50,5},1}},.count=1,.selection=-2};
+    assert(gps_guide_nearest(g,&w,(float[2]){20,0},(const float[][2]){{60,0},{-60,0}},2)==1);
+    /* ... and its route starts on the car's side as well. */
+    w.city.career_roads.lines[0].xy[0]=w.city.career_roads.lines[0].xy[2]=90; car[0]=70; car[1]=0;
+    choose(g,&w,&d,car,0,0); assert(d.gps_n==1 && d.gps_path[0]==0);
+    w.city.career_roads=(CareerRoads){0}; car[0]=20;
+    choose(g,&w,&d,car,100,100);
     HudState racing={.racing=1}; gps_guide_hud(g,&racing);
     assert(!racing.nav_active && racing.gps_satellite_state==GPS_SAT_INACTIVE);
     assert(!gps_guide_connected_event(g,1));

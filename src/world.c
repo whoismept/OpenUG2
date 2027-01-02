@@ -1986,6 +1986,22 @@ int world_route(const World *w,int start,int goal,int *out,int cap,float *outdis
     return n || !career?n:world_route_search(w,start,goal,out,cap,outdist,0);
 }
 
+/* The nearest node on the same side of every closed road. */
+int world_nav_nearest_open(const World *w,const float at[2]) {
+    int best=-1; float bd=1e30f;
+    for(int i=0;i<w->city.nnav;i++) {
+        const float *n=w->city.nav+i*2;
+        float d=(n[0]-at[0])*(n[0]-at[0])+(n[1]-at[1])*(n[1]-at[1]);
+        if(d<bd && !career_roads_cross(&w->city.career_roads,at,n)) { bd=d; best=i; }
+    }
+    return best;
+}
+/* Whether one place can be reached from another without passing a closed road, and how far it is. */
+int world_route_open(const World *w,const float from[2],const float to[2],float *outdist) {
+    int node;
+    return world_route_search(w,world_nav_nearest_open(w,from),world_nav_nearest_open(w,to),&node,1,outdist,1)>0;
+}
+
 /* Nearest-neighbour semantic transfer (Phase 69): give every nav node the area
    code of the TRN_ terrain mesh it sits on.
 

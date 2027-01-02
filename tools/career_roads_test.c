@@ -51,10 +51,18 @@ static void guidance(CareerRoads roads) {
     int n=world_route(&w,0,1,out,16,&distance);
     assert(n==4 && out[0]==0 && out[1]==2 && out[2]==3 && out[3]==1);
     assert(fabsf(distance-60)<.001f);
+    /* The opening picks a car lot with this: open by the detour, and how far that is. */
+    distance=0;assert(world_route_open(&w,xy,xy+2,&distance) && fabsf(distance-60)<.001f);
+    /* With the node behind the closed road at x=10 moved to x=12 it is the nearer one before it. */
+    xy[2]=12;float before[]={9,0};
+    assert(world_nav_nearest(&w,9,0)==1 && world_nav_nearest_open(&w,before)==0);
+    assert(world_route_open(&w,before,xy,&distance) && distance==0);
+    xy[2]=20;
     /* A target isolated by the only barrier retains its old direct route. */
     int direct_start[]={0,1,2,2,2},direct_adj[]={1,0};
     w.city.adjstart=direct_start;w.city.adjlist=direct_adj;w.city.nadj=2;
     assert(world_route(&w,0,1,out,16,&distance)==2 && distance==20);
+    assert(!world_route_open(&w,xy,xy+2,NULL));
     w.city.adjstart=start;w.city.adjlist=adj;w.city.nadj=8;
     career_roads_select(&w.city.career_roads,-1);
     assert(world_route(&w,0,1,out,16,&distance)==2 && distance==20);

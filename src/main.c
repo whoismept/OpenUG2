@@ -10946,15 +10946,14 @@ int main(int argc, char **argv) {
             }
             if (!roam && !g_customizing && shop_ui_is_open(shop_ui)) shop_ui_close(shop_ui);
             if (career_on && !career_on_loan(&career)) loan_guided = 0;
-            else if (career_on && roam && !loan_guided && shop_nsites > 0 && world.city.nav) {   /* the opening: guidance to the nearest car lot */
-                float best = 1e30f;
-                for (int i = 0; i < shop_nsites; i++) {
-                    float dx = shop_sites[i].pos[0] - carpos[0], dy = shop_sites[i].pos[1] - carpos[1];
-                    if (shop_sites[i].kind == SHOP_CARLOT && dx*dx + dy*dy < best) {
-                        best = dx*dx + dy*dy; g_dbg.gps_want_x = shop_sites[i].pos[0]; g_dbg.gps_want_y = shop_sites[i].pos[1];
-                    }
+            else if (career_on && roam && !loan_guided && shop_nsites > 0 && world.city.nav) {   /* the opening: guidance to the nearest car lot that is not behind a closed road */
+                float lots[SHOP_MAX_SITES][2]; int n = 0;
+                for (int i = 0; i < shop_nsites; i++) if (shop_sites[i].kind == SHOP_CARLOT) memcpy(lots[n++], shop_sites[i].pos, sizeof lots[0]);
+                int lot = gps_guide_nearest(gps_guide, &world, carpos, (const float (*)[2])lots, n);
+                if (lot >= 0) {
+                    g_dbg.gps_want_x = lots[lot][0]; g_dbg.gps_want_y = lots[lot][1]; g_dbg.gps_request = 1;
+                    printf("Career: borrowed 350Z, guidance to the car lot at %.0f,%.0f\n", lots[lot][0], lots[lot][1]);
                 }
-                if (best < 1e30f) { g_dbg.gps_request = 1; printf("Career: borrowed 350Z, guidance to the car lot\n"); }
                 loan_guided = 1;
             }
             if (shop_near >= 0 && shop_sites[shop_near].kind == SHOP_GRAPHICS && !g_dbg.vinyl_catalog_ready)
@@ -11258,7 +11257,7 @@ int main(int argc, char **argv) {
                     g_shop_txn = g_shop_txn_buy = g_shop_txn_result = g_shop_car_chosen = 0;
                     g_dbg.wheel_brand = 0; g_dbg.wheel_style = 1; g_dbg.wheel_reload = 1;
                     g_offer_dirty = 1; g_career_race_ev = g_career_switch_ev = -1; g_career_return_pending = g_career_away = 0;
-                    career_recorded = career_pay = career_race_live = 0; g_dbg.gps_n = 0;
+                    career_recorded = career_pay = career_race_live = 0; gps_guide_cancel(gps_guide, &g_dbg);
                     quick_previewing = 0; quick_home_car = -1;
                     loan_car = -1; loan_guided = 0; memset(&lap_timer, 0, sizeof lap_timer);
                     for (int k = 0; k < nquick_track * 2; k++) {   /* forward and backward, as when the tracks were listed */

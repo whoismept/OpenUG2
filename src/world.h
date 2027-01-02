@@ -149,6 +149,7 @@ const char *world_district_name(const char *tok);
 
 /* Index of the nav node nearest (x,y), or -1 if the graph is empty. */
 int world_nav_nearest(const World *w, float x, float y);
+int world_nav_nearest_open(const World *w, const float at[2]);   /* -1 when a closed road lies before every node */
 
 /* A* over the welded nav graph. Writes the node-index path (start..goal) into
  * out[] and the route length in metres into *outdist. Returns the node count,
@@ -156,6 +157,7 @@ int world_nav_nearest(const World *w, float x, float y);
 /* Career free roam first avoids selected authored lines; an unreachable target
  * retries the existing unrestricted search. Race corridors are unchanged. */
 int world_route(const World *w, int start, int goal, int *out, int cap, float *outdist);
+int  world_route_open(const World *w, const float from[2], const float to[2], float *outdist);
 
 /* Parse the shipped race-event catalog for the loaded regions (Phase 71).
  *
