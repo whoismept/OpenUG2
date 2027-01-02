@@ -76,6 +76,8 @@ enum { CB_STD_SOUTH, CB_STD_EAST, CB_STD_WEST, CB_STD_NORTH, CB_STD_BACK, CB_STD
        CB_STD_L2, CB_STD_R2, CB_STD_DPAD_UP, CB_STD_DPAD_DOWN, CB_STD_DPAD_LEFT, CB_STD_DPAD_RIGHT, CB_STD_COUNT };
 #define CB_VBTN_FIRST 14                /* virtual buttons 14 = left trigger, 15 = right trigger, fed by an analog axis */
 #define CB_VBTN_COUNT 2
+#define CB_TRIGGER_SLOT 6               /* axis slots 6 = left trigger, 7 = right trigger, 0 to full; only on pads without raw axes 6 and 7 */
+#define CB_TRIGGER_PULL 8192            /* travel at which a trigger counts as pressed */
 
 typedef struct CbPadInfo {              /* what the defaults depend on */
     unsigned vid, pid;
@@ -86,6 +88,7 @@ typedef struct CbPadInfo {              /* what the defaults depend on */
     int std;                            /* 1 = the tables below are valid */
     int8_t std_ctl[CB_STD_COUNT];
     int8_t std_steer_axis, std_pedal_axis;   /* axis slot of left-stick X and right-stick Y, -1 = none */
+    int8_t std_trigger_axis[2];         /* raw axis of the left and right trigger when both are pedals in CB_TRIGGER_SLOT + k, else -1 */
     int8_t vbtn_axis[CB_VBTN_COUNT];    /* raw axis feeding virtual button CB_VBTN_FIRST + k (only when std), -1 = none */
 } CbPadInfo;
 /* Defaults of a freshly opened device and of "Reset Keys To Default" (guid is kept). */
@@ -101,6 +104,7 @@ typedef struct CbPadCapture {
     int active;
     int have_ref;                       /* the reference sample has been taken */
     CbPadSample ref;                    /* previous frame */
+    CbPadSample start;                  /* first frame */
 } CbPadCapture;
 void cb_pad_capture_begin(CbPadCapture *c);
 /* One frame of 6.5 steps 2..4 (Escape is the caller's, step 1). The first frame only takes the reference.
@@ -108,6 +112,10 @@ void cb_pad_capture_begin(CbPadCapture *c);
  * after a button was taken in the same frame. */
 int cb_pad_capture_frame(StInputDevice *d, CbPadCapture *c, int action, int column,
                          const CbPadSample *now, int wheel);
+/* The same for a device with known layout: accelerate and brake take a trigger by its travel, everything else as a
+ * button, and binding it one way ends the other. */
+int cb_pad_capture_mapped(StInputDevice *d, const CbPadInfo *info, CbPadCapture *c, int action, int column,
+                          const CbPadSample *now);
 int cb_pov_direction(int centidegrees);                       /* 6.5 step 3 */
 void cb_pad_assign_control(StInputDevice *d, int action, int column, int control);   /* button/POV rule */
 void cb_pad_assign_axis(StInputDevice *d, int action, int axis_slot, int sign);      /* axis rule */

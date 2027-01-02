@@ -56,6 +56,7 @@ static void fill_std(CbPadInfo *info, SDL_GameController *gc, SDL_Joystick *j) {
     info->std = 0;
     memset(info->std_ctl, -1, sizeof info->std_ctl);
     info->std_steer_axis = info->std_pedal_axis = -1;
+    memset(info->std_trigger_axis, -1, sizeof info->std_trigger_axis);
     memset(info->vbtn_axis, -1, sizeof info->vbtn_axis);
     for (int e = 0; e < CB_STD_COUNT; e++)
         if (btn[e] != SDL_CONTROLLER_BUTTON_INVALID) info->std_ctl[e] = (int8_t)std_index(SDL_GameControllerGetBindForButton(gc, btn[e]));
@@ -63,12 +64,16 @@ static void fill_std(CbPadInfo *info, SDL_GameController *gc, SDL_Joystick *j) {
         SDL_GameControllerButtonBind b = SDL_GameControllerGetBindForAxis(gc, k ? SDL_CONTROLLER_AXIS_TRIGGERRIGHT : SDL_CONTROLLER_AXIS_TRIGGERLEFT);
         int e = k ? CB_STD_R2 : CB_STD_L2;
         if (b.bindType == SDL_CONTROLLER_BINDTYPE_AXIS) {
-            if (SDL_JoystickNumButtons(j) <= CB_VBTN_FIRST && b.value.axis >= 0 && b.value.axis < 128) {   /* raw 14/15 must not exist */
+            /* A mapping may name an axis this pad lacks; SDL would report it half pulled. */
+            if (b.value.axis < 0 || b.value.axis >= SDL_JoystickNumAxes(j)) continue;
+            if (SDL_JoystickNumAxes(j) <= CB_TRIGGER_SLOT) info->std_trigger_axis[k] = (int8_t)b.value.axis;
+            if (SDL_JoystickNumButtons(j) <= CB_VBTN_FIRST && b.value.axis < 128) {   /* raw 14/15 must not exist */
                 info->vbtn_axis[k] = (int8_t)b.value.axis;
                 info->std_ctl[e] = (int8_t)(CB_VBTN_FIRST + k);
             }
         } else info->std_ctl[e] = (int8_t)std_index(b);
     }
+    if (info->std_trigger_axis[0] < 0 || info->std_trigger_axis[1] < 0) memset(info->std_trigger_axis, -1, sizeof info->std_trigger_axis);
     SDL_GameControllerButtonBind sx = SDL_GameControllerGetBindForAxis(gc, SDL_CONTROLLER_AXIS_LEFTX);
     SDL_GameControllerButtonBind py = SDL_GameControllerGetBindForAxis(gc, SDL_CONTROLLER_AXIS_RIGHTY);
     if (sx.bindType == SDL_CONTROLLER_BINDTYPE_AXIS && sx.value.axis >= 0 && sx.value.axis < CB_AXIS_COUNT) info->std_steer_axis = (int8_t)sx.value.axis;
@@ -76,6 +81,7 @@ static void fill_std(CbPadInfo *info, SDL_GameController *gc, SDL_Joystick *j) {
     if (info->std_ctl[CB_STD_SOUTH] >= 0 && info->std_steer_axis >= 0) { info->std = 1; return; }
     memset(info->std_ctl, -1, sizeof info->std_ctl);
     info->std_steer_axis = info->std_pedal_axis = -1;
+    memset(info->std_trigger_axis, -1, sizeof info->std_trigger_axis);
     memset(info->vbtn_axis, -1, sizeof info->vbtn_axis);
 }
 
@@ -249,6 +255,8 @@ static const char *ctl_name(void *user, int pad, CbCtl ctl) {
     CxInput *c = (CxInput *)user;
     if (pad < 0 || pad >= CB_MAX_PADS || !c->gc[pad] || ctl.kind != CB_CTL_AXIS) return NULL;
     int slot = ctl.index / 4;
+    if (slot >= CB_TRIGGER_SLOT && c->b.pad[pad].info.std && c->b.pad[pad].info.std_trigger_axis[0] >= 0)
+        return SDL_GameControllerGetStringForAxis(slot == CB_TRIGGER_SLOT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
     for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
         SDL_GameControllerButtonBind b = SDL_GameControllerGetBindForAxis(c->gc[pad], (SDL_GameControllerAxis)a);
         if (b.bindType == SDL_CONTROLLER_BINDTYPE_AXIS && b.value.axis == slot)
@@ -271,6 +279,11 @@ static int vbtn_down(const CxInput *c, int i, int k) {
     return in->std && in->vbtn_axis[k] >= 0 && c->gc[i] && SDL_GameControllerGetAxis(c->gc[i], k ? SDL_CONTROLLER_AXIS_TRIGGERRIGHT : SDL_CONTROLLER_AXIS_TRIGGERLEFT) > CX_TRIGGER_PRESS;
 }
 
+/* Travel of trigger k, 0 to full, whatever range or direction the raw axis has. */
+static Sint16 trigger_value(const CxInput *c, int i, int k) {
+    return c->gc[i] ? SDL_GameControllerGetAxis(c->gc[i], k ? SDL_CONTROLLER_AXIS_TRIGGERRIGHT : SDL_CONTROLLER_AXIS_TRIGGERLEFT) : 0;
+}
+
 /* Keep record offsets stable; capture and driving share the mapped stick coordinates. */
 static Sint16 axis_value(const CxInput *c, int i, int slot) {
     const CbPadInfo *in = &c->b.pad[i].info;
@@ -290,6 +303,11 @@ void cx_sample(const CxInput *c, int i, CbPadSample *out) {
     for (int b = 0; b < nb && b < CB_BIND_BUTTONS; b++) if (SDL_JoystickGetButton(j, b)) out->buttons |= 1u << b;
     for (int h = 0; h < nh && h < CB_BIND_POVS; h++) out->pov[h] = hat_centidegrees(SDL_JoystickGetHat(j, h));
     for (int a = 0; a < na && a < CB_AXIS_COUNT; a++) out->axis[a] = axis_value(c, i, a);
+    const int8_t *raw = c->b.pad[i].info.std_trigger_axis;
+    if (c->b.pad[i].info.std && raw[0] >= 0) for (int k = 0; k < 2; k++) {
+        out->axis[raw[k]] = 0;                                     /* captured through the trigger slot instead */
+        out->axis[CB_TRIGGER_SLOT + k] = trigger_value(c, i, k);
+    }
     for (int k = 0; k < CB_VBTN_COUNT; k++) if (vbtn_down(c, i, k)) out->buttons |= 1u << (CB_VBTN_FIRST + k);
 }
 
@@ -422,6 +440,9 @@ int cx_joy_button_is(const CxInput *c, SDL_JoystickID instance, int button, int 
 }
 
 static float axis_unit(const CxInput *c, int pad, int offset) {      /* -1..1 */
+    const CbPadInfo *in = &c->b.pad[pad].info;
+    if (offset >= 4 * CB_TRIGGER_SLOT && in->std && in->std_trigger_axis[0] >= 0)
+        return (float)trigger_value(c, pad, offset / 4 - CB_TRIGGER_SLOT) / 32767.0f;
     int slot = offset / 4;
     if (!c->joy[pad] || slot >= SDL_JoystickNumAxes(c->joy[pad])) return 0.0f;
     float v = (float)axis_value(c, pad, slot) / 32768.0f;

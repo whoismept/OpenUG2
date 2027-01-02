@@ -141,6 +141,25 @@ In the pause menu, use the arrow keys and Enter. On a controller, Start
 pauses or resumes, the D-pad navigates, A selects, and B goes back. Where
 available, open **Options → Controls** to change bindings.
 
+A controller SDL recognises drives with these defaults (Xbox names):
+
+| Control | Action |
+| --- | --- |
+| RT / LT | Accelerate / brake and reverse, by how far they are pulled |
+| Left stick or D-pad left / right | Steer |
+| A / B | Nitrous / handbrake |
+| X | Enter Race: shops, races, calls and outruns |
+| Y / press the right stick | Change camera / look back |
+| RB / LB | Shift up / down |
+| View (Back) | Read SMS |
+| Menu (Start) | Pause |
+
+Bindings saved earlier are kept; **Reset Keys To Default** in the Controls menu
+loads these. On a pad with more than six axes the triggers only work as on/off
+buttons. Where there are no usable triggers, B accelerates, A brakes and Back is
+nitrous.
+A few old pads keep the layout the original game had for them.
+
 ## Developer menu (ImGui)
 
 Press `1` in a debug build to open the **NFSU2 Master Inspector**. Add

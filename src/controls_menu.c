@@ -101,7 +101,7 @@ void cm_key_down(ControlsMenu *m, int scancode) {
 void cm_pad_frame(ControlsMenu *m, const CbPadSample *s) {
     if (!m->open || !m->capturing || cur_pad(m) < 0) return;
     CbPad *p = &m->b->pad[cur_pad(m)];
-    if (cb_pad_capture_frame(&p->dev, &m->padcap, m->rows[m->cap_row].action, m->cap_col, s, p->info.wheel))
+    if (cb_pad_capture_mapped(&p->dev, &p->info, &m->padcap, m->rows[m->cap_row].action, m->cap_col, s))
         end_capture(m, 1);
 }
 

@@ -9122,7 +9122,8 @@ int main(int argc, char **argv) {
                 intro_skipped = 1;   /* consume paired joystick/controller events from this press */
                 continue;
             }
-            if (shop_near >= 0 && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f &&
+            /* Enter Race works while driving only: paused, the same press belongs to the menu. */
+            if (!pause_frame && shop_near >= 0 && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat &&
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {
@@ -9143,7 +9144,7 @@ int main(int argc, char **argv) {
                 printf("SHOP: entered %s\n", shop_kinds[shop_menu.kind].label);
                 continue;
             }
-            if (g_star_near >= 0 && g_run < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
+            if (!pause_frame && g_star_near >= 0 && g_run < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat && cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* at a star: the call */
                 if (!shop_ui) shop_ui = shop_ui_create(dataroot);
@@ -9157,7 +9158,7 @@ int main(int argc, char **argv) {
                 career_mail_open(&shop_ui, dataroot, &career);
                 continue;
             }
-            if (race_near >= 0 && race_near < g_offer_n && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
+            if (!pause_frame && race_near >= 0 && race_near < g_offer_n && outrun_offer < 0 && fabsf(g_dbg.kmh) < 3.0f && !shop_ui_is_open(shop_ui) &&
                 ((e.type == SDL_KEYDOWN && !e.key.repeat &&
                   cx_key_is(&g_cx, (int)e.key.keysym.scancode, CB_ACT_ENTER_RACE)) ||
                  (pad_edge & (1u<<CB_ACT_ENTER_RACE)))) {   /* a career race: the retail engage dialog */

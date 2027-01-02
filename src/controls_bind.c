@@ -177,10 +177,17 @@ static int known_pad(const CbPadInfo *info) {
     return 0;
 }
 
-/* Keep the positional defaults for mapped controls; Start is reserved for pause. */
+/* Mapped pads: triggers drive, as in most racing games; Start is reserved for pause. The d-pad keeps
+ * steering because it changes lanes in drag races. */
 static const int std_action[CB_STD_COUNT] = {
-    CB_ACT_BRAKE, CB_ACT_THROTTLE, CB_ACT_LOOK_BACK, CB_ACT_CAMERA, CB_ACT_NITROUS, -1, CB_ACT_SHIFT_DOWN, CB_ACT_HANDBRAKE,
-    CB_ACT_HYD_PRESSURE, CB_ACT_HYD_BOUNCE, CB_ACT_SHIFT_DOWN, CB_ACT_SHIFT_UP,
+    CB_ACT_NITROUS, CB_ACT_HANDBRAKE, CB_ACT_ENTER_RACE, CB_ACT_CAMERA, CB_ACT_READ_SMS, -1, -1, CB_ACT_LOOK_BACK,
+    CB_ACT_SHIFT_DOWN, CB_ACT_SHIFT_UP, CB_ACT_BRAKE, CB_ACT_THROTTLE,
+    -1, -1, CB_ACT_STEER_LEFT, CB_ACT_STEER_RIGHT,
+};
+/* A mapped pad without two triggers accelerates with a face button. */
+static const int std_action_no_triggers[CB_STD_COUNT] = {
+    CB_ACT_BRAKE, CB_ACT_THROTTLE, CB_ACT_ENTER_RACE, CB_ACT_CAMERA, CB_ACT_NITROUS, -1, CB_ACT_LOOK_BACK, CB_ACT_HANDBRAKE,
+    CB_ACT_SHIFT_DOWN, CB_ACT_SHIFT_UP, -1, -1,
     -1, -1, CB_ACT_STEER_LEFT, CB_ACT_STEER_RIGHT,
 };
 
@@ -233,10 +240,14 @@ void cb_pad_defaults(StInputDevice *d, const CbPadInfo *info) {
     d->dir[CB_ROLE_COMBINED] = 1;
     d->combined_mode = 1;
     if (info->std && !info->wheel && !known_pad(info)) {            /* Start is handled by the host. */
+        int analog = info->std_trigger_axis[0] >= 0;
+        int triggers = analog || (info->std_ctl[CB_STD_L2] >= 0 && info->std_ctl[CB_STD_R2] >= 0);
+        const int *action = triggers ? std_action : std_action_no_triggers;
         for (int e = 0; e < CB_STD_COUNT; e++) {
             int ctl = info->std_ctl[e];
-            if (ctl < 0 || ctl >= 32 || std_action[e] < 0) continue;
-            d->binding[ctl] = std_action[e];
+            if (ctl < 0 || ctl >= 32 || action[e] < 0) continue;
+            if (analog && (e == CB_STD_L2 || e == CB_STD_R2)) continue;   /* pedals below, not on/off buttons */
+            d->binding[ctl] = action[e];
         }
         if (!info->axes_mask) return;
         if (info->std_steer_axis >= 0 && info->std_steer_axis < CB_AXIS_COUNT) {
@@ -244,7 +255,14 @@ void cb_pad_defaults(StInputDevice *d, const CbPadInfo *info) {
             d->dir[CB_ROLE_STEER] = 1;
             d->assigned[CB_ROLE_STEER] = 1;
         }
-        if (info->std_pedal_axis >= 0 && info->std_pedal_axis < CB_AXIS_COUNT) {
+        if (analog) {
+            for (int k = 0; k < 2; k++) {
+                int role = k ? CB_ROLE_THROTTLE : CB_ROLE_BRAKE;
+                d->axis[role] = 4 * (CB_TRIGGER_SLOT + k);
+                d->dir[role] = d->assigned[role] = 1;
+            }
+            d->combined_mode = 0;
+        } else if (!triggers && info->std_pedal_axis >= 0 && info->std_pedal_axis < CB_AXIS_COUNT) {
             d->axis[CB_ROLE_COMBINED] = 4 * info->std_pedal_axis;
             d->dir[CB_ROLE_COMBINED] = 1;
             d->combined_mode = 1;
@@ -396,6 +414,73 @@ int cb_pad_capture_frame(StInputDevice *d, CbPadCapture *c, int action, int colu
     c->ref = *now;
     if (done) c->active = 0;
     return done;
+}
+
+/* Takes the pedals off trigger k. Older profiles hold its raw axis; one shared by both triggers is left alone. */
+static void release_trigger(StInputDevice *d, const CbPadInfo *info, int k) {
+    const int8_t *raw = info->std_trigger_axis;
+    for (int r = CB_ROLE_THROTTLE; r <= CB_ROLE_BRAKE; r++)
+        if (d->axis[r] == 4 * (CB_TRIGGER_SLOT + k) || (raw[0] != raw[1] && d->axis[r] == 4 * raw[k])) d->assigned[r] = 0;
+}
+
+/* Accelerate or brake on trigger k. The other pedal stays where it is. */
+static void assign_trigger(StInputDevice *d, const CbPadInfo *info, int role, int k) {
+    int off = 4 * (CB_TRIGGER_SLOT + k);
+    release_trigger(d, info, k);
+    d->axis[role] = off;
+    d->dir[role] = 1;
+    d->assigned[role] = 1;
+    d->assigned[CB_ROLE_COMBINED] = d->combined_mode = 0;
+}
+
+/* Whether button i can come from trigger k: its virtual button, or one the mapping does not name, which some pads
+ * press along with a trigger. */
+static int trigger_button(const CbPadInfo *info, int i, int k) {
+    if (i >= CB_VBTN_FIRST && info->vbtn_axis[i - CB_VBTN_FIRST] >= 0) return i == CB_VBTN_FIRST + k;
+    for (int e = 0; e < CB_STD_COUNT; e++) if (info->std_ctl[e] == i) return 0;
+    return 1;
+}
+
+int cb_pad_capture_mapped(StInputDevice *d, const CbPadInfo *info, CbPadCapture *c, int action, int column,
+                          const CbPadSample *now) {
+    if (!c->active || !info->std || info->std_trigger_axis[0] < 0) return cb_pad_capture_frame(d, c, action, column, now, info->wheel);
+    if (!c->have_ref) c->start = *now;
+    int role = action == CB_ACT_THROTTLE ? CB_ROLE_THROTTLE : action == CB_ACT_BRAKE ? CB_ROLE_BRAKE : -1;
+    uint32_t pressed = now->buttons & ~c->start.buttons;
+    int moved[2], pulled = -1;
+    CbPadSample s = *now;
+    for (int k = 0; k < 2; k++) {
+        int slot = CB_TRIGGER_SLOT + k, travel = now->axis[slot] - c->start.axis[slot];
+        moved[k] = travel > 200;
+        if (travel > CB_TRIGGER_PULL && pulled < 0) pulled = k;
+        s.axis[slot] = 0;                                            /* not a stick */
+        if (role >= 0 && moved[k]) for (int i = 0; i < CB_BIND_BUTTONS; i++)   /* a pedal waits for the travel */
+            if (trigger_button(info, i, k)) s.buttons &= ~(1u << i);
+    }
+    StInputDevice old = *d;
+    int done = 1;
+    if (role >= 0 && pulled >= 0) {
+        assign_trigger(d, info, role, pulled);
+        for (int i = 0; i < CB_BIND_BUTTONS; i++) if (((pressed >> i) & 1) && trigger_button(info, i, pulled)) d->binding[i] = 0;
+        c->active = 0;
+    } else {
+        done = cb_pad_capture_frame(d, c, action, column, &s, info->wheel);
+    }
+    if (!done) return 0;
+    if (role < 0) {
+        for (int i = 0; i < CB_BIND_BUTTONS; i++) for (int k = 0; k < 2; k++)
+            if (((pressed >> i) & 1) && d->binding[i] == action && moved[k] && trigger_button(info, i, k)) release_trigger(d, info, k);
+    } else if (old.combined_mode && old.assigned[CB_ROLE_COMBINED] && !d->combined_mode) {
+        /* One pedal left a shared stick axis: the other one keeps its half. */
+        int other = role == CB_ROLE_THROTTLE ? CB_ROLE_BRAKE : CB_ROLE_THROTTLE;
+        int dir = other == CB_ROLE_BRAKE ? old.dir[CB_ROLE_COMBINED] : -old.dir[CB_ROLE_COMBINED];
+        if (!d->assigned[role] || d->axis[role] != old.axis[CB_ROLE_COMBINED] || d->dir[role] != dir) {
+            d->axis[other] = old.axis[CB_ROLE_COMBINED];
+            d->dir[other] = dir;
+            d->assigned[other] = 1;
+        }
+    }
+    return 1;
 }
 
 /* ---- names (6.2) -------------------------------------------------------------------------------------------- */
