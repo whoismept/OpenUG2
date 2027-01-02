@@ -70,22 +70,28 @@ static int queue_pop(Queue *q) {
     if (q->count) { q->heap[at]=v; q->position[v]=at; }
     q->position[result]=-2; return result;
 }
-static int nearest(const RoadSectors *r,GpsRetailPoint p) {
+/* A closed road lies between them. */
+static int apart(const CareerRoads *closures,const RoadSegment *a,float x,float y) {
+    return career_roads_cross(closures,(float[2]){a->x,a->y},(float[2]){x,y});
+}
+/* The nearest sample on the same side of every closure: in front of a closed road the
+ * nearest one of all may lie behind it. */
+static int nearest(const RoadSectors *r,const CareerRoads *closures,GpsRetailPoint p) {
     double best=INFINITY; int found=-1;
     for (size_t i=0;i<r->segment_count;i++) {
         double x=(double)p.x-r->segments[i].x,y=(double)p.y-r->segments[i].y,d=x*x+y*y;
-        if (d<best) { best=d; found=(int)i; }
+        if (d<best && !apart(closures,&r->segments[i],p.x,p.y)) { best=d; found=(int)i; }
     }
     return found;
 }
-static void link_edge(const RoadSectors *r,Edge *edges,int *head,int *used,int a,int b) {
+static void link_edge(const RoadSectors *r,const CareerRoads *closures,Edge *edges,int *head,int *used,int a,int b) {
+    if (apart(closures,&r->segments[a],r->segments[b].x,r->segments[b].y)) return;
     float cost=hypotf(r->segments[a].x-r->segments[b].x,r->segments[a].y-r->segments[b].y);
     edges[*used]=(Edge){b,head[a],cost}; head[a]=(*used)++;
     edges[*used]=(Edge){a,head[b],cost}; head[b]=(*used)++;
 }
-int gps_retail_branch_search(const GpsRetailNetwork *n,GpsRetailPoint start,
-                             GpsRetailPoint goal,int mode,GpsRetailRoute *out,
-                             size_t *closed_count) {
+static int search(const GpsRetailNetwork *n,GpsRetailPoint start,GpsRetailPoint goal,int mode,
+                  const CareerRoads *closures,GpsRetailRoute *out,size_t *closed_count) {
     int *owner=NULL,*lookup=NULL,*head=NULL,*parent=NULL,*heap=NULL,*position=NULL;
     float *distance=NULL; Edge *edges=NULL; int used=0,result=0;
     size_t expanded=0;
@@ -116,7 +122,7 @@ int gps_retail_branch_search(const GpsRetailNetwork *n,GpsRetailPoint start,
             size_t k=s->first_segment+j;
             if (owner[k]>=0) goto done;
             owner[k]=(int)i;
-            if (j) link_edge(r,edges,head,&used,(int)k-1,(int)k);
+            if (j) link_edge(r,closures,edges,head,&used,(int)k-1,(int)k);
         }
     }
     for (size_t i=0;i<count;i++) if (owner[i]<0) goto done;
@@ -127,9 +133,9 @@ int gps_retail_branch_search(const GpsRetailNetwork *n,GpsRetailPoint start,
             if (sid<0 || idx<0 || lookup[sid]<0 || (size_t)idx>=r->sectors[lookup[sid]].segment_count) { valid=0; break; }
             at[j]=(int)r->sectors[lookup[sid]].first_segment+idx;
         }
-        if (valid) link_edge(r,edges,head,&used,at[0],at[1]);
+        if (valid) link_edge(r,closures,edges,head,&used,at[0],at[1]);
     }
-    int seed=nearest(r,start),target=nearest(r,goal);
+    int seed=nearest(r,closures,start),target=nearest(r,closures,goal);
     if (seed<0 || target<0) goto done;
     Queue q={heap,position,1,distance}; heap[0]=seed; position[seed]=0; distance[seed]=0;
     while (q.count) {
@@ -158,4 +164,18 @@ done:
     if (closed_count) *closed_count=expanded;
     free(owner); free(lookup); free(head); free(parent); free(heap); free(position); free(distance); free(edges);
     return result;
+}
+/* A destination behind a closure still gets a route, as in world_route. */
+int gps_retail_branch_search(const GpsRetailNetwork *n,GpsRetailPoint start,
+                             GpsRetailPoint goal,int mode,const CareerRoads *closures,
+                             GpsRetailRoute *out,size_t *closed_count) {
+    return (closures && search(n,start,goal,mode,closures,out,closed_count)) ||
+           search(n,start,goal,mode,NULL,out,closed_count);
+}
+int gps_retail_open(const GpsRetailNetwork *n,GpsRetailPoint start,GpsRetailPoint goal,
+                    const CareerRoads *closures,float *length) {
+    GpsRetailRoute route={0};
+    int open=search(n,start,goal,0,closures,&route,NULL);
+    if (open) *length=route.cost;
+    gps_retail_route_free(&route); return open;
 }

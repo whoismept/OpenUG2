@@ -22,6 +22,8 @@ struct GpsGuide {
     unsigned generation;
     int quit, job, ready, pending, selected, retail, capture;
     GpsRetailPoint start, goal;
+    int selection;              /* the career stage's closures the route was asked for */
+    CareerRoads closures;       /* copied with each request: the worker never reads World */
     GpsRetailRoute result;
     size_t result_expanded;
     GpsSatellite satellite;
@@ -32,6 +34,7 @@ struct GpsGuide {
     GpsRouteSample sample;
     float target[2], bearing, retry_seconds;
     int visible;
+    int through;                /* this route passes a closed road */
     const float *city;
     int mode;
 };
@@ -47,13 +50,14 @@ static int solve_thread(void *arg) {
         while (!g->job && !g->quit) SDL_CondWait(g->wake,g->mutex);
         if (g->quit) break;
         GpsRetailPoint start=g->start,goal=g->goal;
+        CareerRoads closures=g->closures;
         unsigned generation=g->generation;
         g->job=0;
         SDL_UnlockMutex(g->mutex);
         GpsRetailRoute route={0};
         Uint64 begin=SDL_GetPerformanceCounter();
         size_t expanded=0;
-        gps_retail_branch_search(&g->network,start,goal,0,&route,&expanded);
+        gps_retail_branch_search(&g->network,start,goal,0,&closures,&route,&expanded);
         double ms=1000.0*(SDL_GetPerformanceCounter()-begin)/SDL_GetPerformanceFrequency();
         SDL_LockMutex(g->mutex);
         if (generation==g->generation && !g->quit) {
@@ -109,14 +113,41 @@ void gps_guide_cancel(GpsGuide *g, DbgState *d) {
     gps_satellite_clear(&g->satellite);
 }
 
+int gps_guide_nearest(const GpsGuide *g, const World *w, const float from[2], const float (*to)[2], int n) {
+    const CareerRoads *closures=&w->city.career_roads;
+    int near=-1,nearest_open=-1; float air=INFINITY,road=INFINITY;
+    for (int i=0;i<n;i++) {
+        float d=hypotf(to[i][0]-from[0],to[i][1]-from[1]),length;
+        /* The network does not change after loading, so the worker may be reading it too. */
+        int open=g && g->thread ? gps_retail_open(&g->network,(GpsRetailPoint){from[0],from[1],0},
+                                                  (GpsRetailPoint){to[i][0],to[i][1],0},closures,&length)
+                                : world_route_open(w,from,to[i],&length);
+        if (open && length<road) { road=length; nearest_open=i; }
+        if (d<air) { air=d; near=i; }
+    }
+    return nearest_open>=0 ? nearest_open : near;
+}
+
+/* Whether the way from the car along the route passes a closed road: it does when there is no other. */
+static int through_closure(const GpsGuide *g,const float *xy,const CareerRoads *closures) {
+    const float *at=(const float[2]){g->progress.solve_x,g->progress.solve_y};
+    for (int i=0;i<g->count;i++) {
+        const float *next=xy+2*g->path[i];
+        if (career_roads_cross(closures,at,next)) return 1;
+        at=next;
+    }
+    return 0;
+}
+
 static void request(GpsGuide *g, const World *w, DbgState *d, const float car[3]) {
     gps_satellite_request(&g->satellite,0);
     g->progress=(GpsRouteState){.solve_x=car[0],.solve_y=car[1]};
-    g->retry_seconds=0;
+    g->retry_seconds=0; g->selection=w->city.career_roads.selection;
     if (g->thread && w->city.mode==MODE_FREEROAM) {
         SDL_LockMutex(g->mutex); ++g->generation;
         g->start=(GpsRetailPoint){car[0],car[1],car[2]};
         g->goal=(GpsRetailPoint){g->target[0],g->target[1],0};
+        g->closures=w->city.career_roads;
         g->job=1; g->ready=0; g->pending=1;
         SDL_CondSignal(g->wake);
         while (g->capture && !g->ready) SDL_CondWait(g->wake,g->mutex);
@@ -125,12 +156,12 @@ static void request(GpsGuide *g, const World *w, DbgState *d, const float car[3]
     } else {
         float distance=0;
         Uint64 begin=SDL_GetPerformanceCounter();
-        int start=world_nav_nearest(w,car[0],car[1]);
-        int goal=world_nav_nearest(w,g->target[0],g->target[1]);
+        int start=world_nav_nearest_open(w,car),goal=world_nav_nearest_open(w,g->target);
+        if (start<0 || goal<0) { start=world_nav_nearest(w,car[0],car[1]); goal=world_nav_nearest(w,g->target[0],g->target[1]); }
         g->count=world_route(w,start,goal,g->path,8192,&distance);
         gps_satellite_complete(&g->satellite,g->count>0?GPS_RESULT_CONNECTED:
             start<0?GPS_RESULT_UNABLE:GPS_RESULT_NO_PATH);
-        g->retail=0;
+        g->retail=0; g->through=through_closure(g,w->city.nav,&w->city.career_roads);
         /* Match upstream arrival at the graph destination when no road data is available. */
         if (g->count>0) {
             int last=g->path[g->count-1];
@@ -159,6 +190,8 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
         request(g,w,d,car);
     }
     if (!g->selected) return;
+    /* Roads opened or closed, maybe while the worker was busy: its answer no longer holds. */
+    if (g->selection!=w->city.career_roads.selection) request(g,w,d,car);
     g->visible=0;
     if (g->pending) {
         GpsRetailRoute route={0}; double ms=0; int ready=0; size_t expanded=0;
@@ -179,6 +212,7 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
                 g->xy[2*g->count]=g->target[0]; g->xy[2*g->count+1]=g->target[1];
                 g->path[g->count]=g->count; ++g->count;
             }
+            g->through=through_closure(g,g->xy,&w->city.career_roads);
             gps_satellite_complete(&g->satellite,g->count>0?GPS_RESULT_CONNECTED:
                 expanded?GPS_RESULT_NO_PATH:GPS_RESULT_UNABLE);
             d->gps_ms=display_ms(ms); d->gps_dist=route.cost; d->gps_n=g->count;
@@ -192,6 +226,7 @@ void gps_guide_tick(GpsGuide *g, const World *w, DbgState *d,
     /* Keep upstream's XY-only arrival rule for its XY-only destinations. */
     if (dx*dx+dy*dy<25*25) { gps_guide_cancel(g,d); return; }
     g->progress.speed=speed;
+    g->progress.closures=!g->through ? &w->city.career_roads : NULL;
     const float *xy=g->retail?g->xy:w->city.nav;
     int nn=g->retail?g->count:w->city.nnav;
     int sampled=gps_route_sample(&g->progress,xy,nn,g->path,g->count,car[0],car[1],&g->sample);

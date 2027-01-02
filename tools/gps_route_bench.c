@@ -27,7 +27,7 @@ int main(void) {
         GpsRetailPoint start={a->x,a->y,0},goal={b->x,b->y,0};
         GpsRetailRoute route={0}; size_t closed=0;
         Uint64 begin=SDL_GetPerformanceCounter();
-        solved+=gps_retail_branch_search(&n,start,goal,0,&route,&closed);
+        solved+=gps_retail_branch_search(&n,start,goal,0,NULL,&route,&closed);
         ms[k]=1000.0*(SDL_GetPerformanceCounter()-begin)/SDL_GetPerformanceFrequency();
         if (closed>most_closed) most_closed=closed;
         gps_retail_route_free(&route);
